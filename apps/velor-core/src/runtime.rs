@@ -73,7 +73,7 @@ pub fn run(
         && render_profile.allow_desktop_duplication
         && let Some(ref mut cap) = rctx.capture
     {
-        let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, initial_bounds);
+        capture_backdrop_with_fallback(&state, initial_bounds, cap, &rctx.gpu);
     }
 
     let endpoint_file = paths.data_dir.join("ipc.endpoint");
@@ -270,23 +270,22 @@ fn run_event_loop(
         }
         let spring_active = guard.tick_hide_spring(dt);
         latest_frame = build_layout_frame(primary_monitor, &guard);
+        let icon_spring_active = guard.sync_icon_springs(&latest_frame, dt);
         let next_bounds = frame_to_abs_rect(primary_monitor, &latest_frame);
-        if next_bounds != current_bounds {
-            sync_surface_bounds(host, next_bounds, &mut current_bounds, rctx);
-        }
-
-        if rctx.use_capture
-            && !guard.game_guard_paused
-            && let Some(ref mut cap) = rctx.capture
-            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, current_bounds)
-        {
-            rctx.scheduler.request_redraw();
-        }
+        update_bounds_and_capture(
+            args,
+            host,
+            theme.material,
+            next_bounds,
+            &mut current_bounds,
+            &guard,
+            rctx,
+        );
 
         let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
         let should_draw = args.smoke_test
             || rctx.scheduler.update_activity(
-                spring_active || guard.cursor_local_dip.is_some(),
+                spring_active || icon_spring_active || guard.cursor_local_dip.is_some(),
                 dirty,
                 guard.cursor_local_dip.is_some(),
                 guard.game_guard_paused,
@@ -330,6 +329,46 @@ fn sync_surface_bounds(
         let _ = cap.resize(&rctx.gpu.device, w, h);
     }
     rctx.scheduler.request_redraw();
+}
+
+fn update_bounds_and_capture(
+    args: &CliArgs,
+    host: &HostWindow,
+    material: MaterialKind,
+    next_bounds: PhysicalRect,
+    current_bounds: &mut PhysicalRect,
+    guard: &VelorAppState,
+    rctx: &mut RenderContext,
+) {
+    if next_bounds != *current_bounds {
+        sync_surface_bounds(host, next_bounds, current_bounds, rctx);
+        if !rctx.use_capture
+            && !args.smoke_test
+            && is_optical(material)
+            && let Some(ref mut cap) = rctx.capture
+        {
+            host.hide();
+            if let Some(bgra) =
+                win_platform::desktop_snapshot::capture_desktop_roi_bgra(*current_bounds)
+            {
+                let _ = cap.upload_bgra_fallback(
+                    &rctx.gpu.context,
+                    current_bounds.width().max(1) as u32,
+                    current_bounds.height().max(1) as u32,
+                    &bgra,
+                );
+            }
+            host.show();
+        }
+    }
+
+    if rctx.use_capture
+        && !guard.game_guard_paused
+        && let Some(ref mut cap) = rctx.capture
+        && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, *current_bounds)
+    {
+        rctx.scheduler.request_redraw();
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -402,4 +441,26 @@ const fn is_optical(material: MaterialKind) -> bool {
         material,
         MaterialKind::LiquidGlass | MaterialKind::FrostedGlass | MaterialKind::AuraGlow
     )
+}
+
+fn capture_backdrop_with_fallback(
+    state: &Arc<Mutex<VelorAppState>>,
+    bounds: PhysicalRect,
+    cap: &mut DesktopCaptureRoi,
+    gpu: &GpuDevice,
+) {
+    let _ = cap.try_acquire_roi(&gpu.device, &gpu.context, bounds);
+    if !cap.has_valid_frame
+        && let Some(bgra) = win_platform::desktop_snapshot::capture_desktop_roi_bgra(bounds)
+    {
+        let w = bounds.width().max(1) as u32;
+        let h = bounds.height().max(1) as u32;
+        if cap.upload_bgra_fallback(&gpu.context, w, h, &bgra) {
+            let luma =
+                render_engine::luminance::estimate_luma_from_rgba_sample(&bgra).background_luma;
+            if let Ok(mut guard) = state.lock() {
+                guard.background_luma = luma;
+            }
+        }
+    }
 }

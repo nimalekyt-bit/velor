@@ -109,6 +109,27 @@ impl DesktopCaptureRoi {
         self.has_valid_frame = false;
         self.last_dirty_rects = 0;
     }
+
+    pub fn upload_bgra_fallback(
+        &mut self,
+        context: &ID3D11DeviceContext,
+        width: u32,
+        height: u32,
+        bgra: &[u8],
+    ) -> bool {
+        if width != self.width
+            || height != self.height
+            || bgra.len() < (width * height * 4) as usize
+        {
+            return false;
+        }
+        // SAFETY: Uploading exact ROI BGRA bytes to matching D3D11_USAGE_DEFAULT texture.
+        unsafe {
+            context.UpdateSubresource(&self.roi_tex, 0, None, bgra.as_ptr().cast(), width * 4, 0);
+        }
+        self.has_valid_frame = true;
+        true
+    }
 }
 
 fn copy_clamped_roi(

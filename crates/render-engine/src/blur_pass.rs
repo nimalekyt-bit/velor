@@ -28,14 +28,6 @@ struct BlurTarget {
     height: u32,
 }
 
-pub struct KawaseBlurPass {
-    down_ps: ID3D11PixelShader,
-    up_ps: ID3D11PixelShader,
-    cb: ID3D11Buffer,
-    half_target: Option<BlurTarget>,
-    full_target: Option<BlurTarget>,
-}
-
 pub struct BlurInput<'a> {
     pub device: &'a ID3D11Device,
     pub context: &'a ID3D11DeviceContext,
@@ -44,6 +36,16 @@ pub struct BlurInput<'a> {
     pub src_srv: &'a ID3D11ShaderResourceView,
     pub width: u32,
     pub height: u32,
+}
+
+pub struct KawaseBlurPass {
+    down_ps: ID3D11PixelShader,
+    up_ps: ID3D11PixelShader,
+    cb: ID3D11Buffer,
+    half: Option<BlurTarget>,
+    quarter: Option<BlurTarget>,
+    eighth: Option<BlurTarget>,
+    full: Option<BlurTarget>,
 }
 
 impl KawaseBlurPass {
@@ -88,64 +90,54 @@ impl KawaseBlurPass {
                 down_ps: down_ps.expect("down_ps"),
                 up_ps: up_ps.expect("up_ps"),
                 cb: cb.expect("blur cb"),
-                half_target: None,
-                full_target: None,
+                half: None,
+                quarter: None,
+                eighth: None,
+                full: None,
             })
         }
     }
 
     pub fn blur_to_srv(&mut self, input: &BlurInput<'_>) -> Option<&ID3D11ShaderResourceView> {
         let context = input.context;
-        let _scope = GpuScope::begin(context, "Velor::KawaseBlur");
-        let w = input.width.max(2);
-        let h = input.height.max(2);
-        let hw = (w / 2).max(1);
-        let hh = (h / 2).max(1);
+        let _scope = GpuScope::begin(context, "Velor::KawaseBlur3Level");
+        let w = input.width.max(8);
+        let h = input.height.max(8);
+        let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
+        let (qw, qh) = ((w / 4).max(1), (h / 4).max(1));
+        let (ew, eh) = ((w / 8).max(1), (h / 8).max(1));
 
-        if self
-            .half_target
-            .as_ref()
-            .is_none_or(|t| t.width != hw || t.height != hh)
-        {
-            self.half_target = create_blur_target(input.device, hw, hh).ok();
+        ensure_target(input.device, &mut self.half, hw, hh);
+        ensure_target(input.device, &mut self.quarter, qw, qh);
+        ensure_target(input.device, &mut self.eighth, ew, eh);
+        ensure_target(input.device, &mut self.full, w, h);
+
+        let half = self.half.as_ref()?;
+        let quarter = self.quarter.as_ref()?;
+        let eighth = self.eighth.as_ref()?;
+        let full = self.full.as_ref()?;
+
+        let vs = input.fullscreen_vs;
+        let smp = input.sampler;
+        let steps = [
+            (&self.down_ps, input.src_srv, &half.rtv, hw, hh, 1.5_f32),
+            (&self.down_ps, &half.srv, &quarter.rtv, qw, qh, 2.0),
+            (&self.down_ps, &quarter.srv, &eighth.rtv, ew, eh, 2.2),
+            (&self.up_ps, &eighth.srv, &quarter.rtv, qw, qh, 2.0),
+            (&self.up_ps, &quarter.srv, &half.rtv, hw, hh, 1.8),
+            (&self.up_ps, &half.srv, &full.rtv, w, h, 1.4),
+        ];
+        for (ps, src, dst, tw, th, off) in steps {
+            run_blur_pass(context, vs, ps, &self.cb, smp, src, dst, tw, th, off);
         }
-        if self
-            .full_target
-            .as_ref()
-            .is_none_or(|t| t.width != w || t.height != h)
-        {
-            self.full_target = create_blur_target(input.device, w, h).ok();
-        }
-
-        let half = self.half_target.as_ref()?;
-        let full = self.full_target.as_ref()?;
-
-        run_blur_pass(
-            context,
-            input.fullscreen_vs,
-            &self.down_ps,
-            &self.cb,
-            input.sampler,
-            input.src_srv,
-            &half.rtv,
-            hw,
-            hh,
-            2.2,
-        );
-        run_blur_pass(
-            context,
-            input.fullscreen_vs,
-            &self.up_ps,
-            &self.cb,
-            input.sampler,
-            &half.srv,
-            &full.rtv,
-            w,
-            h,
-            2.0,
-        );
 
         Some(&full.srv)
+    }
+}
+
+fn ensure_target(device: &ID3D11Device, slot: &mut Option<BlurTarget>, w: u32, h: u32) {
+    if slot.as_ref().is_none_or(|t| t.width != w || t.height != h) {
+        *slot = create_blur_target(device, w, h).ok();
     }
 }
 

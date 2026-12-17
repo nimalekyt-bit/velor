@@ -1,12 +1,12 @@
 use config::ThemeConfig;
-use core_types::MonitorInfo;
+use core_types::{MonitorInfo, WindowState};
 use physics::layout::LayoutFrame;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
 use render_engine::materials::IconDrawItem;
 use render_engine::{
-    DCompSurface, GpuDevice, MaterialFrameParams, MaterialUniforms, PanelRenderEngine,
-    RenderFrameRequest, RenderScheduler,
+    DCompSurface, GpuDevice, IndicatorDrawItem, MaterialFrameParams, MaterialUniforms,
+    PanelRenderEngine, RenderFrameRequest, RenderScheduler,
 };
 use win_platform::icons::extract_app_icon;
 
@@ -32,7 +32,7 @@ pub fn render_single_frame(
     rctx: &mut RenderContext,
 ) {
     let scale = mon.scale_factor().factor();
-    let draw_icons = collect_draw_icons(cur_frame, scale, guard, rctx);
+    let (draw_icons, indicators) = collect_draw_items(cur_frame, theme, scale, guard, rctx);
     let srv_items: Vec<IconDrawItem<'_>> = draw_icons
         .iter()
         .filter_map(|(k, pos, size, hl)| {
@@ -75,43 +75,90 @@ pub fn render_single_frame(
         bg_srv,
         frame: &frame_params,
         icons: &srv_items,
+        indicators: &indicators,
     });
     let _ = rctx.dcomp.present();
     guard.fps_estimate = 1.0 / dt;
     guard.gpu_frame_ms = dt * 1000.0;
 }
 
-fn collect_draw_icons(
+type DrawIconTuple = (String, [f32; 2], [f32; 2], f32);
+
+fn collect_draw_items(
     cur_frame: &LayoutFrame,
+    theme: &ThemeConfig,
     scale: f32,
     guard: &VelorAppState,
     rctx: &mut RenderContext,
-) -> Vec<(String, [f32; 2], [f32; 2], f32)> {
+) -> (Vec<DrawIconTuple>, Vec<IndicatorDrawItem>) {
     let mut draw_icons = Vec::with_capacity(cur_frame.items.len());
+    let mut indicators = Vec::with_capacity(cur_frame.items.len());
+    let island = cur_frame
+        .islands
+        .first()
+        .copied()
+        .unwrap_or(cur_frame.surface_bounds);
+    let ind_y = (island.y + island.height - 8.5 - cur_frame.surface_bounds.y) * scale;
+
     for (idx, item) in cur_frame.items.iter().enumerate() {
-        if let Some(app) = guard.apps.get(idx) {
-            if rctx.icon_cache.get(&app.exe_path).is_none()
-                && let Some(extracted) = extract_app_icon(&app.exe_path, 64)
-            {
-                let _ = rctx.icon_cache.get_or_upload(
-                    &rctx.gpu.device,
-                    &app.exe_path,
-                    extracted.width,
-                    extracted.height,
-                    &extracted.pixels_rgba,
-                );
-            }
-            let rx = (item.rect.x - cur_frame.surface_bounds.x) * scale;
-            let ry = (item.rect.y - cur_frame.surface_bounds.y) * scale;
-            draw_icons.push((
-                app.exe_path.clone(),
-                [rx, ry],
-                [item.rect.width * scale, item.rect.height * scale],
-                item.scale - 1.0,
-            ));
+        let Some(app) = guard.apps.get(idx) else {
+            continue;
+        };
+        if rctx.icon_cache.get(&app.exe_path).is_none()
+            && let Some(extracted) = extract_app_icon(&app.exe_path, 128)
+        {
+            let _ = rctx.icon_cache.get_or_upload(
+                &rctx.gpu.device,
+                &app.exe_path,
+                extracted.width,
+                extracted.height,
+                &extracted.pixels_rgba,
+            );
+        }
+
+        let smooth_scale = guard
+            .icon_scales
+            .get(idx)
+            .map_or(item.scale, |s| s.value)
+            .max(0.5);
+        let smooth_cx = guard
+            .icon_x_offsets
+            .get(idx)
+            .map_or(item.rect.x + item.rect.width * 0.5, |s| s.value);
+
+        let base = cur_frame.effective_icon_size;
+        let sz_dip = base * smooth_scale;
+        let lift_dip = (smooth_scale - 1.0).max(0.0) * base * 0.35;
+        let x_dip = smooth_cx - sz_dip * 0.5;
+        let y_dip = island.y + 10.0 - lift_dip - (sz_dip - base);
+
+        let rx = (x_dip - cur_frame.surface_bounds.x) * scale;
+        let ry = (y_dip - cur_frame.surface_bounds.y) * scale;
+        draw_icons.push((
+            app.exe_path.clone(),
+            [rx, ry],
+            [sz_dip * scale, sz_dip * scale],
+            (smooth_scale - 1.0).max(0.0),
+        ));
+
+        if app.window_count > 0 {
+            let focused = app.state == WindowState::Focused;
+            let pill_w = if focused { 16.0 } else { 5.0 } * scale;
+            let pill_h = 3.5 * scale;
+            let pill_x = (smooth_cx - cur_frame.surface_bounds.x) * scale - pill_w * 0.5;
+            let color = if focused {
+                theme.accent_color
+            } else {
+                [0.88, 0.92, 0.98, 0.72]
+            };
+            indicators.push(IndicatorDrawItem {
+                rect_pos: [pill_x, ind_y],
+                rect_size: [pill_w, pill_h],
+                color,
+            });
         }
     }
-    draw_icons
+    (draw_icons, indicators)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -153,7 +200,11 @@ fn build_uniforms(
         refraction_ior: theme.refraction_ior,
         chromatic_aberration: theme.chromatic_aberration,
         specular_strength: theme.specular_strength,
-        background_luma: if has_live_bg { 0.25 } else { -1.0 },
+        background_luma: if has_live_bg {
+            guard.background_luma
+        } else {
+            -1.0
+        },
         dim_factor: guard.hide_spring.value.clamp(0.0, 1.0),
         time_sec,
     }

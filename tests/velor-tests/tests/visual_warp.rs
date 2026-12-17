@@ -129,6 +129,7 @@ fn render_and_sample_center(
         bg_srv: None,
         frame: &frame_params,
         icons: &[],
+        indicators: &[],
     });
 
     unsafe {

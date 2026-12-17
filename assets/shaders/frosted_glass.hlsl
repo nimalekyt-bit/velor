@@ -34,22 +34,27 @@ float4 main(PSIn i) : SV_TARGET
     float2 px = i.uv * SurfaceSize;
     float2 local = px - PanelCenter;
     float d = sdSquircleBox(local, PanelHalfSize, CornerRadius, SquirclePower);
+    float dShadow = sdSquircleBox(local - float2(0.0, 7.0), PanelHalfSize, CornerRadius, SquirclePower);
 
-    float aa = 1.0 - smoothstep(-0.75, 0.75, d);
-    float shadow = exp(-max(d, 0.0) * 0.13) * 0.30 * step(0.0, d);
+    float aa = 1.0 - smoothstep(-0.85, 0.85, d);
+    float shadow = exp(-max(dShadow, 0.0) * 0.10) * 0.42 * step(0.0, d);
     float hasLiveBg = step(0.0, BackgroundLuma);
 
-    float3 bg = BlurredBg.Sample(LinearClamp, i.uv).rgb;
+    float3 rawBg = BlurredBg.Sample(LinearClamp, i.uv).rgb;
+    float l = luminanceRec709(rawBg);
+    float3 bg = saturate(lerp(float3(l, l, l), rawBg, 1.22));
     float3 frostedLive = lerp(bg, TintColor.rgb, TintColor.a);
     float3 frosted = lerp(TintColor.rgb, frostedLive, hasLiveBg);
-    float grain = (ignNoise(px) - 0.5) * 0.018;
+    float grain = (ignNoise(px) - 0.5) * 0.020;
     frosted = saturate(frosted + grain) * DimFactor;
 
-    float innerRim = smoothstep(-2.0, -0.4, d) * (1.0 - smoothstep(-0.4, 1.0, d));
-    float3 col = lerp(frosted, RimColor.rgb, innerRim * RimColor.a * (0.6 + 0.4 * SpecularStrength));
-    col = applyDither(col, px);
+    float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
+    float topLight = saturate(-n2.y * 0.7 + 0.35);
+    float innerRim = smoothstep(-2.2, -0.35, d) * (1.0 - smoothstep(-0.35, 0.95, d));
+    float3 col = lerp(frosted, RimColor.rgb, innerRim * RimColor.a * (0.45 + 0.55 * topLight) * (0.6 + 0.4 * SpecularStrength));
+    col = saturate(applyDither(col, px));
 
-    float bodyAlpha = lerp(saturate(TintColor.a + 0.15 + innerRim * 0.3), 1.0, hasLiveBg);
+    float bodyAlpha = lerp(saturate(TintColor.a + 0.18 + innerRim * 0.35), 1.0, hasLiveBg);
     float alpha = saturate(max(aa * bodyAlpha, shadow));
     return float4(col * aa * bodyAlpha, alpha);
 }

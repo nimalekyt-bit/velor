@@ -1,5 +1,6 @@
 pub mod aura_glow;
 pub mod custom_hlsl;
+pub(crate) mod d3d_helpers;
 pub mod flat_minimal;
 pub mod frosted_glass;
 pub mod liquid_glass;
@@ -11,15 +12,14 @@ use diagnostics::GpuScope;
 use std::path::Path;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_CONSTANT_BUFFER, D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE,
-    D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_ALWAYS,
-    D3D11_CPU_ACCESS_WRITE, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_MAP_WRITE_DISCARD,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_RENDER_TARGET_BLEND_DESC, D3D11_SAMPLER_DESC,
-    D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT, ID3D11BlendState,
-    ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RenderTargetView,
-    ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11VertexShader,
+    D3D11_VIEWPORT, ID3D11BlendState, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext,
+    ID3D11PixelShader, ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView,
+    ID3D11VertexShader,
 };
 
+use self::d3d_helpers::{
+    create_dynamic_cb, create_linear_sampler, create_premul_blend, create_ps, create_vs, update_cb,
+};
 use crate::blur_pass::{BlurInput, KawaseBlurPass};
 use crate::shader_compiler::compile_hlsl_source;
 
@@ -53,12 +53,29 @@ pub struct IconQuadUniforms {
     pub highlight: f32,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct IndicatorUniforms {
+    pub surface_size: [f32; 2],
+    pub rect_pos: [f32; 2],
+    pub rect_size: [f32; 2],
+    pub _pad: [f32; 2],
+    pub color: [f32; 4],
+}
+
 #[derive(Debug, Clone)]
 pub struct IconDrawItem<'a> {
     pub rect_pos: [f32; 2],
     pub rect_size: [f32; 2],
     pub highlight: f32,
     pub srv: &'a ID3D11ShaderResourceView,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IndicatorDrawItem {
+    pub rect_pos: [f32; 2],
+    pub rect_size: [f32; 2],
+    pub color: [f32; 4],
 }
 
 #[derive(Debug, Clone)]
@@ -76,12 +93,15 @@ pub struct RenderFrameRequest<'a> {
     pub bg_srv: Option<&'a ID3D11ShaderResourceView>,
     pub frame: &'a MaterialFrameParams,
     pub icons: &'a [IconDrawItem<'a>],
+    pub indicators: &'a [IndicatorDrawItem],
 }
 
 pub struct PanelRenderEngine {
     fullscreen_vs: ID3D11VertexShader,
     icon_vs: ID3D11VertexShader,
     icon_ps: ID3D11PixelShader,
+    indicator_vs: ID3D11VertexShader,
+    indicator_ps: ID3D11PixelShader,
     flat_ps: ID3D11PixelShader,
     frosted_ps: ID3D11PixelShader,
     liquid_ps: ID3D11PixelShader,
@@ -91,6 +111,7 @@ pub struct PanelRenderEngine {
     pub last_shader_error: Option<String>,
     material_cb: ID3D11Buffer,
     quad_cb: ID3D11Buffer,
+    indicator_cb: ID3D11Buffer,
     sampler: ID3D11SamplerState,
     premul_blend: ID3D11BlendState,
 }
@@ -118,6 +139,20 @@ impl PanelRenderEngine {
             "ps_main",
             "ps_5_0",
         )?;
+        let ind_vs_bytes = compile_or_embedded(
+            shader_dir,
+            "indicator.hlsl",
+            include_str!("../../../../assets/shaders/indicator.hlsl"),
+            "vs_main",
+            "vs_5_0",
+        )?;
+        let ind_ps_bytes = compile_or_embedded(
+            shader_dir,
+            "indicator.hlsl",
+            include_str!("../../../../assets/shaders/indicator.hlsl"),
+            "ps_main",
+            "ps_5_0",
+        )?;
 
         let flat_ps_bytes = flat_minimal::compile_ps(shader_dir)?;
         let frosted_ps_bytes = frosted_glass::compile_ps(shader_dir)?;
@@ -125,46 +160,25 @@ impl PanelRenderEngine {
         let aura_ps_bytes = aura_glow::compile_ps(shader_dir)?;
         let blur_pass = KawaseBlurPass::new(device, shader_dir)?;
 
-        // SAFETY: Creating D3D11 shader objects, dynamic constant buffers, sampler and premultiplied blend state.
         unsafe {
-            let mut fullscreen_vs = None;
-            device
-                .CreateVertexShader(&vs_bytes, None, Some(&mut fullscreen_vs))
-                .map_err(|e| e.to_string())?;
-            let mut icon_vs = None;
-            device
-                .CreateVertexShader(&icon_vs_bytes, None, Some(&mut icon_vs))
-                .map_err(|e| e.to_string())?;
-            let mut icon_ps = None;
-            device
-                .CreatePixelShader(&icon_ps_bytes, None, Some(&mut icon_ps))
-                .map_err(|e| e.to_string())?;
-
-            let flat_ps = create_ps(device, &flat_ps_bytes)?;
-            let frosted_ps = create_ps(device, &frosted_ps_bytes)?;
-            let liquid_ps = create_ps(device, &liquid_ps_bytes)?;
-            let aura_ps = create_ps(device, &aura_ps_bytes)?;
-
-            let material_cb = create_dynamic_cb(device, std::mem::size_of::<MaterialUniforms>())?;
-            let quad_cb = create_dynamic_cb(device, std::mem::size_of::<IconQuadUniforms>())?;
-            let sampler = create_linear_sampler(device)?;
-            let premul_blend = create_premul_blend(device)?;
-
             Ok(Self {
-                fullscreen_vs: fullscreen_vs.expect("fullscreen_vs"),
-                icon_vs: icon_vs.expect("icon_vs"),
-                icon_ps: icon_ps.expect("icon_ps"),
-                flat_ps,
-                frosted_ps,
-                liquid_ps,
-                aura_ps,
+                fullscreen_vs: create_vs(device, &vs_bytes)?,
+                icon_vs: create_vs(device, &icon_vs_bytes)?,
+                icon_ps: create_ps(device, &icon_ps_bytes)?,
+                indicator_vs: create_vs(device, &ind_vs_bytes)?,
+                indicator_ps: create_ps(device, &ind_ps_bytes)?,
+                flat_ps: create_ps(device, &flat_ps_bytes)?,
+                frosted_ps: create_ps(device, &frosted_ps_bytes)?,
+                liquid_ps: create_ps(device, &liquid_ps_bytes)?,
+                aura_ps: create_ps(device, &aura_ps_bytes)?,
                 blur_pass,
                 custom_ps: None,
                 last_shader_error: None,
-                material_cb,
-                quad_cb,
-                sampler,
-                premul_blend,
+                material_cb: create_dynamic_cb(device, std::mem::size_of::<MaterialUniforms>())?,
+                quad_cb: create_dynamic_cb(device, std::mem::size_of::<IconQuadUniforms>())?,
+                indicator_cb: create_dynamic_cb(device, std::mem::size_of::<IndicatorUniforms>())?,
+                sampler: create_linear_sampler(device)?,
+                premul_blend: create_premul_blend(device)?,
             })
         }
     }
@@ -226,6 +240,9 @@ impl PanelRenderEngine {
             self.draw_material_pass(context, req.bg_srv, blurred_srv.as_ref(), req.frame);
             if !req.icons.is_empty() {
                 self.draw_icons_pass(context, req.frame, req.icons);
+            }
+            if !req.indicators.is_empty() {
+                self.draw_indicators_pass(context, req.frame, req.indicators);
             }
         }
     }
@@ -302,6 +319,37 @@ impl PanelRenderEngine {
             context.PSSetShaderResources(0, Some(&null_srv));
         }
     }
+
+    unsafe fn draw_indicators_pass(
+        &self,
+        context: &ID3D11DeviceContext,
+        frame: &MaterialFrameParams,
+        indicators: &[IndicatorDrawItem],
+    ) {
+        let _ind_scope = GpuScope::begin(context, "Velor::IndicatorsPass");
+        unsafe {
+            context.VSSetShader(&self.indicator_vs, None);
+            context.PSSetShader(&self.indicator_ps, None);
+            context.VSSetConstantBuffers(0, Some(&[Some(self.indicator_cb.clone())]));
+            context.PSSetConstantBuffers(0, Some(&[Some(self.indicator_cb.clone())]));
+            for ind in indicators {
+                let u = IndicatorUniforms {
+                    surface_size: frame.uniforms.surface_size,
+                    rect_pos: ind.rect_pos,
+                    rect_size: ind.rect_size,
+                    _pad: [0.0, 0.0],
+                    color: [
+                        ind.color[0],
+                        ind.color[1],
+                        ind.color[2],
+                        ind.color[3] * frame.uniforms.dim_factor,
+                    ],
+                };
+                update_cb(context, &self.indicator_cb, &u);
+                context.Draw(6, 0);
+            }
+        }
+    }
 }
 
 pub(crate) fn compile_or_embedded(
@@ -329,88 +377,4 @@ fn inline_embedded_commons(src: &str) -> String {
     let color = include_str!("../../../../assets/shaders/common/color_space.hlsl");
     src.replace("#include \"common/sdf.hlsl\"", sdf)
         .replace("#include \"common/color_space.hlsl\"", color)
-}
-
-unsafe fn create_ps(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11PixelShader, String> {
-    let mut ps = None;
-    unsafe {
-        device
-            .CreatePixelShader(bytes, None, Some(&mut ps))
-            .map_err(|e| e.to_string())?;
-    }
-    ps.ok_or_else(|| "missing pixel shader".to_owned())
-}
-
-unsafe fn create_dynamic_cb(
-    device: &ID3D11Device,
-    byte_width: usize,
-) -> Result<ID3D11Buffer, String> {
-    let aligned = byte_width.div_ceil(16) * 16;
-    let desc = D3D11_BUFFER_DESC {
-        ByteWidth: aligned as u32,
-        Usage: D3D11_USAGE_DYNAMIC,
-        BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-        CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
-        ..Default::default()
-    };
-    let mut buf = None;
-    unsafe {
-        device
-            .CreateBuffer(&desc, None, Some(&mut buf))
-            .map_err(|e| e.to_string())?;
-    }
-    buf.ok_or_else(|| "missing dynamic cbuffer".to_owned())
-}
-
-unsafe fn update_cb<T: Copy>(context: &ID3D11DeviceContext, buf: &ID3D11Buffer, data: &T) {
-    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-    unsafe {
-        if context
-            .Map(buf, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
-            .is_ok()
-        {
-            std::ptr::copy_nonoverlapping(data, mapped.pData.cast::<T>(), 1);
-            context.Unmap(buf, 0);
-        }
-    }
-}
-
-unsafe fn create_linear_sampler(device: &ID3D11Device) -> Result<ID3D11SamplerState, String> {
-    let desc = D3D11_SAMPLER_DESC {
-        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
-        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
-        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
-        ComparisonFunc: D3D11_COMPARISON_ALWAYS,
-        MaxLOD: f32::MAX,
-        ..Default::default()
-    };
-    let mut sampler = None;
-    unsafe {
-        device
-            .CreateSamplerState(&desc, Some(&mut sampler))
-            .map_err(|e| e.to_string())?;
-    }
-    sampler.ok_or_else(|| "missing sampler".to_owned())
-}
-
-unsafe fn create_premul_blend(device: &ID3D11Device) -> Result<ID3D11BlendState, String> {
-    let mut desc = D3D11_BLEND_DESC::default();
-    desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
-        BlendEnable: true.into(),
-        SrcBlend: D3D11_BLEND_ONE,
-        DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
-        BlendOp: D3D11_BLEND_OP_ADD,
-        SrcBlendAlpha: D3D11_BLEND_ONE,
-        DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
-        BlendOpAlpha: D3D11_BLEND_OP_ADD,
-        RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
-    };
-    let mut blend = None;
-    unsafe {
-        device
-            .CreateBlendState(&desc, Some(&mut blend))
-            .map_err(|e| e.to_string())?;
-    }
-    blend.ok_or_else(|| "missing blend state".to_owned())
 }

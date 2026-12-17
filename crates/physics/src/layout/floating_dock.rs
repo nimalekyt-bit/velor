@@ -40,9 +40,11 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
         input.magnification_radius_dip,
     );
 
-    let padding = 14.0;
-    let span = compute_span(&slots, icon_size, padding);
-    let thickness = icon_size + padding * 2.0;
+    let padding_x = 16.0;
+    let padding_top = 10.0;
+    let padding_bottom = 14.0;
+    let span = compute_span(&slots, icon_size, padding_x);
+    let thickness = icon_size + padding_top + padding_bottom;
     let island = compute_island_rect(input.position, area, span, thickness);
     let surface = compute_surface_with_headroom(
         input.position,
@@ -59,7 +61,7 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
         center_y,
         island,
         icon_size,
-        thickness,
+        padding_top,
     );
 
     LayoutFrame {
@@ -88,7 +90,7 @@ fn compute_island_rect(
     span: f32,
     thickness: f32,
 ) -> DipRect {
-    let margin = 12.0;
+    let margin = 14.0;
     match position {
         DockPosition::Bottom => DipRect::new(
             area.x + (area.width - span) * 0.5,
@@ -147,35 +149,34 @@ fn build_item_rects(
     center_y: f32,
     island: DipRect,
     icon_size: f32,
-    thickness: f32,
+    padding_top: f32,
 ) -> Vec<LayoutItemRect> {
     slots
         .iter()
         .enumerate()
         .map(|(index, slot)| {
             let sz = icon_size * slot.scale;
-            let base_pad = (thickness - icon_size) * 0.5;
             let rect = match position {
                 DockPosition::Bottom => DipRect::new(
                     center_x + slot.offset_along_axis - sz * 0.5,
-                    island.y + base_pad - slot.lift - (sz - icon_size),
+                    island.y + padding_top - slot.lift - (sz - icon_size),
                     sz,
                     sz,
                 ),
                 DockPosition::Top => DipRect::new(
                     center_x + slot.offset_along_axis - sz * 0.5,
-                    island.y + base_pad + slot.lift,
+                    island.y + padding_top + slot.lift,
                     sz,
                     sz,
                 ),
                 DockPosition::Left => DipRect::new(
-                    island.x + base_pad + slot.lift,
+                    island.x + padding_top + slot.lift,
                     center_y + slot.offset_along_axis - sz * 0.5,
                     sz,
                     sz,
                 ),
                 DockPosition::Right => DipRect::new(
-                    island.x + base_pad - slot.lift - (sz - icon_size),
+                    island.x + padding_top - slot.lift - (sz - icon_size),
                     center_y + slot.offset_along_axis - sz * 0.5,
                     sz,
                     sz,

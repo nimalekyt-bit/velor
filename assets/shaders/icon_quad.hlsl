@@ -31,7 +31,9 @@ VSOut vs_main(uint vid : SV_VertexID)
 float4 ps_main(VSOut i) : SV_TARGET
 {
     float4 tex = IconTex.Sample(LinearClamp, i.uv);
-    float boost = 1.0 + saturate(Highlight) * 0.18;
+    float shadowAlpha = IconTex.Sample(LinearClamp, saturate(i.uv - float2(0.0, 0.055))).a * 0.34 * (1.0 - tex.a);
+    float boost = 1.0 + saturate(Highlight) * 0.16;
     float3 rgb = saturate(tex.rgb * boost) * Opacity;
-    return float4(rgb, tex.a * Opacity);
+    float outAlpha = saturate(tex.a + shadowAlpha) * Opacity;
+    return float4(rgb, outAlpha);
 }

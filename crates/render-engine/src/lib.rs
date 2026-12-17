@@ -13,5 +13,7 @@ pub mod shader_compiler;
 
 pub use dcomp_surface::DCompSurface;
 pub use device::{GpuDevice, HardwareProbe};
-pub use materials::{MaterialFrameParams, MaterialUniforms, PanelRenderEngine, RenderFrameRequest};
+pub use materials::{
+    IndicatorDrawItem, MaterialFrameParams, MaterialUniforms, PanelRenderEngine, RenderFrameRequest,
+};
 pub use scheduler::RenderScheduler;

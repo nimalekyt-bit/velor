@@ -3,6 +3,7 @@ use core_types::{LayoutMode, MaterialKind, MonitorInfo};
 use diagnostics::{FlightRecorder, PerfHudMetrics, WireframeOverlayState, sample_process_handles};
 use ipc::RuntimeStatsSnapshot;
 use physics::Spring;
+use physics::layout::LayoutFrame;
 
 pub struct VelorAppState {
     pub config: VelorConfig,
@@ -15,6 +16,9 @@ pub struct VelorAppState {
     pub perf_hud_visible: bool,
     pub game_guard_paused: bool,
     pub hide_spring: Spring,
+    pub icon_scales: Vec<Spring>,
+    pub icon_x_offsets: Vec<Spring>,
+    pub background_luma: f32,
     pub flight: FlightRecorder,
     pub fps_estimate: f32,
     pub gpu_frame_ms: f32,
@@ -26,6 +30,8 @@ impl VelorAppState {
         let apps = win_platform::window_tracker::enumerate_real_windows();
         let mut hide_spring = Spring::new(0.0);
         hide_spring.set_target(1.0);
+        let icon_scales = vec![Spring::new(1.0); apps.len()];
+        let icon_x_offsets = vec![Spring::new(0.0); apps.len()];
         Self {
             config,
             monitors,
@@ -37,6 +43,9 @@ impl VelorAppState {
             perf_hud_visible: false,
             game_guard_paused: false,
             hide_spring,
+            icon_scales,
+            icon_x_offsets,
+            background_luma: 0.25,
             flight: FlightRecorder::new(256),
             fps_estimate: 0.0,
             gpu_frame_ms: 0.0,
@@ -89,6 +98,28 @@ impl VelorAppState {
         self.hide_spring.set_target(target);
         self.hide_spring
             .step(dt_sec, self.config.animation_preset.tuning().into())
+    }
+
+    pub fn sync_icon_springs(&mut self, frame: &LayoutFrame, dt_sec: f32) -> bool {
+        let count = frame.items.len();
+        if self.icon_scales.len() != count {
+            self.icon_scales = frame.items.iter().map(|i| Spring::new(i.scale)).collect();
+            self.icon_x_offsets = frame
+                .items
+                .iter()
+                .map(|i| Spring::new(i.rect.x + i.rect.width * 0.5))
+                .collect();
+        }
+        let tuning = self.config.animation_preset.tuning().into();
+        let mut active = false;
+        for (idx, item) in frame.items.iter().enumerate() {
+            let cx = item.rect.x + item.rect.width * 0.5;
+            self.icon_scales[idx].set_target(item.scale);
+            self.icon_x_offsets[idx].set_target(cx);
+            active |= self.icon_scales[idx].step(dt_sec, tuning);
+            active |= self.icon_x_offsets[idx].step(dt_sec, tuning);
+        }
+        active
     }
 
     pub fn set_layout(&mut self, layout: LayoutMode) {

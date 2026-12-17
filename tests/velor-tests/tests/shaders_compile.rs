@@ -17,6 +17,11 @@ fn all_project_hlsl_shaders_compile_cleanly() {
     let icon_ps = compile_hlsl_file(&root.join("icon_quad.hlsl"), "ps_main", "ps_5_0");
     assert!(icon_ps.is_ok(), "icon_quad ps failed: {icon_ps:?}");
 
+    let ind_vs = compile_hlsl_file(&root.join("indicator.hlsl"), "vs_main", "vs_5_0");
+    assert!(ind_vs.is_ok(), "indicator vs failed: {ind_vs:?}");
+    let ind_ps = compile_hlsl_file(&root.join("indicator.hlsl"), "ps_main", "ps_5_0");
+    assert!(ind_ps.is_ok(), "indicator ps failed: {ind_ps:?}");
+
     for ps_file in [
         "kawase_down.hlsl",
         "kawase_up.hlsl",

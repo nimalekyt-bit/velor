@@ -31,15 +31,17 @@ float4 main(PSIn i) : SV_TARGET
     float2 px = i.uv * SurfaceSize;
     float2 local = px - PanelCenter;
     float d = sdSquircleBox(local, PanelHalfSize, CornerRadius, SquirclePower);
+    float dShadow = sdSquircleBox(local - float2(0.0, 6.0), PanelHalfSize, CornerRadius, SquirclePower);
 
-    float aa = 1.0 - smoothstep(-0.75, 0.75, d);
-    float shadow = exp(-max(d, 0.0) * 0.14) * 0.28 * step(0.0, d);
+    float aa = 1.0 - smoothstep(-0.85, 0.85, d);
+    float shadow = exp(-max(dShadow, 0.0) * 0.11) * 0.40 * step(0.0, d);
 
+    float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
+    float topLight = saturate(-n2.y * 0.7 + 0.35);
     float3 baseCol = applyDither(TintColor.rgb * DimFactor, px);
-    float rimMask = smoothstep(-1.75, 0.0, d) * (1.0 - smoothstep(0.0, 1.25, d));
-    float3 col = lerp(baseCol, RimColor.rgb, rimMask * RimColor.a);
+    float rimMask = smoothstep(-1.9, -0.2, d) * (1.0 - smoothstep(-0.2, 1.1, d));
+    float3 col = lerp(baseCol, RimColor.rgb, rimMask * RimColor.a * (0.5 + 0.5 * topLight));
 
     float alpha = saturate(max(TintColor.a * aa, shadow));
-    float3 finalRgb = col * aa;
-    return float4(finalRgb, alpha);
+    return float4(col * aa, alpha);
 }
