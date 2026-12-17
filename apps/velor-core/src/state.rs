@@ -4,6 +4,7 @@ use diagnostics::{FlightRecorder, PerfHudMetrics, WireframeOverlayState, sample_
 use ipc::RuntimeStatsSnapshot;
 use physics::Spring;
 use physics::layout::LayoutFrame;
+use std::collections::HashMap;
 
 use crate::dock_model::merge_pinned_and_running;
 
@@ -31,6 +32,7 @@ pub struct VelorAppState {
     pub hide_spring: Spring,
     pub tooltip_alpha: Spring,
     pub island_width_spring: Spring,
+    pub icon_ids: Vec<String>,
     pub icon_scales: Vec<Spring>,
     pub icon_x_offsets: Vec<Spring>,
     pub icon_bounce_y: Vec<Spring>,
@@ -47,6 +49,7 @@ impl VelorAppState {
         let (apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
         let mut hide_spring = Spring::new(0.0);
         hide_spring.set_target(1.0);
+        let icon_ids = apps.iter().map(|a| a.id.clone()).collect();
         let icon_scales = vec![Spring::new(1.0); apps.len()];
         let icon_x_offsets = vec![Spring::new(0.0); apps.len()];
         let icon_bounce_y = vec![Spring::new(0.0); apps.len()];
@@ -74,6 +77,7 @@ impl VelorAppState {
             hide_spring,
             tooltip_alpha: Spring::new(0.0),
             island_width_spring: Spring::new(0.0),
+            icon_ids,
             icon_scales,
             icon_x_offsets,
             icon_bounce_y,
@@ -111,6 +115,9 @@ impl VelorAppState {
         }
         self.apps.swap(from, to);
         if self.icon_scales.len() == len {
+            if self.icon_ids.len() == len {
+                self.icon_ids.swap(from, to);
+            }
             self.icon_scales.swap(from, to);
             self.icon_x_offsets.swap(from, to);
             self.icon_bounce_y.swap(from, to);
@@ -189,41 +196,58 @@ impl VelorAppState {
             .step(dt_sec, self.config.animation_preset.tuning().into())
     }
 
-    fn reset_icon_springs(&mut self, frame: &LayoutFrame, horizontal: bool) {
-        let old_len = self.icon_scales.len();
-        self.icon_scales = frame
-            .items
-            .iter()
-            .enumerate()
-            .map(|(i, item)| {
-                if i >= old_len && old_len > 0 {
-                    Spring::new(0.25)
-                } else {
-                    Spring::new(item.scale)
-                }
-            })
-            .collect();
-        self.icon_x_offsets = frame
-            .items
-            .iter()
-            .map(|i| {
-                let c = if horizontal {
-                    i.rect.x + i.rect.width * 0.5
-                } else {
-                    i.rect.y + i.rect.height * 0.5
-                };
-                Spring::new(c)
-            })
-            .collect();
-        self.icon_bounce_y = (0..frame.items.len())
-            .map(|i| {
-                let mut s = Spring::new(0.0);
-                if i >= old_len && old_len > 0 {
-                    s.velocity = 260.0;
-                }
-                s
-            })
-            .collect();
+    fn reconcile_icon_springs(&mut self, frame: &LayoutFrame, horizontal: bool) {
+        let mut prev: HashMap<String, (Spring, Spring, Spring)> = HashMap::new();
+        for (idx, id) in self.icon_ids.drain(..).enumerate() {
+            if let (Some(&sc), Some(&ax), Some(&bn)) = (
+                self.icon_scales.get(idx),
+                self.icon_x_offsets.get(idx),
+                self.icon_bounce_y.get(idx),
+            ) {
+                prev.insert(id, (sc, ax, bn));
+            }
+        }
+        let had_any = !prev.is_empty();
+        let n = frame.items.len();
+        let mut new_ids = Vec::with_capacity(n);
+        let mut new_scales = Vec::with_capacity(n);
+        let mut new_axes = Vec::with_capacity(n);
+        let mut new_bounces = Vec::with_capacity(n);
+
+        for (idx, item) in frame.items.iter().enumerate() {
+            let id = self
+                .apps
+                .get(idx)
+                .map_or_else(|| format!("slot-{idx}"), |a| a.id.clone());
+            let target_axis = if horizontal {
+                item.rect.x + item.rect.width * 0.5
+            } else {
+                item.rect.y + item.rect.height * 0.5
+            };
+            if let Some((sc, ax, bn)) = prev.remove(&id) {
+                new_scales.push(sc);
+                new_axes.push(ax);
+                new_bounces.push(bn);
+            } else if had_any {
+                let mut sc = Spring::new(0.05);
+                sc.velocity = 11.0;
+                sc.set_target(item.scale);
+                let mut bn = Spring::new(-16.0);
+                bn.velocity = 340.0;
+                new_scales.push(sc);
+                new_axes.push(Spring::new(target_axis));
+                new_bounces.push(bn);
+            } else {
+                new_scales.push(Spring::new(item.scale));
+                new_axes.push(Spring::new(target_axis));
+                new_bounces.push(Spring::new(0.0));
+            }
+            new_ids.push(id);
+        }
+        self.icon_ids = new_ids;
+        self.icon_scales = new_scales;
+        self.icon_x_offsets = new_axes;
+        self.icon_bounce_y = new_bounces;
     }
 
     pub fn sync_icon_springs(&mut self, frame: &LayoutFrame, dt_sec: f32) -> bool {
@@ -231,8 +255,14 @@ impl VelorAppState {
             self.config.position,
             DockPosition::Bottom | DockPosition::Top
         );
-        if self.icon_scales.len() != frame.items.len() {
-            self.reset_icon_springs(frame, horizontal);
+        let ids_mismatch = self.icon_ids.len() != frame.items.len()
+            || self
+                .icon_ids
+                .iter()
+                .zip(self.apps.iter())
+                .any(|(id, app)| id != &app.id);
+        if ids_mismatch || self.icon_scales.len() != frame.items.len() {
+            self.reconcile_icon_springs(frame, horizontal);
         }
         let tuning = self.config.animation_preset.tuning().into();
         let mut active = false;

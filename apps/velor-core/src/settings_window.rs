@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{DockPosition, LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{DockPosition, LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
 use physics::Spring;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
@@ -10,6 +10,7 @@ use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{GlassPanelParams, render_glass_panel};
+use crate::macos_icons::{push_sidebar_badge, push_traffic_lights};
 use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
 use crate::settings_pages::{apply_control_action, build_tab_ui};
 use crate::state::VelorAppState;
@@ -28,6 +29,7 @@ pub struct SettingsWindow {
     tab_pill_y: Spring,
     open_spring: Spring,
     closing: bool,
+    lights_hovered: bool,
     dragging_window: Option<(i32, i32)>,
     dragging_slider: Option<ControlAction>,
     hits: Vec<ControlRegion>,
@@ -74,6 +76,7 @@ impl SettingsWindow {
             tab_pill_y: Spring::new(72.0),
             open_spring,
             closing: false,
+            lights_hovered: false,
             dragging_window: None,
             dragging_slider: None,
             hits: Vec::new(),
@@ -101,7 +104,7 @@ impl SettingsWindow {
         let tuning = guard.config.animation_preset.tuning().into();
         self.open_spring.step(dt, tuning);
         self.tab_pill_y
-            .set_target(72.0 + self.active_tab as f32 * 42.0);
+            .set_target(72.0 + self.active_tab as f32 * 44.0);
         self.tab_pill_y.step(dt, tuning);
 
         if self.closing && self.open_spring.value <= 0.14 {
@@ -147,21 +150,21 @@ impl SettingsWindow {
                     }
                 }
                 HostWindowEvent::CursorMoved(px, py) => {
+                    let (lx, ly) = (px as f32 / self.scale, py as f32 / self.scale);
+                    self.lights_hovered =
+                        (12.0..=76.0).contains(&lx) && (12.0..=34.0).contains(&ly);
                     if let Some((ox, oy)) = self.dragging_window {
-                        let dx = px - ox;
-                        let dy = py - oy;
-                        let w = self.bounds.width();
-                        let h = self.bounds.height();
-                        self.bounds.left += dx;
-                        self.bounds.top += dy;
+                        let (w, h) = (self.bounds.width(), self.bounds.height());
+                        self.bounds.left += px - ox;
+                        self.bounds.top += py - oy;
                         self.bounds.right = self.bounds.left + w;
                         self.bounds.bottom = self.bounds.top + h;
                         self.host.move_to(self.bounds.left, self.bounds.top);
                     } else if let Some(ref action) = self.dragging_slider {
-                        let lx = px as f32 / self.scale;
                         apply_control_action(action, lx, guard, theme, i18n, locales_dir);
                     }
                 }
+                HostWindowEvent::CursorLeft => self.lights_hovered = false,
                 HostWindowEvent::LeftClick(px, py) => {
                     self.host.set_mouse_capture(false);
                     let was_drag = self.dragging_window.take().is_some()
@@ -208,7 +211,7 @@ impl SettingsWindow {
         }
         if (12.0..=186.0).contains(&lx) {
             for t in 0..4 {
-                let ty = 72.0 + t as f32 * 42.0;
+                let ty = 72.0 + t as f32 * 44.0;
                 if ly >= ty && ly < ty + 36.0 {
                     self.active_tab = t;
                     return;
@@ -233,20 +236,27 @@ impl SettingsWindow {
         rctx: &mut RenderContext,
     ) {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
+        let dark = theme.tint_color[0] < 0.45;
+        let tint = if dark {
+            [0.09, 0.11, 0.16, 0.84]
+        } else {
+            [0.94, 0.96, 0.99, 0.88]
+        };
         render_glass_panel(
             GlassPanelParams {
                 dcomp: &self.dcomp,
                 capture: self.capture.as_ref(),
                 theme,
+                material_override: Some(MaterialKind::FrostedGlass),
                 background_luma: guard.background_luma,
                 scale: self.scale,
                 corner_radius_dip: 18.0,
                 squircle_power: 3.0,
-                refraction_ior: theme.refraction_ior,
-                chromatic_aberration: theme.chromatic_aberration * 0.35,
-                specular_strength: theme.specular_strength,
-                tint_color: theme.tint_color,
-                rim_color: theme.rim_color,
+                refraction_ior: 1.06,
+                chromatic_aberration: 0.0,
+                specular_strength: 0.24,
+                tint_color: tint,
+                rim_color: [1.0, 1.0, 1.0, 0.24],
                 size_k: 0.90 + 0.10 * alpha,
                 alpha,
                 time_sec,
@@ -283,11 +293,11 @@ impl SettingsWindow {
             theme.accent_color[0],
             theme.accent_color[1],
             theme.accent_color[2],
-            0.85 * alpha,
+            0.88 * alpha,
         ];
 
         let mut cmds = Vec::new();
-        self.push_sidebar_chrome(i18n, s, alpha, fg, sub, accent, &mut cmds);
+        self.push_sidebar_chrome(i18n, s, alpha, dark, fg, sub, accent, &mut cmds);
         self.hits.clear();
         let palette = ThemePalette {
             s,
@@ -314,11 +324,17 @@ impl SettingsWindow {
         i18n: &I18nService,
         s: f32,
         alpha: f32,
+        dark: bool,
         fg: [f32; 4],
         sub: [f32; 4],
         accent: [f32; 4],
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
+        let side_fill = if dark {
+            [0.05, 0.06, 0.10, 0.36 * alpha]
+        } else {
+            [0.85, 0.88, 0.95, 0.42 * alpha]
+        };
         cmds.extend([
             OverlayDrawCmd::RoundedPill {
                 x: 8.0 * s,
@@ -326,35 +342,17 @@ impl SettingsWindow {
                 w: 192.0 * s,
                 h: (WIN_H - 16.0) * s,
                 radius: 13.0 * s,
-                fill: [1.0, 1.0, 1.0, 0.05 * alpha],
-                border: [1.0, 1.0, 1.0, 0.10 * alpha],
-            },
-            OverlayDrawCmd::Circle {
-                cx: 24.0 * s,
-                cy: 23.0 * s,
-                r: 6.2 * s,
-                fill: [1.0, 0.37, 0.34, alpha],
-            },
-            OverlayDrawCmd::Circle {
-                cx: 44.0 * s,
-                cy: 23.0 * s,
-                r: 6.2 * s,
-                fill: [1.0, 0.74, 0.18, alpha],
-            },
-            OverlayDrawCmd::Circle {
-                cx: 64.0 * s,
-                cy: 23.0 * s,
-                r: 6.2 * s,
-                fill: [0.16, 0.79, 0.25, alpha],
+                fill: side_fill,
+                border: [1.0, 1.0, 1.0, 0.12 * alpha],
             },
             OverlayDrawCmd::Text {
                 text: i18n.text("settings-title"),
-                x: 82.0 * s,
+                x: 84.0 * s,
                 y: 11.0 * s,
-                w: 114.0 * s,
+                w: 110.0 * s,
                 h: 24.0 * s,
                 color: sub,
-                size_px: 12.5 * s,
+                size_px: 12.2 * s,
                 bold: true,
                 align: OverlayTextAlign::Left,
             },
@@ -362,12 +360,13 @@ impl SettingsWindow {
                 x: 16.0 * s,
                 y: self.tab_pill_y.value * s,
                 w: 176.0 * s,
-                h: 34.0 * s,
+                h: 36.0 * s,
                 radius: 9.0 * s,
-                fill: accent,
-                border: [0.0; 4],
+                fill: [accent[0], accent[1], accent[2], 0.32 * alpha],
+                border: [accent[0], accent[1], accent[2], 0.65 * alpha],
             },
         ]);
+        push_traffic_lights(s, alpha, self.lights_hovered, cmds);
         let tab_keys = [
             "settings-tab-appearance",
             "settings-tab-dock",
@@ -375,12 +374,14 @@ impl SettingsWindow {
             "settings-tab-system",
         ];
         for (i, key) in tab_keys.iter().enumerate() {
+            let y = 72.0 + i as f32 * 44.0;
+            push_sidebar_badge(24.0, y + 7.0, s, i, alpha, cmds);
             cmds.push(OverlayDrawCmd::Text {
                 text: i18n.text(key),
-                x: 28.0 * s,
-                y: (72.0 + i as f32 * 42.0) * s,
-                w: 152.0 * s,
-                h: 34.0 * s,
+                x: 54.0 * s,
+                y: y * s,
+                w: 130.0 * s,
+                h: 36.0 * s,
                 color: fg,
                 size_px: 13.0 * s,
                 bold: self.active_tab == i,

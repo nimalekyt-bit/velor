@@ -42,7 +42,7 @@ fn build_appearance_tab(
         };
         let col = (i % 2) as f32;
         let row = (i / 2) as f32;
-        let (x, y, w, h) = (218.0 + col * 252.0, 64.0 + row * 94.0, 238.0, 80.0);
+        let (x, y, w, h) = (218.0 + col * 252.0, 62.0 + row * 96.0, 238.0, 82.0);
         let active = guard.config.active_theme == *id;
         let border = if active {
             p.accent
@@ -54,46 +54,17 @@ fn build_appearance_tab(
             y: y * s,
             w: w * s,
             h: h * s,
-            radius: 12.0 * s,
-            fill: [1.0, 1.0, 1.0, if active { 0.14 } else { 0.06 } * p.alpha],
+            radius: 13.0 * s,
+            fill: [1.0, 1.0, 1.0, if active { 0.15 } else { 0.06 } * p.alpha],
             border,
         });
-        cmds.push(OverlayDrawCmd::RoundedPill {
-            x: (x + 12.0) * s,
-            y: (y + 16.0) * s,
-            w: 48.0 * s,
-            h: 48.0 * s,
-            radius: 10.0 * s,
-            fill: [
-                t.tint_color[0],
-                t.tint_color[1],
-                t.tint_color[2],
-                0.92 * p.alpha,
-            ],
-            border: [
-                t.rim_color[0],
-                t.rim_color[1],
-                t.rim_color[2],
-                0.65 * p.alpha,
-            ],
-        });
-        cmds.push(OverlayDrawCmd::Circle {
-            cx: (x + 36.0) * s,
-            cy: (y + 40.0) * s,
-            r: 8.0 * s,
-            fill: [
-                t.accent_color[0],
-                t.accent_color[1],
-                t.accent_color[2],
-                p.alpha,
-            ],
-        });
+        push_mini_theme_preview(x + 10.0, y + 12.0, s, p.alpha, &t, cmds);
         cmds.push(OverlayDrawCmd::Text {
             text: t.name,
-            x: (x + 70.0) * s,
-            y: (y + 20.0) * s,
-            w: 158.0 * s,
-            h: 40.0 * s,
+            x: (x + 100.0) * s,
+            y: (y + 22.0) * s,
+            w: 126.0 * s,
+            h: 38.0 * s,
             color: p.fg,
             size_px: 13.0 * s,
             bold: active,
@@ -105,6 +76,70 @@ fn build_appearance_tab(
             w,
             h,
             action: ControlAction::SelectTheme((*id).to_owned()),
+        });
+    }
+}
+
+fn push_mini_theme_preview(
+    x: f32,
+    y: f32,
+    s: f32,
+    alpha: f32,
+    t: &ThemeConfig,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let pw = 80.0;
+    let ph = 58.0;
+    let bg_top = [
+        0.10 + t.accent_color[0] * 0.25,
+        0.18 + t.accent_color[1] * 0.25,
+        0.42 + t.accent_color[2] * 0.35,
+        alpha,
+    ];
+    let bg_bot = [0.04, 0.08, 0.20, alpha];
+    cmds.extend([
+        OverlayDrawCmd::GradientPill {
+            x: x * s,
+            y: y * s,
+            w: pw * s,
+            h: ph * s,
+            radius: 9.0 * s,
+            top: bg_top,
+            bottom: bg_bot,
+            border: [1.0, 1.0, 1.0, 0.22 * alpha],
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: (x + 8.0) * s,
+            y: (y + 38.0) * s,
+            w: 64.0 * s,
+            h: 14.0 * s,
+            radius: 5.5 * s,
+            fill: [
+                t.tint_color[0],
+                t.tint_color[1],
+                t.tint_color[2],
+                0.88 * alpha,
+            ],
+            border: [t.rim_color[0], t.rim_color[1], t.rim_color[2], 0.75 * alpha],
+        },
+    ]);
+    let dots = [
+        [0.98, 0.40, 0.36, alpha],
+        [
+            t.accent_color[0],
+            t.accent_color[1],
+            t.accent_color[2],
+            alpha,
+        ],
+        [0.96, 0.78, 0.24, alpha],
+        [0.32, 0.84, 0.48, alpha],
+    ];
+    for (idx, col) in dots.iter().enumerate() {
+        cmds.push(OverlayDrawCmd::Circle {
+            cx: (x + 19.0 + idx as f32 * 14.0) * s,
+            cy: (y + 45.0) * s,
+            r: 4.0 * s,
+            fill: *col,
         });
     }
 }

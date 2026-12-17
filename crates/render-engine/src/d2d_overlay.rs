@@ -1,11 +1,15 @@
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_POINT_2F, D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND,
     D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT, D2D1CreateFactory, ID2D1Device,
-    ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory, ID2D1Device, ID2D1DeviceContext,
+    ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::DirectWrite::{
@@ -37,6 +41,16 @@ pub enum OverlayDrawCmd {
         fill: [f32; 4],
         border: [f32; 4],
     },
+    GradientPill {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        top: [f32; 4],
+        bottom: [f32; 4],
+        border: [f32; 4],
+    },
     Text {
         text: String,
         x: f32,
@@ -54,6 +68,13 @@ pub enum OverlayDrawCmd {
         r: f32,
         fill: [f32; 4],
     },
+    StrokeCircle {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        width: f32,
+        color: [f32; 4],
+    },
     Line {
         x1: f32,
         y1: f32,
@@ -62,13 +83,23 @@ pub enum OverlayDrawCmd {
         width: f32,
         color: [f32; 4],
     },
+    Arc {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        start_deg: f32,
+        sweep_deg: f32,
+        width: f32,
+        color: [f32; 4],
+    },
 }
 
 pub struct D2DOverlayRenderer {
-    _factory: ID2D1Factory1,
+    factory: ID2D1Factory1,
     _d2d_device: ID2D1Device,
     ctx: ID2D1DeviceContext,
     dwrite: IDWriteFactory,
+    round_stroke: Option<ID2D1StrokeStyle>,
 }
 
 impl D2DOverlayRenderer {
@@ -84,11 +115,18 @@ impl D2DOverlayRenderer {
                 .map_err(|e| e.to_string())?;
             let dwrite: IDWriteFactory =
                 DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).map_err(|e| e.to_string())?;
+            let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                ..Default::default()
+            };
+            let round_stroke = ID2D1Factory::CreateStrokeStyle(&factory, &stroke_props, None).ok();
             Ok(Self {
-                _factory: factory,
+                factory,
                 _d2d_device: d2d_device,
                 ctx,
                 dwrite,
+                round_stroke,
             })
         }
     }
@@ -132,7 +170,21 @@ impl D2DOverlayRenderer {
                 radius,
                 fill,
                 border,
-            } => unsafe { self.draw_pill(*x, *y, *w, *h, *radius, *fill, *border) },
+            } => unsafe {
+                self.draw_pill(*x, *y, *w, *h, *radius, *fill, None, *border);
+            },
+            OverlayDrawCmd::GradientPill {
+                x,
+                y,
+                w,
+                h,
+                radius,
+                top,
+                bottom,
+                border,
+            } => unsafe {
+                self.draw_pill(*x, *y, *w, *h, *radius, *top, Some(*bottom), *border);
+            },
             OverlayDrawCmd::Text {
                 text,
                 x,
@@ -143,19 +195,21 @@ impl D2DOverlayRenderer {
                 size_px,
                 bold,
                 align,
-            } => unsafe { self.draw_text(text, *x, *y, *w, *h, *color, *size_px, *bold, *align) },
-            OverlayDrawCmd::Circle { cx, cy, r, fill } => {
-                if fill[3] > 0.005
-                    && let Ok(brush) = self.solid_brush(*fill)
-                {
-                    let ellipse = D2D1_ELLIPSE {
-                        point: D2D_POINT_2F { x: *cx, y: *cy },
-                        radiusX: *r,
-                        radiusY: *r,
-                    };
-                    unsafe { self.ctx.FillEllipse(&ellipse, &brush) };
-                }
-            }
+            } => unsafe {
+                self.draw_text(text, *x, *y, *w, *h, *color, *size_px, *bold, *align);
+            },
+            OverlayDrawCmd::Circle { cx, cy, r, fill } => unsafe {
+                self.draw_circle(*cx, *cy, *r, 0.0, *fill, true);
+            },
+            OverlayDrawCmd::StrokeCircle {
+                cx,
+                cy,
+                r,
+                width,
+                color,
+            } => unsafe {
+                self.draw_circle(*cx, *cy, *r, *width, *color, false);
+            },
             OverlayDrawCmd::Line {
                 x1,
                 y1,
@@ -163,19 +217,63 @@ impl D2DOverlayRenderer {
                 y2,
                 width,
                 color,
-            } => {
-                if color[3] > 0.005
-                    && let Ok(brush) = self.solid_brush(*color)
-                {
-                    unsafe {
-                        self.ctx.DrawLine(
-                            D2D_POINT_2F { x: *x1, y: *y1 },
-                            D2D_POINT_2F { x: *x2, y: *y2 },
-                            &brush,
-                            *width,
-                            None,
-                        );
-                    }
+            } => unsafe {
+                self.draw_line(*x1, *y1, *x2, *y2, *width, *color);
+            },
+            OverlayDrawCmd::Arc {
+                cx,
+                cy,
+                r,
+                start_deg,
+                sweep_deg,
+                width,
+                color,
+            } => unsafe {
+                self.draw_arc(*cx, *cy, *r, *start_deg, *sweep_deg, *width, *color);
+            },
+        }
+    }
+
+    unsafe fn draw_line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, color: [f32; 4]) {
+        if color[3] > 0.005
+            && let Ok(brush) = self.solid_brush(color)
+        {
+            unsafe {
+                self.ctx.DrawLine(
+                    D2D_POINT_2F { x: x1, y: y1 },
+                    D2D_POINT_2F { x: x2, y: y2 },
+                    &brush,
+                    width,
+                    self.round_stroke.as_ref(),
+                );
+            }
+        }
+    }
+
+    unsafe fn draw_circle(
+        &self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        width: f32,
+        color: [f32; 4],
+        filled: bool,
+    ) {
+        if color[3] <= 0.005 {
+            return;
+        }
+        if let Ok(brush) = self.solid_brush(color) {
+            let e = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: r,
+                radiusY: r,
+            };
+            unsafe {
+                if filled {
+                    self.ctx.FillEllipse(&e, &brush);
+                } else {
+                    self.ctx
+                        .DrawEllipse(&e, &brush, width, self.round_stroke.as_ref());
                 }
             }
         }
@@ -189,7 +287,8 @@ impl D2DOverlayRenderer {
         w: f32,
         h: f32,
         radius: f32,
-        fill: [f32; 4],
+        top: [f32; 4],
+        bottom: Option<[f32; 4]>,
         border: [f32; 4],
     ) {
         let rr = D2D1_ROUNDED_RECT {
@@ -202,15 +301,97 @@ impl D2DOverlayRenderer {
             radiusX: radius,
             radiusY: radius,
         };
-        if fill[3] > 0.005
-            && let Ok(brush) = self.solid_brush(fill)
-        {
-            unsafe { self.ctx.FillRoundedRectangle(&rr, &brush) };
+        unsafe {
+            if let Some(bot) = bottom {
+                let stops = [
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: d2d_color(top),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: d2d_color(bot),
+                    },
+                ];
+                let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: D2D_POINT_2F { x, y },
+                    endPoint: D2D_POINT_2F { x, y: y + h },
+                };
+                if let Ok(col) = ID2D1RenderTarget::CreateGradientStopCollection(
+                    &self.ctx,
+                    &stops,
+                    D2D1_GAMMA_2_2,
+                    D2D1_EXTEND_MODE_CLAMP,
+                ) && let Ok(brush) = self.ctx.CreateLinearGradientBrush(&props, None, &col)
+                {
+                    self.ctx.FillRoundedRectangle(&rr, &brush);
+                }
+            } else if top[3] > 0.005
+                && let Ok(brush) = self.solid_brush(top)
+            {
+                self.ctx.FillRoundedRectangle(&rr, &brush);
+            }
+            if border[3] > 0.005
+                && let Ok(brush) = self.solid_brush(border)
+            {
+                self.ctx.DrawRoundedRectangle(&rr, &brush, 1.0, None);
+            }
         }
-        if border[3] > 0.005
-            && let Ok(brush) = self.solid_brush(border)
-        {
-            unsafe { self.ctx.DrawRoundedRectangle(&rr, &brush, 1.0, None) };
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_arc(
+        &self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        start_deg: f32,
+        sweep_deg: f32,
+        width: f32,
+        color: [f32; 4],
+    ) {
+        if color[3] <= 0.005 || r <= 0.2 {
+            return;
+        }
+        let a0 = start_deg.to_radians();
+        let a1 = (start_deg + sweep_deg).to_radians();
+        let p0 = D2D_POINT_2F {
+            x: cx + r * a0.cos(),
+            y: cy + r * a0.sin(),
+        };
+        let p1 = D2D_POINT_2F {
+            x: cx + r * a1.cos(),
+            y: cy + r * a1.sin(),
+        };
+        unsafe {
+            let Ok(geom) = self.factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geom.Open() else {
+                return;
+            };
+            sink.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: p1,
+                size: D2D_SIZE_F {
+                    width: r,
+                    height: r,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: if sweep_deg.abs() > 180.0 {
+                    D2D1_ARC_SIZE_LARGE
+                } else {
+                    D2D1_ARC_SIZE_SMALL
+                },
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            if sink.Close().is_ok()
+                && let Ok(brush) = self.solid_brush(color)
+            {
+                self.ctx
+                    .DrawGeometry(&geom, &brush, width, self.round_stroke.as_ref());
+            }
         }
     }
 
@@ -252,13 +433,7 @@ impl D2DOverlayRenderer {
     }
 
     fn solid_brush(&self, c: [f32; 4]) -> windows::core::Result<ID2D1SolidColorBrush> {
-        let color = D2D1_COLOR_F {
-            r: c[0],
-            g: c[1],
-            b: c[2],
-            a: c[3],
-        };
-        unsafe { self.ctx.CreateSolidColorBrush(&color, None) }
+        unsafe { self.ctx.CreateSolidColorBrush(&d2d_color(c), None) }
     }
 
     fn text_format(
@@ -300,5 +475,14 @@ impl D2DOverlayRenderer {
             }
             Ok(fmt)
         }
+    }
+}
+
+const fn d2d_color(c: [f32; 4]) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: c[0],
+        g: c[1],
+        b: c[2],
+        a: c[3],
     }
 }

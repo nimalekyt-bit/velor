@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN,
-    VK_N, VK_S,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_D,
+    VK_LWIN, VK_N, VK_S,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
@@ -179,6 +179,20 @@ pub fn open_windows_settings() {
 
 pub fn open_task_manager() {
     let _ = std::process::Command::new("taskmgr.exe").spawn();
+}
+
+pub fn minimize_all_windows() {
+    send_key_combo(&[VK_LWIN, VK_D]);
+}
+
+pub fn open_explorer() {
+    let _ = std::process::Command::new("explorer.exe").spawn();
+}
+
+pub fn open_terminal() {
+    if std::process::Command::new("wt.exe").spawn().is_err() {
+        let _ = std::process::Command::new("powershell.exe").spawn();
+    }
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {

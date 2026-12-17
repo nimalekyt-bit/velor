@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{DockPosition, LayoutMode, MonitorInfo, PhysicalRect};
+use core_types::{DockPosition, LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, WindowId};
 use physics::Spring;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
@@ -13,14 +13,19 @@ use crate::state::VelorAppState;
 #[derive(Debug, Clone)]
 pub enum PopupAction {
     LaunchOrNew(usize),
+    ActivateWindow(WindowId),
     TogglePin(usize),
     OpenLocation(usize),
     CloseWindow(usize),
     OpenSettings,
     ToggleFullMacos,
     OpenStart,
+    OpenExplorer,
+    OpenTerminal,
     OpenTaskManager,
     OpenWindowsSettings,
+    ShowDesktop,
+    SetTheme(String),
     CycleTheme,
     SetPosition(DockPosition),
     SetLayout(LayoutMode),
@@ -32,6 +37,7 @@ pub enum PopupItem {
     Action {
         action: PopupAction,
         label: String,
+        shortcut: &'static str,
         checked: bool,
     },
     Separator,
@@ -63,7 +69,7 @@ impl GlassPopupMenu {
         screen_x: i32,
         screen_y: i32,
         items: Vec<PopupItem>,
-        theme: &ThemeConfig,
+        _theme: &ThemeConfig,
         guard: &mut VelorAppState,
         rctx: &RenderContext,
     ) -> Result<Self, String> {
@@ -71,12 +77,14 @@ impl GlassPopupMenu {
         let max_chars = items
             .iter()
             .filter_map(|i| match i {
-                PopupItem::Action { label, .. } => Some(label.chars().count()),
+                PopupItem::Action {
+                    label, shortcut, ..
+                } => Some(label.chars().count() + shortcut.len() + 2),
                 PopupItem::Separator => None,
             })
             .max()
-            .unwrap_or(14);
-        let w_dip = (max_chars as f32 * 7.6 + 52.0).clamp(220.0, 340.0);
+            .unwrap_or(16);
+        let w_dip = (max_chars as f32 * 7.6 + 64.0).clamp(240.0, 360.0);
         let mut h_dip = 14.0_f32;
         let mut rows = Vec::with_capacity(items.len());
         let mut cur_y = 7.0_f32;
@@ -130,7 +138,6 @@ impl GlassPopupMenu {
         host.show_activated();
         let mut open_spring = Spring::new(0.76);
         open_spring.set_target(1.0);
-        let _ = theme;
         Ok(Self {
             host,
             ev_rx,
@@ -157,9 +164,8 @@ impl GlassPopupMenu {
         let mut chosen = None;
         while let Ok(ev) = self.ev_rx.try_recv() {
             match ev {
-                HostWindowEvent::CursorMoved(px, py) => {
+                HostWindowEvent::CursorMoved(_, py) => {
                     let ly = py as f32 / self.scale;
-                    let _ = px;
                     self.hovered_row = self
                         .rows
                         .iter()
@@ -183,8 +189,8 @@ impl GlassPopupMenu {
         }
         let target = if self.closing { 0.0 } else { 1.0 };
         self.open_spring.set_target(target);
-        let tuning = guard.config.animation_preset.tuning().into();
-        self.open_spring.step(dt, tuning);
+        self.open_spring
+            .step(dt, guard.config.animation_preset.tuning().into());
 
         if self.closing && self.open_spring.value <= 0.12 {
             self.host.hide();
@@ -207,20 +213,27 @@ impl GlassPopupMenu {
         rctx: &mut RenderContext,
     ) {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
+        let dark = theme.tint_color[0] < 0.45;
+        let tint = if dark {
+            [0.09, 0.11, 0.16, 0.84]
+        } else {
+            [0.94, 0.96, 0.99, 0.88]
+        };
         render_glass_panel(
             GlassPanelParams {
                 dcomp: &self.dcomp,
                 capture: self.capture.as_ref(),
                 theme,
+                material_override: Some(MaterialKind::FrostedGlass),
                 background_luma: guard.background_luma,
                 scale: self.scale,
                 corner_radius_dip: 12.0,
                 squircle_power: 2.8,
-                refraction_ior: theme.refraction_ior,
+                refraction_ior: 1.06,
                 chromatic_aberration: 0.0,
-                specular_strength: theme.specular_strength,
-                tint_color: theme.tint_color,
-                rim_color: theme.rim_color,
+                specular_strength: 0.25,
+                tint_color: tint,
+                rim_color: [1.0, 1.0, 1.0, 0.26],
                 size_k: 0.90 + 0.10 * alpha,
                 alpha,
                 time_sec,
@@ -242,69 +255,109 @@ impl GlassPopupMenu {
         let s = self.scale;
         let dark = theme.tint_color[0] < 0.45;
         let text_col = if dark {
-            [0.95, 0.97, 1.0, alpha]
+            [0.96, 0.97, 1.0, alpha]
         } else {
             [0.08, 0.10, 0.14, alpha]
         };
-        let mut cmds = Vec::with_capacity(self.items.len() * 2);
+        let hint_col = [text_col[0], text_col[1], text_col[2], 0.48 * alpha];
+        let mut cmds = Vec::with_capacity(self.items.len() * 3);
         for (idx, (item, row)) in self.items.iter().zip(self.rows.iter()).enumerate() {
-            let y = row.y * s;
-            let h = row.h * s;
-            match item {
-                PopupItem::Separator => {
-                    cmds.push(OverlayDrawCmd::Line {
-                        x1: 12.0 * s,
-                        y1: y + h * 0.5,
-                        x2: sw as f32 - 12.0 * s,
-                        y2: y + h * 0.5,
-                        width: 1.0,
-                        color: [1.0, 1.0, 1.0, 0.14 * alpha],
-                    });
-                }
-                PopupItem::Action { label, checked, .. } => {
-                    if self.hovered_row == Some(idx) {
-                        cmds.push(OverlayDrawCmd::RoundedPill {
-                            x: 6.0 * s,
-                            y: y + 1.0 * s,
-                            w: sw as f32 - 12.0 * s,
-                            h: h - 2.0 * s,
-                            radius: 7.0 * s,
-                            fill: [
-                                theme.accent_color[0],
-                                theme.accent_color[1],
-                                theme.accent_color[2],
-                                0.72 * alpha,
-                            ],
-                            border: [0.0; 4],
-                        });
-                    }
-                    if *checked {
-                        cmds.push(OverlayDrawCmd::Text {
-                            text: "✓".to_owned(),
-                            x: 10.0 * s,
-                            y,
-                            w: 18.0 * s,
-                            h,
-                            color: text_col,
-                            size_px: 12.5 * s,
-                            bold: true,
-                            align: OverlayTextAlign::Center,
-                        });
-                    }
-                    cmds.push(OverlayDrawCmd::Text {
-                        text: label.clone(),
-                        x: 28.0 * s,
-                        y,
-                        w: sw as f32 - 38.0 * s,
-                        h,
-                        color: text_col,
-                        size_px: 13.0 * s,
-                        bold: false,
-                        align: OverlayTextAlign::Left,
-                    });
-                }
-            }
+            push_popup_row(
+                item,
+                row.y * s,
+                row.h * s,
+                sw as f32,
+                s,
+                self.hovered_row == Some(idx),
+                alpha,
+                theme.accent_color,
+                text_col,
+                hint_col,
+                &mut cmds,
+            );
         }
         overlay.draw_on_surface(&surface, &cmds);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_popup_row(
+    item: &PopupItem,
+    y: f32,
+    h: f32,
+    sw: f32,
+    s: f32,
+    hovered: bool,
+    alpha: f32,
+    accent: [f32; 4],
+    text_col: [f32; 4],
+    hint_col: [f32; 4],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    match item {
+        PopupItem::Separator => cmds.push(OverlayDrawCmd::Line {
+            x1: 12.0 * s,
+            y1: y + h * 0.5,
+            x2: sw - 12.0 * s,
+            y2: y + h * 0.5,
+            width: 1.0,
+            color: [1.0, 1.0, 1.0, 0.14 * alpha],
+        }),
+        PopupItem::Action {
+            label,
+            shortcut,
+            checked,
+            ..
+        } => {
+            if hovered {
+                cmds.push(OverlayDrawCmd::RoundedPill {
+                    x: 6.0 * s,
+                    y: y + 1.0 * s,
+                    w: sw - 12.0 * s,
+                    h: h - 2.0 * s,
+                    radius: 7.0 * s,
+                    fill: [accent[0], accent[1], accent[2], 0.78 * alpha],
+                    border: [0.0; 4],
+                });
+            }
+            if *checked {
+                cmds.push(OverlayDrawCmd::Text {
+                    text: "✓".to_owned(),
+                    x: 10.0 * s,
+                    y,
+                    w: 18.0 * s,
+                    h,
+                    color: text_col,
+                    size_px: 12.5 * s,
+                    bold: true,
+                    align: OverlayTextAlign::Center,
+                });
+            }
+            let hint_w = if shortcut.is_empty() { 0.0 } else { 58.0 * s };
+            cmds.push(OverlayDrawCmd::Text {
+                text: label.clone(),
+                x: 28.0 * s,
+                y,
+                w: sw - 38.0 * s - hint_w,
+                h,
+                color: text_col,
+                size_px: 13.0 * s,
+                bold: false,
+                align: OverlayTextAlign::Left,
+            });
+            if !shortcut.is_empty() {
+                cmds.push(OverlayDrawCmd::Text {
+                    text: (*shortcut).to_owned(),
+                    x: sw - 14.0 * s - hint_w,
+                    y,
+                    w: hint_w,
+                    h,
+                    color: hint_col,
+                    size_px: 11.5 * s,
+                    bold: false,
+                    align: OverlayTextAlign::Right,
+                });
+            }
+        }
     }
 }

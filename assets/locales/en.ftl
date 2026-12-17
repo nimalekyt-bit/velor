@@ -83,3 +83,14 @@ settings-screenshot-friendly = Screenshot Friendly
 settings-oled-care = OLED Protection
 settings-language = Language
 settings-telemetry = Live Performance
+
+topbar-file = File
+topbar-view = View
+topbar-windows = Windows
+menu-explorer = Open Explorer
+menu-terminal = Open Terminal
+menu-show-desktop = Show Desktop
+cc-active = Active
+cc-off = Off
+cc-hidden = Hidden
+cc-shown = Visible

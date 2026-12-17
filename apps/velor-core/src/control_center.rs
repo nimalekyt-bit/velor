@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
 use physics::Spring;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
@@ -12,10 +12,11 @@ use win_platform::window_host::{HostWindow, HostWindowEvent};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{GlassPanelParams, render_glass_panel};
 use crate::ipc_handler::load_active_theme;
+use crate::macos_icons::{push_badge_tile, push_speaker_icon, push_wifi_icon};
 use crate::state::VelorAppState;
 
-const CC_W_DIP: f32 = 316.0;
-const CC_H_DIP: f32 = 264.0;
+const CC_W_DIP: f32 = 330.0;
+const CC_H_DIP: f32 = 282.0;
 
 pub struct ControlCenterPopup {
     host: HostWindow,
@@ -34,11 +35,10 @@ pub struct ControlCenterPopup {
 impl ControlCenterPopup {
     pub fn open(
         mon: &MonitorInfo,
-        theme: &ThemeConfig,
+        _theme: &ThemeConfig,
         guard: &mut VelorAppState,
         rctx: &RenderContext,
     ) -> Result<Self, String> {
-        let _ = theme;
         let scale = mon.scale_factor().factor();
         let w_px = (CC_W_DIP * scale).round() as i32;
         let h_px = (CC_H_DIP * scale).round() as i32;
@@ -92,9 +92,8 @@ impl ControlCenterPopup {
         while let Ok(ev) = self.ev_rx.try_recv() {
             match ev {
                 HostWindowEvent::LeftDown(px, py) => {
-                    let lx = px as f32 / self.scale;
-                    let ly = py as f32 / self.scale;
-                    if (148.0..=204.0).contains(&ly) && (16.0..=CC_W_DIP - 16.0).contains(&lx) {
+                    let (lx, ly) = (px as f32 / self.scale, py as f32 / self.scale);
+                    if (154.0..=220.0).contains(&ly) && (16.0..=CC_W_DIP - 16.0).contains(&lx) {
                         self.dragging_slider = true;
                         self.update_volume_from_x(lx);
                     }
@@ -147,10 +146,10 @@ impl ControlCenterPopup {
         guard: &mut VelorAppState,
         theme: &mut ThemeConfig,
     ) {
-        if (44.0..=92.0).contains(&ly) && (160.0..=300.0).contains(&lx) {
+        if (42.0..=94.0).contains(&ly) && (168.0..=CC_W_DIP - 16.0).contains(&lx) {
             guard.config.game_guard.enabled = !guard.config.game_guard.enabled;
             guard.config_dirty = true;
-        } else if (98.0..=142.0).contains(&ly) && (16.0..=154.0).contains(&lx) {
+        } else if (100.0..=150.0).contains(&ly) && (16.0..=162.0).contains(&lx) {
             let next = if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
                 let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
                 TaskbarMode::KeepWindows
@@ -161,7 +160,7 @@ impl ControlCenterPopup {
             };
             guard.config.taskbar_mode = next;
             guard.config_dirty = true;
-        } else if (98.0..=142.0).contains(&ly) && (160.0..=300.0).contains(&lx) {
+        } else if (100.0..=150.0).contains(&ly) && (168.0..=CC_W_DIP - 16.0).contains(&lx) {
             let ids = ThemeConfig::builtin_ids();
             let cur = ids
                 .iter()
@@ -170,7 +169,7 @@ impl ControlCenterPopup {
             guard.config.active_theme = ids[(cur + 1) % ids.len()].to_owned();
             *theme = load_active_theme(&guard.config, guard.safe_mode);
             guard.config_dirty = true;
-        } else if (214.0..=250.0).contains(&ly) && (16.0..=CC_W_DIP - 16.0).contains(&lx) {
+        } else if (230.0..=268.0).contains(&ly) && (16.0..=CC_W_DIP - 16.0).contains(&lx) {
             guard.open_settings_requested = true;
             self.closing = true;
         }
@@ -185,20 +184,27 @@ impl ControlCenterPopup {
         rctx: &mut RenderContext,
     ) {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
+        let dark = theme.tint_color[0] < 0.45;
+        let tint = if dark {
+            [0.09, 0.11, 0.16, 0.80]
+        } else {
+            [0.94, 0.96, 0.99, 0.86]
+        };
         render_glass_panel(
             GlassPanelParams {
                 dcomp: &self.dcomp,
                 capture: self.capture.as_ref(),
                 theme,
+                material_override: Some(MaterialKind::FrostedGlass),
                 background_luma: guard.background_luma,
                 scale: self.scale,
                 corner_radius_dip: 18.0,
                 squircle_power: 3.0,
-                refraction_ior: theme.refraction_ior,
-                chromatic_aberration: theme.chromatic_aberration * 0.5,
-                specular_strength: theme.specular_strength,
-                tint_color: theme.tint_color,
-                rim_color: theme.rim_color,
+                refraction_ior: 1.06,
+                chromatic_aberration: 0.0,
+                specular_strength: 0.25,
+                tint_color: tint,
+                rim_color: [1.0, 1.0, 1.0, 0.26],
                 size_k: 0.90 + 0.10 * alpha,
                 alpha,
                 time_sec,
@@ -224,109 +230,157 @@ impl ControlCenterPopup {
             return;
         };
         let s = self.scale;
-        let fg = if theme.tint_color[0] < 0.45 {
+        let dark = theme.tint_color[0] < 0.45;
+        let fg = if dark {
             [0.96, 0.98, 1.0, alpha]
         } else {
             [0.08, 0.10, 0.14, alpha]
         };
+        let sub = [fg[0], fg[1], fg[2], 0.62 * alpha];
         let ac = [
             theme.accent_color[0],
             theme.accent_color[1],
             theme.accent_color[2],
-            0.85 * alpha,
+            0.90 * alpha,
         ];
-        let idle = [1.0, 1.0, 1.0, 0.10 * alpha];
-        let border = [1.0, 1.0, 1.0, 0.22 * alpha];
+        let card = [1.0, 1.0, 1.0, 0.09 * alpha];
+        let border = [1.0, 1.0, 1.0, 0.16 * alpha];
 
-        let mut cmds = Vec::new();
-        self.push_cc_cards(
-            &mut cmds, s, alpha, idle, border, ac, fg, i18n, guard, theme,
+        let mut cmds = vec![OverlayDrawCmd::Text {
+            text: i18n.text("cc-title"),
+            x: 18.0 * s,
+            y: 12.0 * s,
+            w: 260.0 * s,
+            h: 24.0 * s,
+            color: fg,
+            size_px: 14.0 * s,
+            bold: true,
+            align: OverlayTextAlign::Left,
+        }];
+        self.push_cc_tiles(
+            &mut cmds, s, alpha, card, border, ac, fg, sub, i18n, guard, theme,
         );
-        self.push_cc_slider(&mut cmds, s, alpha, idle, border, ac, fg, i18n);
-        push_cc_tile(
-            &mut cmds,
-            s,
-            [16.0, 214.0, CC_W_DIP - 32.0, 36.0],
-            idle,
-            border,
-            fg,
-            i18n.text("menu-settings"),
-        );
+        self.push_cc_slider(&mut cmds, s, alpha, card, border, ac, fg, i18n);
+        cmds.extend([
+            OverlayDrawCmd::RoundedPill {
+                x: 16.0 * s,
+                y: 230.0 * s,
+                w: (CC_W_DIP - 32.0) * s,
+                h: 36.0 * s,
+                radius: 10.0 * s,
+                fill: card,
+                border,
+            },
+            OverlayDrawCmd::Text {
+                text: i18n.text("menu-settings"),
+                x: 24.0 * s,
+                y: 230.0 * s,
+                w: (CC_W_DIP - 48.0) * s,
+                h: 36.0 * s,
+                color: fg,
+                size_px: 12.5 * s,
+                bold: true,
+                align: OverlayTextAlign::Center,
+            },
+        ]);
         overlay.draw_on_surface(&surface, &cmds);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn push_cc_cards(
+    fn push_cc_tiles(
         &self,
         cmds: &mut Vec<OverlayDrawCmd>,
         s: f32,
         alpha: f32,
-        idle: [f32; 4],
+        card: [f32; 4],
         border: [f32; 4],
         ac: [f32; 4],
         fg: [f32; 4],
+        sub: [f32; 4],
         i18n: &I18nService,
         guard: &VelorAppState,
         theme: &ThemeConfig,
     ) {
-        let _ = alpha;
-        let net_txt = i18n.text(if self.net_online {
+        let rep = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
+        let net_sub = i18n.text(if self.net_online {
             "cc-online"
         } else {
             "cc-offline"
         });
-        let rep = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
-        cmds.push(OverlayDrawCmd::Text {
-            text: i18n.text("cc-title"),
-            x: 16.0 * s,
-            y: 12.0 * s,
-            w: 240.0 * s,
-            h: 24.0 * s,
-            color: fg,
-            size_px: 13.5 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
+        let gg_sub = i18n.text(if guard.config.game_guard.enabled {
+            "cc-active"
+        } else {
+            "cc-off"
         });
-        push_cc_tile(
-            cmds,
-            s,
-            [16.0, 44.0, 138.0, 46.0],
-            if self.net_online { ac } else { idle },
-            border,
-            fg,
-            net_txt,
-        );
-        push_cc_tile(
-            cmds,
-            s,
-            [160.0, 44.0, 140.0, 46.0],
-            if guard.config.game_guard.enabled {
-                ac
-            } else {
-                idle
+        let rep_sub = i18n.text(if rep { "cc-hidden" } else { "cc-shown" });
+
+        let tiles = [
+            (
+                [16.0, 42.0, 146.0, 50.0],
+                self.net_online,
+                i18n.text("cc-network"),
+                net_sub,
+            ),
+            (
+                [168.0, 42.0, 146.0, 50.0],
+                guard.config.game_guard.enabled,
+                i18n.text("cc-game-guard"),
+                gg_sub,
+            ),
+            (
+                [16.0, 100.0, 146.0, 50.0],
+                rep,
+                i18n.text("cc-replace-taskbar"),
+                rep_sub,
+            ),
+            (
+                [168.0, 100.0, 146.0, 50.0],
+                false,
+                i18n.text("menu-theme"),
+                theme.name.clone(),
+            ),
+        ];
+        for (rect, active, title, subtitle) in tiles {
+            push_badge_tile(
+                cmds, s, rect, active, card, border, ac, fg, sub, title, subtitle,
+            );
+        }
+        push_wifi_icon(34.0 * s, 67.0 * s, s * 0.9, self.net_online, fg, cmds);
+        cmds.extend([
+            OverlayDrawCmd::Text {
+                text: "🎮".to_owned(),
+                x: 174.0 * s,
+                y: 55.0 * s,
+                w: 24.0 * s,
+                h: 24.0 * s,
+                color: fg,
+                size_px: 12.5 * s,
+                bold: false,
+                align: OverlayTextAlign::Center,
             },
-            border,
-            fg,
-            i18n.text("cc-game-guard"),
-        );
-        push_cc_tile(
-            cmds,
-            s,
-            [16.0, 98.0, 138.0, 44.0],
-            if rep { ac } else { idle },
-            border,
-            fg,
-            i18n.text("cc-replace-taskbar"),
-        );
-        push_cc_tile(
-            cmds,
-            s,
-            [160.0, 98.0, 140.0, 44.0],
-            idle,
-            border,
-            fg,
-            theme.name.clone(),
-        );
+            OverlayDrawCmd::Text {
+                text: "⌘".to_owned(),
+                x: 22.0 * s,
+                y: 113.0 * s,
+                w: 24.0 * s,
+                h: 24.0 * s,
+                color: fg,
+                size_px: 13.0 * s,
+                bold: true,
+                align: OverlayTextAlign::Center,
+            },
+            OverlayDrawCmd::Circle {
+                cx: 186.0 * s,
+                cy: 125.0 * s,
+                r: 7.0 * s,
+                fill: [
+                    theme.accent_color[0],
+                    theme.accent_color[1],
+                    theme.accent_color[2],
+                    alpha,
+                ],
+            },
+        ]);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -335,22 +389,22 @@ impl ControlCenterPopup {
         cmds: &mut Vec<OverlayDrawCmd>,
         s: f32,
         alpha: f32,
-        idle: [f32; 4],
+        card: [f32; 4],
         border: [f32; 4],
-        ac: [f32; 4],
+        _ac: [f32; 4],
         fg: [f32; 4],
         i18n: &I18nService,
     ) {
-        let slider_w = (CC_W_DIP - 52.0) * s;
-        let fill_w = (slider_w * self.volume).max(6.0 * s);
+        let track_w = (CC_W_DIP - 56.0) * s;
+        let fill_w = (track_w * self.volume).max(26.0 * s);
         cmds.extend([
             OverlayDrawCmd::RoundedPill {
                 x: 16.0 * s,
-                y: 150.0 * s,
+                y: 158.0 * s,
                 w: (CC_W_DIP - 32.0) * s,
-                h: 52.0 * s,
-                radius: 12.0 * s,
-                fill: idle,
+                h: 64.0 * s,
+                radius: 13.0 * s,
+                fill: card,
                 border,
             },
             OverlayDrawCmd::Text {
@@ -359,70 +413,42 @@ impl ControlCenterPopup {
                     i18n.text("cc-sound"),
                     (self.volume * 100.0).round() as i32
                 ),
-                x: 26.0 * s,
-                y: 154.0 * s,
-                w: 180.0 * s,
+                x: 28.0 * s,
+                y: 162.0 * s,
+                w: 220.0 * s,
                 h: 20.0 * s,
                 color: fg,
-                size_px: 11.5 * s,
-                bold: false,
+                size_px: 12.0 * s,
+                bold: true,
                 align: OverlayTextAlign::Left,
             },
             OverlayDrawCmd::RoundedPill {
-                x: 26.0 * s,
-                y: 180.0 * s,
-                w: slider_w,
-                h: 6.0 * s,
-                radius: 3.0 * s,
-                fill: [1.0, 1.0, 1.0, 0.20 * alpha],
-                border: [0.0; 4],
+                x: 28.0 * s,
+                y: 186.0 * s,
+                w: track_w,
+                h: 26.0 * s,
+                radius: 13.0 * s,
+                fill: [1.0, 1.0, 1.0, 0.14 * alpha],
+                border,
             },
             OverlayDrawCmd::RoundedPill {
-                x: 26.0 * s,
-                y: 180.0 * s,
+                x: 28.0 * s,
+                y: 186.0 * s,
                 w: fill_w,
-                h: 6.0 * s,
-                radius: 3.0 * s,
-                fill: ac,
+                h: 26.0 * s,
+                radius: 13.0 * s,
+                fill: [0.95, 0.97, 1.0, 0.88 * alpha],
                 border: [0.0; 4],
             },
-            OverlayDrawCmd::Circle {
-                cx: 26.0 * s + fill_w,
-                cy: 183.0 * s,
-                r: 7.5 * s,
-                fill: [1.0, 1.0, 1.0, alpha],
-            },
         ]);
+        push_speaker_icon(
+            42.0 * s,
+            199.0 * s,
+            s * 0.78,
+            self.volume,
+            false,
+            [0.10, 0.12, 0.18, alpha],
+            cmds,
+        );
     }
-}
-
-fn push_cc_tile(
-    cmds: &mut Vec<OverlayDrawCmd>,
-    s: f32,
-    r: [f32; 4],
-    fill: [f32; 4],
-    border: [f32; 4],
-    fg: [f32; 4],
-    text: String,
-) {
-    cmds.push(OverlayDrawCmd::RoundedPill {
-        x: r[0] * s,
-        y: r[1] * s,
-        w: r[2] * s,
-        h: r[3] * s,
-        radius: 11.0 * s,
-        fill,
-        border,
-    });
-    cmds.push(OverlayDrawCmd::Text {
-        text,
-        x: (r[0] + 6.0) * s,
-        y: r[1] * s,
-        w: (r[2] - 12.0) * s,
-        h: r[3] * s,
-        color: fg,
-        size_px: 11.8 * s,
-        bold: true,
-        align: OverlayTextAlign::Center,
-    });
 }

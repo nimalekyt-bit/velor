@@ -1,4 +1,5 @@
 use config::ThemeConfig;
+use core_types::MaterialKind;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::{
     DCompSurface, MaterialFrameParams, MaterialUniforms, OverlayDrawCmd, OverlayTextAlign,
@@ -6,12 +7,16 @@ use render_engine::{
 };
 
 use crate::frame_render::RenderContext;
+use crate::macos_icons::{
+    push_battery_icon, push_cc_icon, push_search_icon, push_speaker_icon, push_wifi_icon,
+};
 use crate::top_bar::TopZone;
 
 pub struct GlassPanelParams<'a> {
     pub dcomp: &'a DCompSurface,
     pub capture: Option<&'a DesktopCaptureRoi>,
     pub theme: &'a ThemeConfig,
+    pub material_override: Option<MaterialKind>,
     pub background_luma: f32,
     pub scale: f32,
     pub corner_radius_dip: f32,
@@ -32,6 +37,9 @@ pub fn render_glass_panel(p: GlassPanelParams<'_>, rctx: &mut RenderContext) {
     let bg_srv = has_bg.then(|| p.capture.map(|c| c.srv())).flatten();
     let mut panel_theme = p.theme.clone();
     panel_theme.corner_radius = p.corner_radius_dip;
+    if let Some(mat) = p.material_override {
+        panel_theme.material = mat;
+    }
     let margin = if p.corner_radius_dip > 0.0 { 2.0 } else { 0.0 };
     let uniforms = MaterialUniforms {
         surface_size: [sw as f32, sh as f32],
@@ -81,14 +89,15 @@ pub fn push_top_bar_zone(
     h: f32,
     s: f32,
     fg: [f32; 4],
-    accent: [f32; 4],
     clock_text: &str,
     layout_tag: &str,
-    volume_text: &str,
+    volume: f32,
+    muted: bool,
     battery_pct: Option<u8>,
     net_connected: bool,
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
+    let cy = h * 0.5;
     match zone {
         TopZone::Clock => cmds.push(OverlayDrawCmd::Text {
             text: clock_text.to_owned(),
@@ -97,34 +106,24 @@ pub fn push_top_bar_zone(
             w,
             h,
             color: fg,
-            size_px: 12.5 * s,
+            size_px: 12.3 * s,
             bold: true,
             align: OverlayTextAlign::Center,
         }),
         TopZone::Battery => {
             if let Some(pct) = battery_pct {
-                cmds.push(OverlayDrawCmd::Text {
-                    text: format!("{pct}%"),
-                    x,
-                    y: 0.0,
-                    w,
-                    h,
-                    color: fg,
-                    size_px: 11.5 * s,
-                    bold: false,
-                    align: OverlayTextAlign::Center,
-                });
+                push_battery_icon(x + 2.0 * s, cy, s, pct, fg, cmds);
             }
         }
         TopZone::Keyboard => cmds.extend([
             OverlayDrawCmd::RoundedPill {
-                x: x + 3.0 * s,
-                y: 6.0 * s,
-                w: w - 6.0 * s,
-                h: h - 12.0 * s,
-                radius: 4.0 * s,
-                fill: [fg[0], fg[1], fg[2], 0.12],
-                border: [fg[0], fg[1], fg[2], 0.28],
+                x: x + 4.0 * s,
+                y: 6.5 * s,
+                w: w - 8.0 * s,
+                h: h - 13.0 * s,
+                radius: 4.5 * s,
+                fill: [fg[0], fg[1], fg[2], 0.14],
+                border: [fg[0], fg[1], fg[2], 0.34],
             },
             OverlayDrawCmd::Text {
                 text: layout_tag.to_owned(),
@@ -133,85 +132,33 @@ pub fn push_top_bar_zone(
                 w,
                 h,
                 color: fg,
-                size_px: 11.0 * s,
+                size_px: 10.8 * s,
                 bold: true,
                 align: OverlayTextAlign::Center,
             },
         ]),
-        TopZone::Volume => cmds.push(OverlayDrawCmd::Text {
-            text: volume_text.to_owned(),
-            x,
-            y: 0.0,
-            w,
-            h,
-            color: fg,
-            size_px: 12.0 * s,
-            bold: false,
-            align: OverlayTextAlign::Center,
-        }),
-        _ => push_top_bar_icon_zone(zone, x, w, h, s, fg, accent, net_connected, cmds),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_top_bar_icon_zone(
-    zone: TopZone,
-    x: f32,
-    w: f32,
-    h: f32,
-    s: f32,
-    fg: [f32; 4],
-    accent: [f32; 4],
-    net_connected: bool,
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    match zone {
-        TopZone::Network => cmds.push(OverlayDrawCmd::Circle {
-            cx: x + w * 0.5,
-            cy: h * 0.5,
-            r: 4.2 * s,
-            fill: if net_connected {
-                accent
+        TopZone::Volume => {
+            push_speaker_icon(x + 14.0 * s, cy, s, volume, muted, fg, cmds);
+            let txt = if muted {
+                "0%".to_owned()
             } else {
-                [0.95, 0.35, 0.35, 0.9]
-            },
-        }),
-        TopZone::ControlCenter => cmds.extend([
-            OverlayDrawCmd::RoundedPill {
-                x: x + 6.0 * s,
-                y: 8.5 * s,
-                w: 15.0 * s,
-                h: 5.5 * s,
-                radius: 2.8 * s,
-                fill: [fg[0], fg[1], fg[2], 0.35],
-                border: fg,
-            },
-            OverlayDrawCmd::RoundedPill {
-                x: x + 6.0 * s,
-                y: 16.5 * s,
-                w: 15.0 * s,
-                h: 5.5 * s,
-                radius: 2.8 * s,
-                fill: accent,
-                border: fg,
-            },
-        ]),
-        TopZone::Search => cmds.extend([
-            OverlayDrawCmd::Circle {
-                cx: x + w * 0.45,
-                cy: h * 0.45,
-                r: 4.5 * s,
-                fill: [fg[0], fg[1], fg[2], 0.25],
-            },
-            OverlayDrawCmd::Line {
-                x1: x + w * 0.45 + 3.2 * s,
-                y1: h * 0.45 + 3.2 * s,
-                x2: x + w * 0.45 + 7.2 * s,
-                y2: h * 0.45 + 7.2 * s,
-                width: 1.8 * s,
+                format!("{}%", (volume * 100.0).round() as i32)
+            };
+            cmds.push(OverlayDrawCmd::Text {
+                text: txt,
+                x: x + 22.0 * s,
+                y: 0.0,
+                w: w - 24.0 * s,
+                h,
                 color: fg,
-            },
-        ]),
-        _ => {}
+                size_px: 11.5 * s,
+                bold: false,
+                align: OverlayTextAlign::Center,
+            });
+        }
+        TopZone::Network => push_wifi_icon(x + w * 0.5, cy, s, net_connected, fg, cmds),
+        TopZone::ControlCenter => push_cc_icon(x + w * 0.5, cy, s, fg, cmds),
+        TopZone::Search => push_search_icon(x + w * 0.5, cy, s, fg, cmds),
+        TopZone::System | TopZone::File | TopZone::View | TopZone::Windows => {}
     }
 }

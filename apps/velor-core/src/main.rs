@@ -11,6 +11,7 @@ mod frame_render;
 mod glass_panel;
 mod glass_popup;
 mod ipc_handler;
+mod macos_icons;
 mod onboarding;
 mod runtime;
 mod settings_controls;

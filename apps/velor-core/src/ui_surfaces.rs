@@ -12,14 +12,17 @@ use win_platform::window_host::HostWindow;
 
 use crate::autostart::build_autostart_command;
 use crate::cli::CliArgs;
-use crate::context_menus::{apply_popup_action, build_dock_items, build_system_popup_items};
+use crate::context_menus::{
+    apply_popup_action, build_dock_items, build_file_popup_items, build_system_popup_items,
+    build_view_popup_items, build_windows_popup_items,
+};
 use crate::control_center::ControlCenterPopup;
 use crate::frame_render::RenderContext;
 use crate::glass_popup::GlassPopupMenu;
 use crate::onboarding::should_show_onboarding;
 use crate::settings_window::SettingsWindow;
 use crate::state::VelorAppState;
-use crate::top_bar::{TopBarAction, TopBarController};
+use crate::top_bar::{TopBarAction, TopBarController, TopZone};
 
 pub struct UiSurfaces {
     pub top_bar: Option<TopBarController>,
@@ -156,8 +159,13 @@ pub fn step_secondary_surfaces(
     if let Some(ref mut bar) = surfaces.top_bar {
         for act in bar.tick(i18n, time_sec, theme, guard, rctx, smoke_test) {
             match act {
-                TopBarAction::OpenSystemMenu(sx, sy) => {
-                    let items = build_system_popup_items(i18n, guard);
+                TopBarAction::OpenMenu(zone, sx, sy) => {
+                    let items = match zone {
+                        TopZone::File => build_file_popup_items(i18n),
+                        TopZone::View => build_view_popup_items(i18n, guard),
+                        TopZone::Windows => build_windows_popup_items(i18n, guard),
+                        _ => build_system_popup_items(i18n, guard),
+                    };
                     surfaces.popup =
                         GlassPopupMenu::open(mon, sx, sy, items, theme, guard, rctx).ok();
                 }

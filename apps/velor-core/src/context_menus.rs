@@ -8,6 +8,15 @@ use crate::glass_popup::{PopupAction, PopupItem};
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 
+fn act(action: PopupAction, label: String, shortcut: &'static str, checked: bool) -> PopupItem {
+    PopupItem::Action {
+        action,
+        label,
+        shortcut,
+        checked,
+    }
+}
+
 #[must_use]
 pub fn build_context_popup_items(
     i18n: &I18nService,
@@ -26,149 +35,201 @@ pub fn build_context_popup_items(
 
 #[must_use]
 pub fn build_system_popup_items(i18n: &I18nService, guard: &VelorAppState) -> Vec<PopupItem> {
-    let is_full_macos = guard.config.layout == LayoutMode::DualBar
+    let is_full = guard.config.layout == LayoutMode::DualBar
         && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
     vec![
-        PopupItem::Action {
-            action: PopupAction::OpenSettings,
-            label: i18n.text("menu-settings"),
-            checked: false,
-        },
-        PopupItem::Action {
-            action: PopupAction::ToggleFullMacos,
-            label: i18n.text("menu-macos-full"),
-            checked: is_full_macos,
-        },
+        act(
+            PopupAction::OpenSettings,
+            i18n.text("menu-settings"),
+            "⌘,",
+            false,
+        ),
+        act(
+            PopupAction::ToggleFullMacos,
+            i18n.text("menu-macos-full"),
+            "",
+            is_full,
+        ),
         PopupItem::Separator,
-        PopupItem::Action {
-            action: PopupAction::OpenStart,
-            label: i18n.text("sys-start"),
-            checked: false,
-        },
-        PopupItem::Action {
-            action: PopupAction::OpenWindowsSettings,
-            label: i18n.text("sys-settings"),
-            checked: false,
-        },
-        PopupItem::Action {
-            action: PopupAction::OpenTaskManager,
-            label: i18n.text("sys-task-manager"),
-            checked: false,
-        },
+        act(PopupAction::OpenStart, i18n.text("sys-start"), "Win", false),
+        act(
+            PopupAction::OpenWindowsSettings,
+            i18n.text("sys-settings"),
+            "Win+I",
+            false,
+        ),
+        act(
+            PopupAction::OpenTaskManager,
+            i18n.text("sys-task-manager"),
+            "",
+            false,
+        ),
         PopupItem::Separator,
-        PopupItem::Action {
-            action: PopupAction::CycleTheme,
-            label: format!(
-                "{} ({})",
-                i18n.text("menu-theme"),
-                guard.config.active_theme
-            ),
-            checked: false,
-        },
-        PopupItem::Separator,
-        PopupItem::Action {
-            action: PopupAction::ExitApp,
-            label: i18n.text("tray-exit"),
-            checked: false,
-        },
+        act(PopupAction::ExitApp, i18n.text("tray-exit"), "Esc", false),
     ]
 }
 
+#[must_use]
+pub fn build_file_popup_items(i18n: &I18nService) -> Vec<PopupItem> {
+    vec![
+        act(
+            PopupAction::OpenExplorer,
+            i18n.text("menu-explorer"),
+            "Win+E",
+            false,
+        ),
+        act(
+            PopupAction::OpenTerminal,
+            i18n.text("menu-terminal"),
+            "",
+            false,
+        ),
+        PopupItem::Separator,
+        act(
+            PopupAction::ShowDesktop,
+            i18n.text("menu-show-desktop"),
+            "Win+D",
+            false,
+        ),
+    ]
+}
+
+#[must_use]
+pub fn build_view_popup_items(i18n: &I18nService, guard: &VelorAppState) -> Vec<PopupItem> {
+    let mut items = Vec::new();
+    for id in ThemeConfig::builtin_ids() {
+        let name = ThemeConfig::builtin(id).map_or_else(|_| (*id).to_owned(), |t| t.name);
+        items.push(act(
+            PopupAction::SetTheme((*id).to_owned()),
+            name,
+            "",
+            guard.config.active_theme == *id,
+        ));
+    }
+    items.push(PopupItem::Separator);
+    items.push(act(
+        PopupAction::OpenSettings,
+        i18n.text("menu-settings"),
+        "⌘,",
+        false,
+    ));
+    items
+}
+
+#[must_use]
+pub fn build_windows_popup_items(i18n: &I18nService, guard: &VelorAppState) -> Vec<PopupItem> {
+    let mut items = Vec::new();
+    for app in guard.apps.iter().take(10) {
+        if let Some(hwnd) = app.primary_hwnd {
+            items.push(act(
+                PopupAction::ActivateWindow(hwnd),
+                app.title.clone(),
+                "",
+                app.state == core_types::WindowState::Focused,
+            ));
+        }
+    }
+    if !items.is_empty() {
+        items.push(PopupItem::Separator);
+    }
+    items.push(act(
+        PopupAction::ShowDesktop,
+        i18n.text("menu-show-desktop"),
+        "Win+D",
+        false,
+    ));
+    items
+}
+
 fn build_app_items(i18n: &I18nService, idx: usize, app: &core_types::AppItem) -> Vec<PopupItem> {
-    let launch_label = if app.window_count > 0 {
-        i18n.text("menu-new-window")
+    let launch_label = i18n.text(if app.window_count > 0 {
+        "menu-new-window"
     } else {
-        i18n.text("menu-launch")
-    };
-    let pin_label = if app.pinned {
-        i18n.text("menu-unpin")
-    } else {
-        i18n.text("menu-pin")
-    };
+        "menu-launch"
+    });
+    let pin_label = i18n.text(if app.pinned { "menu-unpin" } else { "menu-pin" });
     let mut items = vec![
-        PopupItem::Action {
-            action: PopupAction::LaunchOrNew(idx),
-            label: launch_label,
-            checked: false,
-        },
-        PopupItem::Action {
-            action: PopupAction::TogglePin(idx),
-            label: pin_label,
-            checked: app.pinned,
-        },
-        PopupItem::Action {
-            action: PopupAction::OpenLocation(idx),
-            label: i18n.text("menu-open-location"),
-            checked: false,
-        },
+        act(PopupAction::LaunchOrNew(idx), launch_label, "MMB", false),
+        act(PopupAction::TogglePin(idx), pin_label, "", app.pinned),
+        act(
+            PopupAction::OpenLocation(idx),
+            i18n.text("menu-open-location"),
+            "",
+            false,
+        ),
     ];
     if app.primary_hwnd.is_some() {
         items.push(PopupItem::Separator);
-        items.push(PopupItem::Action {
-            action: PopupAction::CloseWindow(idx),
-            label: i18n.text("menu-close-window"),
-            checked: false,
-        });
+        items.push(act(
+            PopupAction::CloseWindow(idx),
+            i18n.text("menu-close-window"),
+            "",
+            false,
+        ));
     }
     items
 }
 
 pub fn build_dock_items(i18n: &I18nService, guard: &VelorAppState) -> Vec<PopupItem> {
-    let is_full_macos = guard.config.layout == LayoutMode::DualBar
+    let is_full = guard.config.layout == LayoutMode::DualBar
         && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
     vec![
-        PopupItem::Action {
-            action: PopupAction::OpenSettings,
-            label: i18n.text("menu-settings"),
-            checked: false,
-        },
-        PopupItem::Action {
-            action: PopupAction::ToggleFullMacos,
-            label: i18n.text("menu-macos-full"),
-            checked: is_full_macos,
-        },
-        PopupItem::Action {
-            action: PopupAction::CycleTheme,
-            label: format!(
+        act(
+            PopupAction::OpenSettings,
+            i18n.text("menu-settings"),
+            "⌘,",
+            false,
+        ),
+        act(
+            PopupAction::ToggleFullMacos,
+            i18n.text("menu-macos-full"),
+            "",
+            is_full,
+        ),
+        act(
+            PopupAction::CycleTheme,
+            format!(
                 "{} ({})",
                 i18n.text("menu-theme"),
                 guard.config.active_theme
             ),
-            checked: false,
-        },
+            "",
+            false,
+        ),
         PopupItem::Separator,
-        PopupItem::Action {
-            action: PopupAction::SetLayout(LayoutMode::DualBar),
-            label: i18n.text("layout-dual-bar"),
-            checked: guard.config.layout == LayoutMode::DualBar,
-        },
-        PopupItem::Action {
-            action: PopupAction::SetLayout(LayoutMode::FloatingDock),
-            label: i18n.text("layout-floating-dock"),
-            checked: guard.config.layout == LayoutMode::FloatingDock,
-        },
+        act(
+            PopupAction::SetLayout(LayoutMode::DualBar),
+            i18n.text("layout-dual-bar"),
+            "",
+            guard.config.layout == LayoutMode::DualBar,
+        ),
+        act(
+            PopupAction::SetLayout(LayoutMode::FloatingDock),
+            i18n.text("layout-floating-dock"),
+            "",
+            guard.config.layout == LayoutMode::FloatingDock,
+        ),
         PopupItem::Separator,
-        PopupItem::Action {
-            action: PopupAction::SetPosition(DockPosition::Bottom),
-            label: i18n.text("pos-bottom"),
-            checked: guard.config.position == DockPosition::Bottom,
-        },
-        PopupItem::Action {
-            action: PopupAction::SetPosition(DockPosition::Left),
-            label: i18n.text("pos-left"),
-            checked: guard.config.position == DockPosition::Left,
-        },
-        PopupItem::Action {
-            action: PopupAction::SetPosition(DockPosition::Right),
-            label: i18n.text("pos-right"),
-            checked: guard.config.position == DockPosition::Right,
-        },
+        act(
+            PopupAction::SetPosition(DockPosition::Bottom),
+            i18n.text("pos-bottom"),
+            "",
+            guard.config.position == DockPosition::Bottom,
+        ),
+        act(
+            PopupAction::SetPosition(DockPosition::Left),
+            i18n.text("pos-left"),
+            "",
+            guard.config.position == DockPosition::Left,
+        ),
+        act(
+            PopupAction::SetPosition(DockPosition::Right),
+            i18n.text("pos-right"),
+            "",
+            guard.config.position == DockPosition::Right,
+        ),
         PopupItem::Separator,
-        PopupItem::Action {
-            action: PopupAction::ExitApp,
-            label: i18n.text("tray-exit"),
-            checked: false,
-        },
+        act(PopupAction::ExitApp, i18n.text("tray-exit"), "Esc", false),
     ]
 }
 
@@ -184,6 +245,9 @@ pub fn apply_popup_action(
             {
                 guard.trigger_launch_bounce(idx);
             }
+        }
+        PopupAction::ActivateWindow(hwnd) => {
+            win_platform::window_tracker::activate_or_toggle_window(hwnd);
         }
         PopupAction::TogglePin(idx) => {
             if let Some(app) = guard.apps.get(idx).cloned() {
@@ -217,8 +281,16 @@ pub fn apply_popup_action(
             guard.config_dirty = true;
         }
         PopupAction::OpenStart => win_platform::window_tracker::open_start_menu(),
+        PopupAction::OpenExplorer => win_platform::window_tracker::open_explorer(),
+        PopupAction::OpenTerminal => win_platform::window_tracker::open_terminal(),
         PopupAction::OpenTaskManager => win_platform::window_tracker::open_task_manager(),
         PopupAction::OpenWindowsSettings => win_platform::window_tracker::open_windows_settings(),
+        PopupAction::ShowDesktop => win_platform::window_tracker::minimize_all_windows(),
+        PopupAction::SetTheme(id) => {
+            guard.config.active_theme = id;
+            *theme = load_active_theme(&guard.config, guard.safe_mode);
+            guard.config_dirty = true;
+        }
         PopupAction::CycleTheme => {
             let ids = ThemeConfig::builtin_ids();
             let cur = ids

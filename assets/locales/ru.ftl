@@ -84,3 +84,14 @@ settings-screenshot-friendly = Видна на скриншотах
 settings-oled-care = Защита OLED
 settings-language = Язык интерфейса
 settings-telemetry = Метрики в реальном времени
+
+topbar-file = Файл
+topbar-view = Вид
+topbar-windows = Окна
+menu-explorer = Открыть Проводник
+menu-terminal = Открыть Терминал
+menu-show-desktop = Показать рабочий стол
+cc-active = Включён
+cc-off = Выключен
+cc-hidden = Скрыта
+cc-shown = Показана

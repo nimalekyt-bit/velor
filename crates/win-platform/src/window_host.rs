@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE,
     WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WNDCLASSEXW,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
@@ -54,7 +54,15 @@ impl HostWindow {
         exclude_from_capture: bool,
         events: Sender<HostWindowEvent>,
     ) -> Result<Self, String> {
-        Self::create_inner(bounds, exclude_from_capture, events, true)
+        Self::create_inner(bounds, exclude_from_capture, events, true, true)
+    }
+
+    pub fn create_no_activate(
+        bounds: PhysicalRect,
+        exclude_from_capture: bool,
+        events: Sender<HostWindowEvent>,
+    ) -> Result<Self, String> {
+        Self::create_inner(bounds, exclude_from_capture, events, false, true)
     }
 
     pub fn create_popup(
@@ -62,7 +70,7 @@ impl HostWindow {
         exclude_from_capture: bool,
         events: Sender<HostWindowEvent>,
     ) -> Result<Self, String> {
-        Self::create_inner(bounds, exclude_from_capture, events, false)
+        Self::create_inner(bounds, exclude_from_capture, events, false, false)
     }
 
     fn create_inner(
@@ -70,6 +78,7 @@ impl HostWindow {
         exclude_from_capture: bool,
         events: Sender<HostWindowEvent>,
         accept_drops: bool,
+        no_activate: bool,
     ) -> Result<Self, String> {
         // SAFETY: Registering window class and creating a WS_EX_NOREDIRECTIONBITMAP popup window.
         unsafe {
@@ -88,7 +97,10 @@ impl HostWindow {
             };
             let _ = RegisterClassExW(&wc);
 
-            let ex_style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            let mut ex_style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            if no_activate {
+                ex_style |= WS_EX_NOACTIVATE;
+            }
             let boxed = Box::into_raw(Box::new(events));
 
             let hwnd = CreateWindowExW(
