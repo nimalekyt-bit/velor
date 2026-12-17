@@ -54,3 +54,32 @@ pos-bottom = Bottom
 pos-top = Top
 pos-left = Left
 pos-right = Right
+
+menu-macos-full = Full macOS Mode (Replace Taskbar)
+menu-settings = Velor Settings...
+sys-start = Start Menu
+sys-settings = Windows Settings
+sys-task-manager = Task Manager
+top-desktop = Desktop
+
+cc-title = Control Center
+cc-network = Network
+cc-online = Connected
+cc-offline = Offline
+cc-game-guard = Game Guard
+cc-replace-taskbar = Replace Taskbar
+cc-sound = Volume
+
+settings-title = Velor Settings
+settings-tab-appearance = Appearance
+settings-tab-dock = Dock & Bar
+settings-tab-animations = Animations
+settings-tab-system = System
+settings-icon-size = Icon Size
+settings-magnification = Magnification
+settings-spacing = Icon Spacing
+settings-anim-preset = Motion Preset
+settings-screenshot-friendly = Screenshot Friendly
+settings-oled-care = OLED Protection
+settings-language = Language
+settings-telemetry = Live Performance

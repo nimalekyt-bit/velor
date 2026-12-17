@@ -1,0 +1,391 @@
+use config::ThemeConfig;
+use core_types::{DockPosition, LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
+use i18n::I18nService;
+use physics::Spring;
+use render_engine::capture_dxgi::DesktopCaptureRoi;
+use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
+use std::path::Path;
+use std::sync::mpsc::Receiver;
+use win_platform::window_host::{HostWindow, HostWindowEvent};
+
+use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::glass_panel::{GlassPanelParams, render_glass_panel};
+use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
+use crate::settings_pages::{apply_control_action, build_tab_ui};
+use crate::state::VelorAppState;
+
+const WIN_W: f32 = 740.0;
+const WIN_H: f32 = 490.0;
+
+pub struct SettingsWindow {
+    host: HostWindow,
+    ev_rx: Receiver<HostWindowEvent>,
+    dcomp: DCompSurface,
+    capture: Option<DesktopCaptureRoi>,
+    bounds: PhysicalRect,
+    scale: f32,
+    active_tab: usize,
+    tab_pill_y: Spring,
+    open_spring: Spring,
+    closing: bool,
+    dragging_window: Option<(i32, i32)>,
+    dragging_slider: Option<ControlAction>,
+    hits: Vec<ControlRegion>,
+}
+
+impl SettingsWindow {
+    pub fn open(
+        mon: &MonitorInfo,
+        guard: &mut VelorAppState,
+        rctx: &RenderContext,
+    ) -> Result<Self, String> {
+        let scale = mon.scale_factor().factor();
+        let w_px = (WIN_W * scale).round() as i32;
+        let h_px = (WIN_H * scale).round() as i32;
+        let left = mon.bounds.left + (mon.bounds.width() - w_px) / 2;
+        let top = mon.bounds.top + (mon.bounds.height() - h_px) / 2;
+        let bounds = PhysicalRect {
+            left,
+            top,
+            right: left + w_px,
+            bottom: top + h_px,
+        };
+        let (tx, ev_rx) = std::sync::mpsc::channel();
+        let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
+        let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
+        let mut capture =
+            DesktopCaptureRoi::new(&rctx.gpu.device, w_px.max(1) as u32, h_px.max(1) as u32).ok();
+        if !rctx.use_capture
+            && let Some(ref mut cap) = capture
+        {
+            capture_static_roi(bounds, cap, &rctx.gpu, guard);
+        }
+        host.show_activated();
+        let mut open_spring = Spring::new(0.84);
+        open_spring.set_target(1.0);
+        Ok(Self {
+            host,
+            ev_rx,
+            dcomp,
+            capture,
+            bounds,
+            scale,
+            active_tab: 0,
+            tab_pill_y: Spring::new(72.0),
+            open_spring,
+            closing: false,
+            dragging_window: None,
+            dragging_slider: None,
+            hits: Vec::new(),
+        })
+    }
+
+    pub fn bring_to_front(&self) {
+        self.host.show_activated();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_and_render(
+        &mut self,
+        dt: f32,
+        time_sec: f32,
+        locales_dir: &Path,
+        i18n: &mut I18nService,
+        guard: &mut VelorAppState,
+        theme: &mut ThemeConfig,
+        rctx: &mut RenderContext,
+    ) -> bool {
+        self.process_events(locales_dir, i18n, guard, theme);
+        let target = if self.closing { 0.0 } else { 1.0 };
+        self.open_spring.set_target(target);
+        let tuning = guard.config.animation_preset.tuning().into();
+        self.open_spring.step(dt, tuning);
+        self.tab_pill_y
+            .set_target(72.0 + self.active_tab as f32 * 42.0);
+        self.tab_pill_y.step(dt, tuning);
+
+        if self.closing && self.open_spring.value <= 0.14 {
+            self.host.hide();
+            return true;
+        }
+        if rctx.use_capture
+            && let Some(ref mut cap) = self.capture
+        {
+            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds);
+        }
+        self.render(time_sec, i18n, guard, theme, rctx);
+        false
+    }
+
+    fn process_events(
+        &mut self,
+        locales_dir: &Path,
+        i18n: &mut I18nService,
+        guard: &mut VelorAppState,
+        theme: &mut ThemeConfig,
+    ) {
+        while let Ok(ev) = self.ev_rx.try_recv() {
+            match ev {
+                HostWindowEvent::LeftDown(px, py) => {
+                    let (lx, ly) = (px as f32 / self.scale, py as f32 / self.scale);
+                    if ly < 42.0 && lx > 84.0 {
+                        self.dragging_window = Some((px, py));
+                        self.host.set_mouse_capture(true);
+                    } else if let Some(hit) = self
+                        .hits
+                        .iter()
+                        .find(|h| lx >= h.x && lx <= h.x + h.w && ly >= h.y && ly <= h.y + h.h)
+                        && matches!(
+                            hit.action,
+                            ControlAction::SliderIconSize
+                                | ControlAction::SliderMag
+                                | ControlAction::SliderSpacing
+                        )
+                    {
+                        self.dragging_slider = Some(hit.action.clone());
+                        apply_control_action(&hit.action, lx, guard, theme, i18n, locales_dir);
+                    }
+                }
+                HostWindowEvent::CursorMoved(px, py) => {
+                    if let Some((ox, oy)) = self.dragging_window {
+                        let dx = px - ox;
+                        let dy = py - oy;
+                        let w = self.bounds.width();
+                        let h = self.bounds.height();
+                        self.bounds.left += dx;
+                        self.bounds.top += dy;
+                        self.bounds.right = self.bounds.left + w;
+                        self.bounds.bottom = self.bounds.top + h;
+                        self.host.move_to(self.bounds.left, self.bounds.top);
+                    } else if let Some(ref action) = self.dragging_slider {
+                        let lx = px as f32 / self.scale;
+                        apply_control_action(action, lx, guard, theme, i18n, locales_dir);
+                    }
+                }
+                HostWindowEvent::LeftClick(px, py) => {
+                    self.host.set_mouse_capture(false);
+                    let was_drag = self.dragging_window.take().is_some()
+                        || self.dragging_slider.take().is_some();
+                    if !was_drag {
+                        self.handle_click(
+                            px as f32 / self.scale,
+                            py as f32 / self.scale,
+                            locales_dir,
+                            i18n,
+                            guard,
+                            theme,
+                        );
+                    }
+                }
+                HostWindowEvent::Closed => self.closing = true,
+                _ => {}
+            }
+        }
+    }
+
+    fn handle_click(
+        &mut self,
+        lx: f32,
+        ly: f32,
+        locales_dir: &Path,
+        i18n: &mut I18nService,
+        guard: &mut VelorAppState,
+        theme: &mut ThemeConfig,
+    ) {
+        if (14.0..=32.0).contains(&ly) {
+            if (14.0..=32.0).contains(&lx) || (34.0..=52.0).contains(&lx) {
+                self.closing = true;
+                return;
+            }
+            if (54.0..=72.0).contains(&lx) {
+                guard.config.layout = LayoutMode::DualBar;
+                guard.config.position = DockPosition::Bottom;
+                guard.config.taskbar_mode = TaskbarMode::ReplaceWindows;
+                guard.config_dirty = true;
+                let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
+                return;
+            }
+        }
+        if (12.0..=186.0).contains(&lx) {
+            for t in 0..4 {
+                let ty = 72.0 + t as f32 * 42.0;
+                if ly >= ty && ly < ty + 36.0 {
+                    self.active_tab = t;
+                    return;
+                }
+            }
+        }
+        if let Some(hit) = self
+            .hits
+            .iter()
+            .find(|h| lx >= h.x && lx <= h.x + h.w && ly >= h.y && ly <= h.y + h.h)
+        {
+            apply_control_action(&hit.action, lx, guard, theme, i18n, locales_dir);
+        }
+    }
+
+    fn render(
+        &mut self,
+        time_sec: f32,
+        i18n: &I18nService,
+        guard: &VelorAppState,
+        theme: &ThemeConfig,
+        rctx: &mut RenderContext,
+    ) {
+        let alpha = self.open_spring.value.clamp(0.0, 1.0);
+        render_glass_panel(
+            GlassPanelParams {
+                dcomp: &self.dcomp,
+                capture: self.capture.as_ref(),
+                theme,
+                background_luma: guard.background_luma,
+                scale: self.scale,
+                corner_radius_dip: 18.0,
+                squircle_power: 3.0,
+                refraction_ior: theme.refraction_ior,
+                chromatic_aberration: theme.chromatic_aberration * 0.35,
+                specular_strength: theme.specular_strength,
+                tint_color: theme.tint_color,
+                rim_color: theme.rim_color,
+                size_k: 0.90 + 0.10 * alpha,
+                alpha,
+                time_sec,
+            },
+            rctx,
+        );
+        self.draw_overlay(alpha, i18n, guard, theme, rctx);
+        let _ = self.dcomp.present();
+    }
+
+    fn draw_overlay(
+        &mut self,
+        alpha: f32,
+        i18n: &I18nService,
+        guard: &VelorAppState,
+        theme: &ThemeConfig,
+        rctx: &RenderContext,
+    ) {
+        let Some(ref overlay) = rctx.overlay else {
+            return;
+        };
+        let Ok(surface) = self.dcomp.backbuffer_surface() else {
+            return;
+        };
+        let s = self.scale;
+        let dark = theme.tint_color[0] < 0.45;
+        let fg = if dark {
+            [0.96, 0.98, 1.0, alpha]
+        } else {
+            [0.08, 0.10, 0.14, alpha]
+        };
+        let sub = [fg[0], fg[1], fg[2], 0.65 * alpha];
+        let accent = [
+            theme.accent_color[0],
+            theme.accent_color[1],
+            theme.accent_color[2],
+            0.85 * alpha,
+        ];
+
+        let mut cmds = Vec::new();
+        self.push_sidebar_chrome(i18n, s, alpha, fg, sub, accent, &mut cmds);
+        self.hits.clear();
+        let palette = ThemePalette {
+            s,
+            fg,
+            sub,
+            accent,
+            alpha,
+            theme,
+        };
+        build_tab_ui(
+            self.active_tab,
+            palette,
+            i18n,
+            guard,
+            &mut cmds,
+            &mut self.hits,
+        );
+        overlay.draw_on_surface(&surface, &cmds);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_sidebar_chrome(
+        &self,
+        i18n: &I18nService,
+        s: f32,
+        alpha: f32,
+        fg: [f32; 4],
+        sub: [f32; 4],
+        accent: [f32; 4],
+        cmds: &mut Vec<OverlayDrawCmd>,
+    ) {
+        cmds.extend([
+            OverlayDrawCmd::RoundedPill {
+                x: 8.0 * s,
+                y: 8.0 * s,
+                w: 192.0 * s,
+                h: (WIN_H - 16.0) * s,
+                radius: 13.0 * s,
+                fill: [1.0, 1.0, 1.0, 0.05 * alpha],
+                border: [1.0, 1.0, 1.0, 0.10 * alpha],
+            },
+            OverlayDrawCmd::Circle {
+                cx: 24.0 * s,
+                cy: 23.0 * s,
+                r: 6.2 * s,
+                fill: [1.0, 0.37, 0.34, alpha],
+            },
+            OverlayDrawCmd::Circle {
+                cx: 44.0 * s,
+                cy: 23.0 * s,
+                r: 6.2 * s,
+                fill: [1.0, 0.74, 0.18, alpha],
+            },
+            OverlayDrawCmd::Circle {
+                cx: 64.0 * s,
+                cy: 23.0 * s,
+                r: 6.2 * s,
+                fill: [0.16, 0.79, 0.25, alpha],
+            },
+            OverlayDrawCmd::Text {
+                text: i18n.text("settings-title"),
+                x: 82.0 * s,
+                y: 11.0 * s,
+                w: 114.0 * s,
+                h: 24.0 * s,
+                color: sub,
+                size_px: 12.5 * s,
+                bold: true,
+                align: OverlayTextAlign::Left,
+            },
+            OverlayDrawCmd::RoundedPill {
+                x: 16.0 * s,
+                y: self.tab_pill_y.value * s,
+                w: 176.0 * s,
+                h: 34.0 * s,
+                radius: 9.0 * s,
+                fill: accent,
+                border: [0.0; 4],
+            },
+        ]);
+        let tab_keys = [
+            "settings-tab-appearance",
+            "settings-tab-dock",
+            "settings-tab-animations",
+            "settings-tab-system",
+        ];
+        for (i, key) in tab_keys.iter().enumerate() {
+            cmds.push(OverlayDrawCmd::Text {
+                text: i18n.text(key),
+                x: 28.0 * s,
+                y: (72.0 + i as f32 * 42.0) * s,
+                w: 152.0 * s,
+                h: 34.0 * s,
+                color: fg,
+                size_px: 13.0 * s,
+                bold: self.active_tab == i,
+                align: OverlayTextAlign::Left,
+            });
+        }
+    }
+}

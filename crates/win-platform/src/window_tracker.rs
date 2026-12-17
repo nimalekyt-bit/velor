@@ -2,10 +2,15 @@ use core_types::{AppItem, WindowId, WindowState};
 use std::collections::BTreeMap;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN,
+    VK_N, VK_S,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE,
-    SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::uipi_access::query_process_image_path;
@@ -88,6 +93,92 @@ pub fn close_window(window_id: WindowId) {
     unsafe {
         let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
     }
+}
+
+#[must_use]
+pub fn active_foreground_app_name() -> Option<String> {
+    // SAFETY: Inspecting current foreground window class and executable stem.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut cls = [0_u16; 64];
+        let cls_len = GetClassNameW(hwnd, &mut cls);
+        if cls_len > 0 {
+            let cname = String::from_utf16_lossy(&cls[..cls_len as usize]);
+            if matches!(
+                cname.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return None;
+            }
+        }
+        let mut pid = 0_u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == std::process::id() {
+            return None;
+        }
+        let exe = query_process_image_path(pid)?;
+        let stem = std::path::Path::new(&exe).file_stem()?.to_str()?;
+        let mut chars = stem.chars();
+        let first = chars.next()?;
+        let formatted = first.to_uppercase().collect::<String>() + chars.as_str();
+        Some(formatted)
+    }
+}
+
+fn send_key_combo(keys: &[VIRTUAL_KEY]) {
+    let mut inputs = Vec::with_capacity(keys.len() * 2);
+    for &vk in keys {
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    ..Default::default()
+                },
+            },
+        });
+    }
+    for &vk in keys.iter().rev() {
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        });
+    }
+    // SAFETY: Sending standard keyboard virtual key events via SendInput.
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+pub fn open_start_menu() {
+    send_key_combo(&[VK_LWIN]);
+}
+
+pub fn open_windows_search() {
+    send_key_combo(&[VK_LWIN, VK_S]);
+}
+
+pub fn open_notification_center() {
+    send_key_combo(&[VK_LWIN, VK_N]);
+}
+
+pub fn open_windows_settings() {
+    let _ = std::process::Command::new("explorer.exe")
+        .arg("ms-settings:")
+        .spawn();
+}
+
+pub fn open_task_manager() {
+    let _ = std::process::Command::new("taskmgr.exe").spawn();
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {

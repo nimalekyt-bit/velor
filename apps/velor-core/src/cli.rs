@@ -21,4 +21,21 @@ pub struct CliArgs {
     pub live_backdrop: bool,
     #[arg(long)]
     pub smoke_test: bool,
+    #[arg(long)]
+    pub macos: bool,
+    #[arg(long)]
+    pub settings: bool,
+}
+
+impl CliArgs {
+    pub fn apply_to_config(&self, cfg: &mut config::VelorConfig) {
+        if let Some(ref theme) = self.theme {
+            cfg.active_theme = theme.clone();
+        }
+        if self.macos {
+            cfg.layout = core_types::LayoutMode::DualBar;
+            cfg.position = core_types::DockPosition::Bottom;
+            cfg.taskbar_mode = core_types::TaskbarMode::ReplaceWindows;
+        }
+    }
 }

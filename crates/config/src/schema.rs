@@ -124,7 +124,7 @@ impl Default for VelorConfig {
             schema_version: CURRENT_SCHEMA_VERSION,
             locale: "auto".to_owned(),
             active_theme: "liquid_glass_dark".to_owned(),
-            layout: LayoutMode::FloatingDock,
+            layout: LayoutMode::DualBar,
             position: DockPosition::Bottom,
             taskbar_mode: TaskbarMode::KeepWindows,
             win_key_action: WinKeyAction::NativeStart,

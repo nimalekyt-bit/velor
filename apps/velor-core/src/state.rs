@@ -13,7 +13,12 @@ pub struct VelorAppState {
     pub apps: Vec<core_types::AppItem>,
     pub pinned_count: usize,
     pub cursor_local_dip: Option<(f32, f32)>,
+    pub hovered_index: Option<usize>,
     pub pressed_index: Option<usize>,
+    pub drag_origin_dip: Option<(f32, f32)>,
+    pub dragging_index: Option<usize>,
+    pub drag_cursor_dip: Option<(f32, f32)>,
+    pub drag_poof_alpha: f32,
     pub hidden_by_user: bool,
     pub safe_mode: bool,
     pub wireframe: WireframeOverlayState,
@@ -21,7 +26,10 @@ pub struct VelorAppState {
     pub game_guard_paused: bool,
     pub host_visible: bool,
     pub config_dirty: bool,
+    pub open_settings_requested: bool,
+    pub toggle_control_center_requested: bool,
     pub hide_spring: Spring,
+    pub tooltip_alpha: Spring,
     pub island_width_spring: Spring,
     pub icon_scales: Vec<Spring>,
     pub icon_x_offsets: Vec<Spring>,
@@ -48,7 +56,12 @@ impl VelorAppState {
             apps,
             pinned_count,
             cursor_local_dip: None,
+            hovered_index: None,
             pressed_index: None,
+            drag_origin_dip: None,
+            dragging_index: None,
+            drag_cursor_dip: None,
+            drag_poof_alpha: 1.0,
             hidden_by_user: false,
             safe_mode,
             wireframe: WireframeOverlayState::default(),
@@ -56,7 +69,10 @@ impl VelorAppState {
             game_guard_paused: false,
             host_visible: true,
             config_dirty: false,
+            open_settings_requested: false,
+            toggle_control_center_requested: false,
             hide_spring,
+            tooltip_alpha: Spring::new(0.0),
             island_width_spring: Spring::new(0.0),
             icon_scales,
             icon_x_offsets,
@@ -69,6 +85,9 @@ impl VelorAppState {
     }
 
     pub fn refresh_apps(&mut self) -> bool {
+        if self.dragging_index.is_some() {
+            return false;
+        }
         let running = win_platform::window_tracker::enumerate_real_windows();
         let (merged, pinned_count) = merge_pinned_and_running(&self.config.pinned_apps, running);
         if merged == self.apps && pinned_count == self.pinned_count {
@@ -81,8 +100,40 @@ impl VelorAppState {
 
     pub fn trigger_launch_bounce(&mut self, idx: usize) {
         if let Some(spring) = self.icon_bounce_y.get_mut(idx) {
-            spring.velocity = 240.0;
+            spring.velocity = 260.0;
         }
+    }
+
+    pub fn swap_apps_live(&mut self, from: usize, to: usize) {
+        let len = self.apps.len();
+        if from == to || from >= len || to >= len {
+            return;
+        }
+        self.apps.swap(from, to);
+        if self.icon_scales.len() == len {
+            self.icon_scales.swap(from, to);
+            self.icon_x_offsets.swap(from, to);
+            self.icon_bounce_y.swap(from, to);
+        }
+        let p = self.pinned_count;
+        if from >= p && to < p {
+            self.apps[to].pinned = true;
+            self.pinned_count = p + 1;
+        } else if from < p && to >= p {
+            self.apps[to].pinned = false;
+            self.pinned_count = p.saturating_sub(1);
+        } else if from >= p && to >= p {
+            let new_p = from.max(to) + 1;
+            for item in &mut self.apps[..new_p] {
+                item.pinned = true;
+            }
+            self.pinned_count = new_p;
+        }
+        self.config.pinned_apps = self.apps[..self.pinned_count]
+            .iter()
+            .map(|a| a.exe_path.clone())
+            .collect();
+        self.config_dirty = true;
     }
 
     pub fn toggle_pin(&mut self, exe_path: &str) {
@@ -138,29 +189,61 @@ impl VelorAppState {
             .step(dt_sec, self.config.animation_preset.tuning().into())
     }
 
+    fn reset_icon_springs(&mut self, frame: &LayoutFrame, horizontal: bool) {
+        let old_len = self.icon_scales.len();
+        self.icon_scales = frame
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                if i >= old_len && old_len > 0 {
+                    Spring::new(0.25)
+                } else {
+                    Spring::new(item.scale)
+                }
+            })
+            .collect();
+        self.icon_x_offsets = frame
+            .items
+            .iter()
+            .map(|i| {
+                let c = if horizontal {
+                    i.rect.x + i.rect.width * 0.5
+                } else {
+                    i.rect.y + i.rect.height * 0.5
+                };
+                Spring::new(c)
+            })
+            .collect();
+        self.icon_bounce_y = (0..frame.items.len())
+            .map(|i| {
+                let mut s = Spring::new(0.0);
+                if i >= old_len && old_len > 0 {
+                    s.velocity = 260.0;
+                }
+                s
+            })
+            .collect();
+    }
+
     pub fn sync_icon_springs(&mut self, frame: &LayoutFrame, dt_sec: f32) -> bool {
         let horizontal = matches!(
             self.config.position,
             DockPosition::Bottom | DockPosition::Top
         );
         if self.icon_scales.len() != frame.items.len() {
-            self.icon_scales = frame.items.iter().map(|i| Spring::new(i.scale)).collect();
-            self.icon_x_offsets = frame
-                .items
-                .iter()
-                .map(|i| {
-                    let c = if horizontal {
-                        i.rect.x + i.rect.width * 0.5
-                    } else {
-                        i.rect.y + i.rect.height * 0.5
-                    };
-                    Spring::new(c)
-                })
-                .collect();
-            self.icon_bounce_y = vec![Spring::new(0.0); frame.items.len()];
+            self.reset_icon_springs(frame, horizontal);
         }
         let tuning = self.config.animation_preset.tuning().into();
         let mut active = false;
+        let tip_target = if self.hovered_index.is_some() && self.dragging_index.is_none() {
+            1.0
+        } else {
+            0.0
+        };
+        self.tooltip_alpha.set_target(tip_target);
+        active |= self.tooltip_alpha.step(dt_sec, tuning);
+
         let island_idx = match self.config.layout {
             LayoutMode::SplitIslands | LayoutMode::DualBar => 1,
             _ => 0,

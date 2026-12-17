@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::Win32::Graphics::Dxgi::{
     DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
     DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
-    IDXGISwapChain1,
+    IDXGISurface, IDXGISwapChain1,
 };
 use windows::core::Interface;
 
@@ -96,6 +96,11 @@ impl DCompSurface {
     #[must_use]
     pub const fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    pub fn backbuffer_surface(&self) -> Result<IDXGISurface, String> {
+        // SAFETY: Retrieving swapchain backbuffer 0 as IDXGISurface for transient D2D target binding.
+        unsafe { self.swap_chain.GetBuffer(0).map_err(|e| e.to_string()) }
     }
 
     pub fn present(&self) -> Result<(), String> {

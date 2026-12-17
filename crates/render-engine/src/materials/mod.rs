@@ -68,6 +68,7 @@ pub struct IconDrawItem<'a> {
     pub rect_pos: [f32; 2],
     pub rect_size: [f32; 2],
     pub highlight: f32,
+    pub opacity: f32,
     pub srv: &'a ID3D11ShaderResourceView,
 }
 
@@ -308,7 +309,7 @@ impl PanelRenderEngine {
                     surface_size: frame.uniforms.surface_size,
                     rect_pos: icon.rect_pos,
                     rect_size: icon.rect_size,
-                    opacity: frame.uniforms.dim_factor,
+                    opacity: frame.uniforms.dim_factor * icon.opacity,
                     highlight: icon.highlight,
                 };
                 update_cb(context, &self.quad_cb, &q);

@@ -166,7 +166,7 @@ fn compute_surface_with_headroom(
     logical_h: f32,
 ) -> DipRect {
     let shadow_pad = 24.0;
-    let lift_headroom = icon_size * (mag_scale - 1.0).max(0.0) + 28.0;
+    let lift_headroom = icon_size * (mag_scale - 1.0).max(0.0) + 58.0;
     let (pad_l, pad_t, pad_r, pad_b) = match position {
         DockPosition::Bottom => (shadow_pad, lift_headroom, shadow_pad, shadow_pad),
         DockPosition::Top => (shadow_pad, shadow_pad, shadow_pad, lift_headroom),

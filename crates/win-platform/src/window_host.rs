@@ -1,21 +1,22 @@
 use core_types::PhysicalRect;
 use std::sync::mpsc::Sender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    IDC_ARROW, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, RegisterClassExW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GWLP_USERDATA, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG, PM_REMOVE, PeekMessageW,
+    PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE,
+    WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WNDCLASSEXW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
 
@@ -32,6 +33,12 @@ pub enum HostWindowEvent {
         screen_x: i32,
         screen_y: i32,
     },
+    MouseWheel {
+        x: i32,
+        y: i32,
+        delta: i16,
+    },
+    FocusLost,
     FilesDropped(Vec<String>),
     DpiChanged(u32),
     Closed,
@@ -46,6 +53,23 @@ impl HostWindow {
         bounds: PhysicalRect,
         exclude_from_capture: bool,
         events: Sender<HostWindowEvent>,
+    ) -> Result<Self, String> {
+        Self::create_inner(bounds, exclude_from_capture, events, true)
+    }
+
+    pub fn create_popup(
+        bounds: PhysicalRect,
+        exclude_from_capture: bool,
+        events: Sender<HostWindowEvent>,
+    ) -> Result<Self, String> {
+        Self::create_inner(bounds, exclude_from_capture, events, false)
+    }
+
+    fn create_inner(
+        bounds: PhysicalRect,
+        exclude_from_capture: bool,
+        events: Sender<HostWindowEvent>,
+        accept_drops: bool,
     ) -> Result<Self, String> {
         // SAFETY: Registering window class and creating a WS_EX_NOREDIRECTIONBITMAP popup window.
         unsafe {
@@ -83,14 +107,12 @@ impl HostWindow {
             )
             .map_err(|e| e.to_string())?;
 
-            SetWindowLongPtrW(
-                hwnd,
-                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                boxed as isize,
-            );
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, boxed as isize);
 
             let host = Self { hwnd };
-            DragAcceptFiles(hwnd, true);
+            if accept_drops {
+                DragAcceptFiles(hwnd, true);
+            }
             host.set_exclude_from_capture(exclude_from_capture);
             Ok(host)
         }
@@ -120,6 +142,14 @@ impl HostWindow {
         }
     }
 
+    pub fn show_activated(&self) {
+        // SAFETY: Showing and activating owned popup/settings window so focus-lost works.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(self.hwnd);
+        }
+    }
+
     pub fn hide(&self) {
         // SAFETY: Hiding owned popup window.
         unsafe {
@@ -127,8 +157,34 @@ impl HostWindow {
         }
     }
 
+    pub fn set_mouse_capture(&self, capture: bool) {
+        // SAFETY: Capturing or releasing mouse input for owned HWND during drag.
+        unsafe {
+            if capture {
+                SetCapture(self.hwnd);
+            } else {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
+
+    pub fn move_to(&self, x: i32, y: i32) {
+        // SAFETY: Repositioning owned HWND without resizing or stealing focus.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     pub fn set_bounds(&self, bounds: PhysicalRect) {
-        // SAFETY: Repositioning owned HWND.
+        // SAFETY: Repositioning and resizing owned HWND.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -162,11 +218,8 @@ impl Drop for HostWindow {
     fn drop(&mut self) {
         // SAFETY: Cleaning up GWLP_USERDATA sender and destroying owned HWND.
         unsafe {
-            let ptr = SetWindowLongPtrW(
-                self.hwnd,
-                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                0,
-            ) as *mut Sender<HostWindowEvent>;
+            let ptr =
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) as *mut Sender<HostWindowEvent>;
             if !ptr.is_null() {
                 drop(Box::from_raw(ptr));
             }
@@ -181,80 +234,98 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let ptr = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-        ) as *const Sender<HostWindowEvent>
-    };
-
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Sender<HostWindowEvent> };
     if !ptr.is_null() {
         let tx = unsafe { &*ptr };
-        let x = (lparam.0 & 0xFFFF) as i16 as i32;
-        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-        match msg {
-            WM_MOUSEMOVE => {
-                let mut tme = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
-                unsafe {
-                    let _ = TrackMouseEvent(&mut tme);
-                }
-                let _ = tx.send(HostWindowEvent::CursorMoved(x, y));
-            }
-            WM_MOUSELEAVE => {
-                let _ = tx.send(HostWindowEvent::CursorLeft);
-            }
-            WM_LBUTTONDOWN => {
-                let _ = tx.send(HostWindowEvent::LeftDown(x, y));
-            }
-            WM_LBUTTONUP => {
-                let _ = tx.send(HostWindowEvent::LeftClick(x, y));
-            }
-            WM_MBUTTONUP => {
-                let _ = tx.send(HostWindowEvent::MiddleClick(x, y));
-            }
-            WM_RBUTTONUP => {
-                let mut pt = POINT { x, y };
-                unsafe {
-                    let _ = ClientToScreen(hwnd, &mut pt);
-                }
-                let _ = tx.send(HostWindowEvent::RightClick {
-                    local_x: x,
-                    local_y: y,
-                    screen_x: pt.x,
-                    screen_y: pt.y,
-                });
-            }
-            WM_DROPFILES => {
-                let paths = unsafe { collect_dropped_paths(HDROP(wparam.0 as *mut _)) };
-                if !paths.is_empty() {
-                    let _ = tx.send(HostWindowEvent::FilesDropped(paths));
-                }
-                return LRESULT(0);
-            }
-            WM_KEYDOWN => {
-                if wparam.0 as u16 == VK_ESCAPE.0 {
-                    let _ = tx.send(HostWindowEvent::Closed);
-                }
-            }
-            WM_DPICHANGED => {
-                let dpi = (wparam.0 & 0xFFFF) as u32;
-                let _ = tx.send(HostWindowEvent::DpiChanged(dpi));
-            }
-            WM_DESTROY => {
-                let _ = tx.send(HostWindowEvent::Closed);
-                unsafe { PostQuitMessage(0) };
-                return LRESULT(0);
-            }
-            _ => {}
+        if let Some(res) = unsafe { dispatch_wnd_msg(hwnd, msg, wparam, lparam, tx) } {
+            return res;
         }
     }
-
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+unsafe fn dispatch_wnd_msg(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    tx: &Sender<HostWindowEvent>,
+) -> Option<LRESULT> {
+    let x = (lparam.0 & 0xFFFF) as i16 as i32;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+    match msg {
+        WM_MOUSEMOVE => {
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut tme);
+            }
+            let _ = tx.send(HostWindowEvent::CursorMoved(x, y));
+        }
+        WM_MOUSELEAVE => {
+            let _ = tx.send(HostWindowEvent::CursorLeft);
+        }
+        WM_LBUTTONDOWN => {
+            let _ = tx.send(HostWindowEvent::LeftDown(x, y));
+        }
+        WM_LBUTTONUP => {
+            let _ = tx.send(HostWindowEvent::LeftClick(x, y));
+        }
+        WM_MBUTTONUP => {
+            let _ = tx.send(HostWindowEvent::MiddleClick(x, y));
+        }
+        WM_RBUTTONUP => {
+            let mut pt = POINT { x, y };
+            unsafe {
+                let _ = ClientToScreen(hwnd, &mut pt);
+            }
+            let _ = tx.send(HostWindowEvent::RightClick {
+                local_x: x,
+                local_y: y,
+                screen_x: pt.x,
+                screen_y: pt.y,
+            });
+        }
+        WM_MOUSEWHEEL => {
+            let mut pt = POINT { x, y };
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut pt);
+            }
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+            let _ = tx.send(HostWindowEvent::MouseWheel {
+                x: pt.x,
+                y: pt.y,
+                delta,
+            });
+        }
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) == 0 => {
+            let _ = tx.send(HostWindowEvent::FocusLost);
+        }
+        WM_DROPFILES => {
+            let paths = unsafe { collect_dropped_paths(HDROP(wparam.0 as *mut _)) };
+            if !paths.is_empty() {
+                let _ = tx.send(HostWindowEvent::FilesDropped(paths));
+            }
+            return Some(LRESULT(0));
+        }
+        WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
+            let _ = tx.send(HostWindowEvent::Closed);
+        }
+        WM_DPICHANGED => {
+            let _ = tx.send(HostWindowEvent::DpiChanged((wparam.0 & 0xFFFF) as u32));
+        }
+        WM_DESTROY => {
+            let _ = tx.send(HostWindowEvent::Closed);
+            unsafe { PostQuitMessage(0) };
+            return Some(LRESULT(0));
+        }
+        _ => {}
+    }
+    None
 }
 
 unsafe fn collect_dropped_paths(hdrop: HDROP) -> Vec<String> {

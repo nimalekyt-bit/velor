@@ -55,3 +55,32 @@ pos-bottom = Снизу
 pos-top = Сверху
 pos-left = Слева
 pos-right = Справа
+
+menu-macos-full = Полный режим macOS (заменить панель Windows)
+menu-settings = Настройки Velor...
+sys-start = Меню «Пуск»
+sys-settings = Параметры Windows
+sys-task-manager = Диспетчер задач
+top-desktop = Рабочий стол
+
+cc-title = Пункт управления
+cc-network = Сеть
+cc-online = Подключено
+cc-offline = Нет сети
+cc-game-guard = Game Guard
+cc-replace-taskbar = Заменить панель Windows
+cc-sound = Громкость
+
+settings-title = Настройки Velor
+settings-tab-appearance = Оформление
+settings-tab-dock = Док и панель
+settings-tab-animations = Анимации
+settings-tab-system = Система
+settings-icon-size = Размер иконок
+settings-magnification = Увеличение при наведении
+settings-spacing = Интервал иконок
+settings-anim-preset = Плавность пружин
+settings-screenshot-friendly = Видна на скриншотах
+settings-oled-care = Защита OLED
+settings-language = Язык интерфейса
+settings-telemetry = Метрики в реальном времени

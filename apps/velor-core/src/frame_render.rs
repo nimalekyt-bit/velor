@@ -5,12 +5,24 @@ use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
 use render_engine::materials::IconDrawItem;
 use render_engine::{
-    DCompSurface, GpuDevice, IndicatorDrawItem, MaterialFrameParams, MaterialUniforms,
-    PanelRenderEngine, RenderFrameRequest, RenderScheduler,
+    D2DOverlayRenderer, DCompSurface, GpuDevice, IndicatorDrawItem, MaterialFrameParams,
+    MaterialUniforms, OverlayDrawCmd, OverlayTextAlign, PanelRenderEngine, RenderFrameRequest,
+    RenderScheduler,
 };
 use win_platform::icons::extract_app_icon;
 
 use crate::state::VelorAppState;
+
+pub struct RenderContext {
+    pub gpu: GpuDevice,
+    pub dcomp: DCompSurface,
+    pub render_engine: PanelRenderEngine,
+    pub overlay: Option<D2DOverlayRenderer>,
+    pub capture: Option<DesktopCaptureRoi>,
+    pub icon_cache: IconGpuCache,
+    pub scheduler: RenderScheduler,
+    pub use_capture: bool,
+}
 
 pub fn capture_static_roi(
     bounds: PhysicalRect,
@@ -26,16 +38,6 @@ pub fn capture_static_roi(
                 render_engine::luminance::estimate_luma_from_rgba_sample(&bgra).background_luma;
         }
     }
-}
-
-pub struct RenderContext {
-    pub gpu: GpuDevice,
-    pub dcomp: DCompSurface,
-    pub render_engine: PanelRenderEngine,
-    pub capture: Option<DesktopCaptureRoi>,
-    pub icon_cache: IconGpuCache,
-    pub scheduler: RenderScheduler,
-    pub use_capture: bool,
 }
 
 #[must_use]
@@ -62,14 +64,16 @@ pub fn render_single_frame(
     rctx: &mut RenderContext,
 ) {
     let scale = mon.scale_factor().factor();
-    let (draw_icons, indicators) = collect_draw_items(cur_frame, theme, scale, guard, rctx);
+    let (draw_icons, indicators, hovered_tip) =
+        collect_draw_items(cur_frame, theme, scale, guard, rctx);
     let srv_items: Vec<IconDrawItem<'_>> = draw_icons
         .iter()
-        .filter_map(|(k, pos, size, hl)| {
+        .filter_map(|(k, pos, size, hl, op)| {
             rctx.icon_cache.get(k).map(|srv| IconDrawItem {
                 rect_pos: *pos,
                 rect_size: *size,
                 highlight: *hl,
+                opacity: *op,
                 srv,
             })
         })
@@ -107,12 +111,56 @@ pub fn render_single_frame(
         icons: &srv_items,
         indicators: &indicators,
     });
+    draw_dock_tooltip(hovered_tip, theme, scale, guard, rctx);
     let _ = rctx.dcomp.present();
     guard.fps_estimate = 1.0 / dt;
     guard.gpu_frame_ms = dt * 1000.0;
 }
 
-type DrawIconTuple = (String, [f32; 2], [f32; 2], f32);
+type DrawIconTuple = (String, [f32; 2], [f32; 2], f32, f32);
+type TooltipAnchor = Option<(String, [f32; 2])>;
+
+fn compute_icon_geometry(
+    idx: usize,
+    item_rect: DipRect,
+    item_scale: f32,
+    base: f32,
+    island: DipRect,
+    guard: &VelorAppState,
+) -> (f32, f32, f32, f32) {
+    let pos = guard.config.position;
+    let horizontal = matches!(pos, DockPosition::Bottom | DockPosition::Top);
+    let smooth_scale = guard
+        .icon_scales
+        .get(idx)
+        .map_or(item_scale, |s| s.value)
+        .max(0.2);
+    let default_axis = if horizontal {
+        item_rect.x + item_rect.width * 0.5
+    } else {
+        item_rect.y + item_rect.height * 0.5
+    };
+    let smooth_axis = guard
+        .icon_x_offsets
+        .get(idx)
+        .map_or(default_axis, |s| s.value);
+    let bounce = guard.icon_bounce_y.get(idx).map_or(0.0, |s| s.value);
+    let sz_dip = base * smooth_scale;
+    let lift_dip = (smooth_scale - 1.0).max(0.0) * base * 0.35 + bounce;
+    let (x_dip, y_dip) = match pos {
+        DockPosition::Bottom => (
+            smooth_axis - sz_dip * 0.5,
+            island.y + 10.0 - lift_dip - (sz_dip - base),
+        ),
+        DockPosition::Top => (smooth_axis - sz_dip * 0.5, island.y + 10.0 + lift_dip),
+        DockPosition::Left => (island.x + 10.0 + lift_dip, smooth_axis - sz_dip * 0.5),
+        DockPosition::Right => (
+            island.x + 10.0 - lift_dip - (sz_dip - base),
+            smooth_axis - sz_dip * 0.5,
+        ),
+    };
+    (x_dip, y_dip, sz_dip, smooth_axis)
+}
 
 fn collect_draw_items(
     cur_frame: &LayoutFrame,
@@ -120,13 +168,14 @@ fn collect_draw_items(
     scale: f32,
     guard: &VelorAppState,
     rctx: &mut RenderContext,
-) -> (Vec<DrawIconTuple>, Vec<IndicatorDrawItem>) {
+) -> (Vec<DrawIconTuple>, Vec<IndicatorDrawItem>, TooltipAnchor) {
     let mut draw_icons = Vec::with_capacity(cur_frame.items.len());
     let mut indicators = Vec::with_capacity(cur_frame.items.len() + 1);
+    let mut dragged_icon: Option<DrawIconTuple> = None;
+    let mut hovered_tip: TooltipAnchor = None;
     let island = main_dock_island(cur_frame, guard.config.layout);
-    let pos = guard.config.position;
-    let horizontal = matches!(pos, DockPosition::Bottom | DockPosition::Top);
     let sb = cur_frame.surface_bounds;
+    let base = cur_frame.effective_icon_size;
 
     for (idx, item) in cur_frame.items.iter().enumerate() {
         let Some(app) = guard.apps.get(idx) else {
@@ -143,49 +192,39 @@ fn collect_draw_items(
                 &extracted.pixels_rgba,
             );
         }
-
-        let smooth_scale = guard
-            .icon_scales
-            .get(idx)
-            .map_or(item.scale, |s| s.value)
-            .max(0.5);
-        let default_axis = if horizontal {
-            item.rect.x + item.rect.width * 0.5
-        } else {
-            item.rect.y + item.rect.height * 0.5
-        };
-        let smooth_axis = guard
-            .icon_x_offsets
-            .get(idx)
-            .map_or(default_axis, |s| s.value);
-        let bounce = guard.icon_bounce_y.get(idx).map_or(0.0, |s| s.value);
-
-        let base = cur_frame.effective_icon_size;
-        let sz_dip = base * smooth_scale;
-        let lift_dip = (smooth_scale - 1.0).max(0.0) * base * 0.35 + bounce;
-        let (x_dip, y_dip) = match pos {
-            DockPosition::Bottom => (
-                smooth_axis - sz_dip * 0.5,
-                island.y + 10.0 - lift_dip - (sz_dip - base),
-            ),
-            DockPosition::Top => (smooth_axis - sz_dip * 0.5, island.y + 10.0 + lift_dip),
-            DockPosition::Left => (island.x + 10.0 + lift_dip, smooth_axis - sz_dip * 0.5),
-            DockPosition::Right => (
-                island.x + 10.0 - lift_dip - (sz_dip - base),
-                smooth_axis - sz_dip * 0.5,
-            ),
-        };
+        let (x_dip, y_dip, sz_dip, smooth_axis) =
+            compute_icon_geometry(idx, item.rect, item.scale, base, island, guard);
+        if guard.dragging_index == Some(idx)
+            && let Some((dx, dy)) = guard.drag_cursor_dip
+        {
+            let drag_sz = base * 1.24;
+            dragged_icon = Some((
+                app.exe_path.clone(),
+                [
+                    (dx - drag_sz * 0.5 - sb.x) * scale,
+                    (dy - drag_sz * 0.5 - 12.0 - sb.y) * scale,
+                ],
+                [drag_sz * scale, drag_sz * scale],
+                0.65,
+                guard.drag_poof_alpha,
+            ));
+            continue;
+        }
+        let (px, py) = ((x_dip - sb.x) * scale, (y_dip - sb.y) * scale);
         draw_icons.push((
             app.exe_path.clone(),
-            [(x_dip - sb.x) * scale, (y_dip - sb.y) * scale],
+            [px, py],
             [sz_dip * scale, sz_dip * scale],
-            (smooth_scale - 1.0).max(0.0),
+            (sz_dip / base - 1.0).max(0.0),
+            1.0,
         ));
-
+        if guard.hovered_index == Some(idx) && guard.dragging_index.is_none() {
+            hovered_tip = Some((app.title.clone(), [px + sz_dip * scale * 0.5, py]));
+        }
         if app.window_count > 0 {
             indicators.push(build_app_indicator(
                 app,
-                pos,
+                guard.config.position,
                 island,
                 sb,
                 smooth_axis,
@@ -194,11 +233,80 @@ fn collect_draw_items(
             ));
         }
     }
-
     if let Some(div) = build_pinned_divider(guard, cur_frame, island, scale) {
         indicators.push(div);
     }
-    (draw_icons, indicators)
+    if let Some(dragged) = dragged_icon {
+        draw_icons.push(dragged);
+    }
+    (draw_icons, indicators, hovered_tip)
+}
+
+fn draw_dock_tooltip(
+    hovered_tip: TooltipAnchor,
+    theme: &ThemeConfig,
+    scale: f32,
+    guard: &VelorAppState,
+    rctx: &RenderContext,
+) {
+    let Some((label, [cx, top_y])) = hovered_tip else {
+        return;
+    };
+    let alpha = guard.tooltip_alpha.value.clamp(0.0, 1.0);
+    if alpha < 0.04 || !matches!(guard.config.position, DockPosition::Bottom) {
+        return;
+    }
+    let Some(ref overlay) = rctx.overlay else {
+        return;
+    };
+    let Ok(surface) = rctx.dcomp.backbuffer_surface() else {
+        return;
+    };
+    let (sw, _) = rctx.dcomp.size();
+    let chars = label.chars().take(28).count() as f32;
+    let w = (chars * 7.6 + 24.0).clamp(64.0, 230.0) * scale;
+    let h = 25.0 * scale;
+    let x = (cx - w * 0.5).clamp(6.0 * scale, (sw as f32 - w - 6.0 * scale).max(6.0));
+    let y = (top_y - h - 10.0 * scale).max(2.0);
+    let dark = theme.tint_color[0] < 0.45;
+    let fill = if dark {
+        [0.09, 0.11, 0.16, 0.86 * alpha]
+    } else {
+        [0.95, 0.96, 0.99, 0.90 * alpha]
+    };
+    let text_col = if dark {
+        [0.96, 0.97, 1.0, alpha]
+    } else {
+        [0.08, 0.09, 0.12, alpha]
+    };
+    let cmds = [
+        OverlayDrawCmd::RoundedPill {
+            x,
+            y,
+            w,
+            h,
+            radius: 8.0 * scale,
+            fill,
+            border: [
+                theme.rim_color[0],
+                theme.rim_color[1],
+                theme.rim_color[2],
+                0.42 * alpha,
+            ],
+        },
+        OverlayDrawCmd::Text {
+            text: label,
+            x: x + 8.0 * scale,
+            y,
+            w: w - 16.0 * scale,
+            h,
+            color: text_col,
+            size_px: 12.5 * scale,
+            bold: true,
+            align: OverlayTextAlign::Center,
+        },
+    ];
+    overlay.draw_on_surface(&surface, &cmds);
 }
 
 fn build_app_indicator(

@@ -1,17 +1,117 @@
+use core_types::{DockPosition, Point};
 use physics::hit_test_items;
 use physics::layout::LayoutFrame;
 use std::path::Path;
+use win_platform::window_host::HostWindow;
 
+use crate::frame_render::main_dock_island;
 use crate::state::VelorAppState;
 
 pub fn handle_left_down(state: &mut VelorAppState, frame: &LayoutFrame, x_dip: f32, y_dip: f32) {
-    let cursor = core_types::Point::new(x_dip, y_dip);
+    let cursor = Point::new(x_dip, y_dip);
     state.pressed_index = hit_test_items(&frame.items, cursor);
+    state.drag_origin_dip = state.pressed_index.map(|_| (x_dip, y_dip));
+    state.drag_poof_alpha = 1.0;
 }
 
-pub fn handle_left_click(state: &mut VelorAppState, frame: &LayoutFrame, x_dip: f32, y_dip: f32) {
+pub fn handle_drag_move(
+    state: &mut VelorAppState,
+    host: &HostWindow,
+    frame: &LayoutFrame,
+    lx: f32,
+    ly: f32,
+) -> bool {
+    let Some(pressed) = state.pressed_index else {
+        return false;
+    };
+    if state.dragging_index.is_none()
+        && let Some((ox, oy)) = state.drag_origin_dip
+        && ((lx - ox).powi(2) + (ly - oy).powi(2)).sqrt() > 8.0
+    {
+        state.dragging_index = Some(pressed);
+        host.set_mouse_capture(true);
+    }
+    let Some(idx) = state.dragging_index else {
+        return false;
+    };
+    state.drag_cursor_dip = Some((lx, ly));
+
+    let island = main_dock_island(frame, state.config.layout);
+    let horizontal = matches!(
+        state.config.position,
+        DockPosition::Bottom | DockPosition::Top
+    );
+    let perp_dist = if horizontal {
+        ((island.y + island.height * 0.5) - ly).abs()
+    } else {
+        ((island.x + island.width * 0.5) - lx).abs()
+    };
+    let is_pinned = state.apps.get(idx).is_some_and(|a| a.pinned);
+    state.drag_poof_alpha = if is_pinned && perp_dist > 90.0 {
+        0.42
+    } else {
+        1.0
+    };
+
+    let cursor_axis = if horizontal { lx } else { ly };
+    if idx > 0
+        && let Some(prev) = frame.items.get(idx - 1)
+    {
+        let prev_c = if horizontal {
+            prev.rect.x + prev.rect.width * 0.5
+        } else {
+            prev.rect.y + prev.rect.height * 0.5
+        };
+        if cursor_axis < prev_c + 4.0 {
+            state.swap_apps_live(idx, idx - 1);
+            state.dragging_index = Some(idx - 1);
+            state.pressed_index = Some(idx - 1);
+        }
+    } else if idx + 1 < frame.items.len()
+        && let Some(next) = frame.items.get(idx + 1)
+    {
+        let next_c = if horizontal {
+            next.rect.x + next.rect.width * 0.5
+        } else {
+            next.rect.y + next.rect.height * 0.5
+        };
+        if cursor_axis > next_c - 4.0 {
+            state.swap_apps_live(idx, idx + 1);
+            state.dragging_index = Some(idx + 1);
+            state.pressed_index = Some(idx + 1);
+        }
+    }
+    true
+}
+
+pub fn handle_left_click(
+    state: &mut VelorAppState,
+    host: &HostWindow,
+    frame: &LayoutFrame,
+    x_dip: f32,
+    y_dip: f32,
+) {
+    host.set_mouse_capture(false);
     state.pressed_index = None;
-    let cursor = core_types::Point::new(x_dip, y_dip);
+    state.drag_origin_dip = None;
+    state.drag_cursor_dip = None;
+
+    if let Some(drag_idx) = state.dragging_index.take() {
+        let poof = state.drag_poof_alpha;
+        state.drag_poof_alpha = 1.0;
+        if poof < 0.6
+            && let Some(app) = state.apps.get(drag_idx).cloned()
+            && app.pinned
+        {
+            state.toggle_pin(&app.exe_path);
+        } else {
+            state.trigger_launch_bounce(drag_idx);
+            state.config_dirty = true;
+        }
+        return;
+    }
+
+    let cursor = Point::new(x_dip, y_dip);
     if let Some(idx) = hit_test_items(&frame.items, cursor)
         && let Some(app) = state.apps.get(idx).cloned()
     {
@@ -30,7 +130,7 @@ pub fn handle_left_click(state: &mut VelorAppState, frame: &LayoutFrame, x_dip: 
 }
 
 pub fn handle_middle_click(state: &mut VelorAppState, frame: &LayoutFrame, x_dip: f32, y_dip: f32) {
-    let cursor = core_types::Point::new(x_dip, y_dip);
+    let cursor = Point::new(x_dip, y_dip);
     if let Some(idx) = hit_test_items(&frame.items, cursor)
         && let Some(app) = state.apps.get(idx).cloned()
         && win_platform::window_tracker::launch_app(&app.exe_path)

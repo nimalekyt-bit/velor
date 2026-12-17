@@ -1,20 +1,22 @@
 use config::atomic_io::{load_config_with_recovery, save_config_atomic};
 use config::{ThemeConfig, VelorPaths};
-use core_types::{DockPosition, MaterialKind, MonitorInfo};
+use core_types::{DockPosition, MaterialKind, MonitorInfo, Point};
 use game_guard::ProcessRules;
 use i18n::I18nService;
-use physics::Spring;
 use physics::layout::LayoutFrame;
+use physics::{Spring, hit_test_items};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::actions::{
-    handle_files_dropped, handle_left_click, handle_left_down, handle_middle_click,
+    handle_drag_move, handle_files_dropped, handle_left_click, handle_left_down,
+    handle_middle_click,
 };
-use crate::context_menus::handle_right_click;
+use crate::context_menus::build_context_popup_items;
 use crate::frame_render::{RenderContext, main_dock_island};
+use crate::glass_popup::GlassPopupMenu;
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 
@@ -78,15 +80,15 @@ pub fn is_cursor_in_dock_zone(
 
 #[allow(clippy::too_many_arguments)]
 pub fn drain_host_events(
-    live_backdrop: bool,
     ev_rx: &Receiver<HostWindowEvent>,
     host: &HostWindow,
     i18n: &I18nService,
     primary_monitor: &MonitorInfo,
     current_frame: &LayoutFrame,
     state: &Arc<Mutex<VelorAppState>>,
-    theme: &mut ThemeConfig,
+    theme: &ThemeConfig,
     rctx: &mut RenderContext,
+    popup: &mut Option<GlassPopupMenu>,
 ) -> bool {
     while let Ok(ev) = ev_rx.try_recv() {
         let mut guard = state.lock().expect("lock");
@@ -100,17 +102,27 @@ pub fn drain_host_events(
         match ev {
             HostWindowEvent::CursorMoved(px, py) => {
                 let (lx, ly) = to_dip(px, py);
-                if is_cursor_in_dock_zone(lx, ly, current_frame, &guard) {
+                if handle_drag_move(&mut guard, host, current_frame, lx, ly) {
                     guard.cursor_local_dip = Some((lx, ly));
+                    guard.hovered_index = None;
                     rctx.scheduler.request_redraw();
-                } else if guard.cursor_local_dip.take().is_some() {
+                } else if is_cursor_in_dock_zone(lx, ly, current_frame, &guard) {
+                    guard.cursor_local_dip = Some((lx, ly));
+                    guard.hovered_index = hit_test_items(&current_frame.items, Point::new(lx, ly));
+                    rctx.scheduler.request_redraw();
+                } else if guard.cursor_local_dip.take().is_some()
+                    || guard.hovered_index.take().is_some()
+                {
                     rctx.scheduler.request_redraw();
                 }
             }
             HostWindowEvent::CursorLeft => {
-                guard.cursor_local_dip = None;
-                guard.pressed_index = None;
-                rctx.scheduler.request_redraw();
+                if guard.dragging_index.is_none() {
+                    guard.cursor_local_dip = None;
+                    guard.hovered_index = None;
+                    guard.pressed_index = None;
+                    rctx.scheduler.request_redraw();
+                }
             }
             HostWindowEvent::LeftDown(px, py) => {
                 let (lx, ly) = to_dip(px, py);
@@ -119,7 +131,7 @@ pub fn drain_host_events(
             }
             HostWindowEvent::LeftClick(px, py) => {
                 let (lx, ly) = to_dip(px, py);
-                handle_left_click(&mut guard, current_frame, lx, ly);
+                handle_left_click(&mut guard, host, current_frame, lx, ly);
                 rctx.scheduler.request_redraw();
             }
             HostWindowEvent::MiddleClick(px, py) => {
@@ -134,23 +146,17 @@ pub fn drain_host_events(
                 screen_y,
             } => {
                 let (lx, ly) = to_dip(local_x, local_y);
-                let exit = handle_right_click(
-                    host,
-                    i18n,
-                    lx,
-                    ly,
+                let items = build_context_popup_items(i18n, lx, ly, current_frame, &guard);
+                *popup = GlassPopupMenu::open(
+                    primary_monitor,
                     screen_x,
                     screen_y,
-                    current_frame,
-                    &mut guard,
+                    items,
                     theme,
-                );
-                if exit {
-                    return true;
-                }
-                rctx.use_capture = is_optical(theme.material)
-                    && (live_backdrop || !guard.config.screenshot_friendly);
-                host.set_exclude_from_capture(rctx.use_capture);
+                    &mut guard,
+                    rctx,
+                )
+                .ok();
                 rctx.scheduler.request_redraw();
             }
             HostWindowEvent::FilesDropped(paths) => {
@@ -160,6 +166,7 @@ pub fn drain_host_events(
             }
             HostWindowEvent::DpiChanged(_) => rctx.scheduler.request_redraw(),
             HostWindowEvent::Closed => return true,
+            _ => {}
         }
     }
     false
@@ -172,6 +179,7 @@ pub fn flush_config_and_hot_reload(
     cfg_rx: Option<&Receiver<()>>,
     last_self_save: &mut Option<Instant>,
     host: &HostWindow,
+    i18n: &mut I18nService,
     guard: &mut VelorAppState,
     theme: &mut ThemeConfig,
     rules: &mut ProcessRules,
@@ -195,6 +203,7 @@ pub fn flush_config_and_hot_reload(
         && let Ok(new_cfg) = load_config_with_recovery(&paths.config_file())
     {
         guard.config = new_cfg;
+        *i18n = I18nService::new(&guard.config.locale, Some(&paths.locales_dir));
         *theme = load_active_theme(&guard.config, guard.safe_mode);
         *rules = ProcessRules {
             force_pause: guard.config.game_guard.force_game_processes.clone(),
