@@ -7,7 +7,9 @@ use std::sync::mpsc::Receiver;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::frame_render::{RenderContext, capture_static_roi};
-use crate::glass_panel::{GlassPanelParams, render_glass_panel};
+use crate::glass_panel::{
+    FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel,
+};
 use crate::state::VelorAppState;
 
 #[derive(Debug, Clone)]
@@ -17,6 +19,8 @@ pub enum PopupAction {
     TogglePin(usize),
     OpenLocation(usize),
     CloseWindow(usize),
+    OpenRecycleBin,
+    EmptyRecycleBin,
     OpenSettings,
     ToggleFullMacos,
     OpenStart,
@@ -57,6 +61,7 @@ pub struct GlassPopupMenu {
     items: Vec<PopupItem>,
     rows: Vec<RowRect>,
     bounds: PhysicalRect,
+    inner_w_dip: f32,
     scale: f32,
     hovered_row: Option<usize>,
     open_spring: Spring,
@@ -74,62 +79,32 @@ impl GlassPopupMenu {
         rctx: &RenderContext,
     ) -> Result<Self, String> {
         let scale = mon.scale_factor().factor();
-        let max_chars = items
-            .iter()
-            .filter_map(|i| match i {
-                PopupItem::Action {
-                    label, shortcut, ..
-                } => Some(label.chars().count() + shortcut.len() + 2),
-                PopupItem::Separator => None,
-            })
-            .max()
-            .unwrap_or(16);
-        let w_dip = (max_chars as f32 * 7.6 + 64.0).clamp(240.0, 360.0);
-        let mut h_dip = 14.0_f32;
-        let mut rows = Vec::with_capacity(items.len());
-        let mut cur_y = 7.0_f32;
-        for item in &items {
-            match item {
-                PopupItem::Separator => {
-                    rows.push(RowRect {
-                        y: cur_y,
-                        h: 9.0,
-                        action: None,
-                    });
-                    cur_y += 9.0;
-                    h_dip += 9.0;
-                }
-                PopupItem::Action { action, .. } => {
-                    rows.push(RowRect {
-                        y: cur_y,
-                        h: 28.0,
-                        action: Some(action.clone()),
-                    });
-                    cur_y += 28.0;
-                    h_dip += 28.0;
-                }
-            }
-        }
+        let (w_dip, h_dip, rows) = measure_popup_rows(&items);
         let w_px = (w_dip * scale).round() as i32;
         let h_px = (h_dip * scale).round() as i32;
-        let left = screen_x.clamp(mon.bounds.left + 8, (mon.bounds.right - w_px - 8).max(8));
-        let top = if screen_y + h_px + 8 <= mon.bounds.bottom {
+        let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
+        let inner_left = screen_x.clamp(mon.bounds.left + 8, (mon.bounds.right - w_px - 8).max(8));
+        let inner_top = if screen_y + h_px + 8 <= mon.bounds.bottom {
             screen_y
         } else {
             (screen_y - h_px).max(mon.bounds.top + 8)
         };
         let bounds = PhysicalRect {
-            left,
-            top,
-            right: left + w_px,
-            bottom: top + h_px,
+            left: inner_left - pad_px,
+            top: inner_top - pad_px,
+            right: inner_left + w_px + pad_px,
+            bottom: inner_top + h_px + pad_px,
         };
 
         let (tx, ev_rx) = std::sync::mpsc::channel();
         let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
         let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture =
-            DesktopCaptureRoi::new(&rctx.gpu.device, w_px.max(1) as u32, h_px.max(1) as u32).ok();
+        let mut capture = DesktopCaptureRoi::new(
+            &rctx.gpu.device,
+            bounds.width().max(1) as u32,
+            bounds.height().max(1) as u32,
+        )
+        .ok();
         if let Some(ref mut cap) = capture
             && !rctx.use_capture
         {
@@ -146,6 +121,7 @@ impl GlassPopupMenu {
             items,
             rows,
             bounds,
+            inner_w_dip: w_dip,
             scale,
             hovered_row: None,
             open_spring,
@@ -164,20 +140,26 @@ impl GlassPopupMenu {
         let mut chosen = None;
         while let Ok(ev) = self.ev_rx.try_recv() {
             match ev {
-                HostWindowEvent::CursorMoved(_, py) => {
-                    let ly = py as f32 / self.scale;
-                    self.hovered_row = self
-                        .rows
-                        .iter()
-                        .position(|r| r.action.is_some() && ly >= r.y && ly < r.y + r.h);
+                HostWindowEvent::CursorMoved(px, py) => {
+                    let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    self.hovered_row = if (0.0..=self.inner_w_dip).contains(&lx) {
+                        self.rows
+                            .iter()
+                            .position(|r| r.action.is_some() && ly >= r.y && ly < r.y + r.h)
+                    } else {
+                        None
+                    };
                 }
                 HostWindowEvent::CursorLeft => self.hovered_row = None,
-                HostWindowEvent::LeftClick(_, py) => {
-                    let ly = py as f32 / self.scale;
-                    if let Some(row) = self
-                        .rows
-                        .iter()
-                        .find(|r| r.action.is_some() && ly >= r.y && ly < r.y + r.h)
+                HostWindowEvent::LeftClick(px, py) => {
+                    let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    if (0.0..=self.inner_w_dip).contains(&lx)
+                        && let Some(row) = self
+                            .rows
+                            .iter()
+                            .find(|r| r.action.is_some() && ly >= r.y && ly < r.y + r.h)
                     {
                         chosen = row.action.clone();
                     }
@@ -227,6 +209,7 @@ impl GlassPopupMenu {
                 material_override: Some(MaterialKind::FrostedGlass),
                 background_luma: guard.background_luma,
                 scale: self.scale,
+                shadow_pad_dip: FLOATING_SHADOW_PAD,
                 corner_radius_dip: 12.0,
                 squircle_power: 2.8,
                 refraction_ior: 1.06,
@@ -251,8 +234,8 @@ impl GlassPopupMenu {
         let Ok(surface) = self.dcomp.backbuffer_surface() else {
             return;
         };
-        let (sw, _) = self.dcomp.size();
         let s = self.scale;
+        let inner_w_px = self.inner_w_dip * s;
         let dark = theme.tint_color[0] < 0.45;
         let text_col = if dark {
             [0.96, 0.97, 1.0, alpha]
@@ -266,7 +249,7 @@ impl GlassPopupMenu {
                 item,
                 row.y * s,
                 row.h * s,
-                sw as f32,
+                inner_w_px,
                 s,
                 self.hovered_row == Some(idx),
                 alpha,
@@ -276,8 +259,50 @@ impl GlassPopupMenu {
                 &mut cmds,
             );
         }
+        let pad_px = FLOATING_SHADOW_PAD * s;
+        offset_overlay_cmds(&mut cmds, pad_px, pad_px);
         overlay.draw_on_surface(&surface, &cmds);
     }
+}
+
+fn measure_popup_rows(items: &[PopupItem]) -> (f32, f32, Vec<RowRect>) {
+    let max_chars = items
+        .iter()
+        .filter_map(|i| match i {
+            PopupItem::Action {
+                label, shortcut, ..
+            } => Some(label.chars().count() + shortcut.len() + 2),
+            PopupItem::Separator => None,
+        })
+        .max()
+        .unwrap_or(16);
+    let w_dip = (max_chars as f32 * 7.6 + 64.0).clamp(240.0, 360.0);
+    let mut h_dip = 14.0_f32;
+    let mut rows = Vec::with_capacity(items.len());
+    let mut cur_y = 7.0_f32;
+    for item in items {
+        match item {
+            PopupItem::Separator => {
+                rows.push(RowRect {
+                    y: cur_y,
+                    h: 9.0,
+                    action: None,
+                });
+                cur_y += 9.0;
+                h_dip += 9.0;
+            }
+            PopupItem::Action { action, .. } => {
+                rows.push(RowRect {
+                    y: cur_y,
+                    h: 28.0,
+                    action: Some(action.clone()),
+                });
+                cur_y += 28.0;
+                h_dip += 28.0;
+            }
+        }
+    }
+    (w_dip, h_dip, rows)
 }
 
 #[allow(clippy::too_many_arguments)]

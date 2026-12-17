@@ -37,7 +37,8 @@ float4 main(PSIn i) : SV_TARGET
     float dShadow = sdSquircleBox(local - float2(0.0, 7.0), PanelHalfSize, CornerRadius, SquirclePower);
 
     float aa = 1.0 - smoothstep(-0.85, 0.85, d);
-    float shadow = exp(-max(dShadow, 0.0) * 0.10) * 0.42 * step(0.0, d);
+    float shadowFalloff = exp(-max(dShadow, 0.0) * 0.12) * (1.0 - smoothstep(6.0, 21.0, d));
+    float shadow = shadowFalloff * 0.40 * step(0.0, d) * DimFactor;
     float hasLiveBg = step(0.0, BackgroundLuma);
 
     float3 rawBg = BlurredBg.Sample(LinearClamp, i.uv).rgb;

@@ -28,6 +28,13 @@ pub fn handle_drag_move(
         && let Some((ox, oy)) = state.drag_origin_dip
         && ((lx - ox).powi(2) + (ly - oy).powi(2)).sqrt() > 8.0
     {
+        if state
+            .apps
+            .get(pressed)
+            .is_some_and(|a| a.id == "velor:recycle_bin")
+        {
+            return false;
+        }
         state.dragging_index = Some(pressed);
         host.set_mouse_capture(true);
     }
@@ -115,6 +122,11 @@ pub fn handle_left_click(
     if let Some(idx) = hit_test_items(&frame.items, cursor)
         && let Some(app) = state.apps.get(idx).cloned()
     {
+        if app.id == "velor:recycle_bin" {
+            win_platform::recycle_bin::open_recycle_bin();
+            state.trigger_launch_bounce(idx);
+            return;
+        }
         if let Some(hwnd) = app.primary_hwnd {
             state
                 .flight
@@ -142,8 +154,31 @@ pub fn handle_middle_click(state: &mut VelorAppState, frame: &LayoutFrame, x_dip
     }
 }
 
-pub fn handle_files_dropped(state: &mut VelorAppState, raw_paths: &[String]) -> bool {
-    let mut added = false;
+pub fn compute_drop_slot(state: &VelorAppState, frame: &LayoutFrame, lx: f32, ly: f32) -> usize {
+    let horizontal = matches!(
+        state.config.position,
+        DockPosition::Bottom | DockPosition::Top
+    );
+    let cursor_axis = if horizontal { lx } else { ly };
+    let limit = state.pinned_count.min(frame.items.len());
+    let mut slot = 0;
+    for item in frame.items.iter().take(limit) {
+        let c = if horizontal {
+            item.rect.x + item.rect.width * 0.5
+        } else {
+            item.rect.y + item.rect.height * 0.5
+        };
+        if cursor_axis > c {
+            slot += 1;
+        }
+    }
+    slot
+}
+
+pub fn handle_files_dropped(state: &mut VelorAppState, raw_paths: &[String], slot: usize) -> bool {
+    let mut insert_idx = slot.min(state.config.pinned_apps.len());
+    let mut changed = false;
+    let mut focus_key: Option<String> = None;
     for raw in raw_paths {
         let p = Path::new(raw);
         let resolved = if win_platform::icons::lnk_resolver::is_shortcut_file(p) {
@@ -163,19 +198,37 @@ pub fn handle_files_dropped(state: &mut VelorAppState, raw_paths: &[String]) -> 
             continue;
         }
         let key = target.to_lowercase();
-        let already = state
+        focus_key = Some(key.clone());
+        if let Some(existing_idx) = state
             .config
             .pinned_apps
             .iter()
-            .any(|existing| existing.to_lowercase() == key);
-        if !already {
-            state.config.pinned_apps.push(target);
-            added = true;
+            .position(|existing| existing.to_lowercase() == key)
+        {
+            let moved = state.config.pinned_apps.remove(existing_idx);
+            let adj = if existing_idx < insert_idx {
+                insert_idx.saturating_sub(1)
+            } else {
+                insert_idx
+            }
+            .min(state.config.pinned_apps.len());
+            state.config.pinned_apps.insert(adj, moved);
+            insert_idx = adj + 1;
+            changed = true;
+        } else {
+            state.config.pinned_apps.insert(insert_idx, target);
+            insert_idx += 1;
+            changed = true;
         }
     }
-    if added {
+    if changed {
         state.config_dirty = true;
         state.refresh_apps();
+        if let Some(key) = focus_key
+            && let Some(new_idx) = state.apps.iter().position(|a| a.id == key)
+        {
+            state.trigger_launch_bounce(new_idx);
+        }
     }
-    added
+    changed
 }

@@ -52,6 +52,24 @@ pub fn merge_pinned_and_running(
     (result, pinned_count)
 }
 
+pub fn append_recycle_bin(apps: &mut Vec<AppItem>, title: &str, full: bool) {
+    apps.push(AppItem {
+        id: "velor:recycle_bin".to_owned(),
+        title: title.to_owned(),
+        exe_path: if full {
+            "velor:recycle_bin_full".to_owned()
+        } else {
+            "velor:recycle_bin_empty".to_owned()
+        },
+        aumid: None,
+        pinned: false,
+        primary_hwnd: None,
+        window_count: 0,
+        state: WindowState::Normal,
+        badge_count: 0,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +116,15 @@ mod tests {
 
         assert_eq!(merged[2].primary_hwnd, Some(WindowId(99)));
         assert!(!merged[2].pinned);
+    }
+
+    #[test]
+    fn appends_recycle_bin_at_tail_without_changing_pinned_count() {
+        let (mut merged, pinned_count) = merge_pinned_and_running(&[], vec![]);
+        append_recycle_bin(&mut merged, "Recycle Bin", true);
+        assert_eq!(pinned_count, 0);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, "velor:recycle_bin");
+        assert_eq!(merged[0].exe_path, "velor:recycle_bin_full");
     }
 }

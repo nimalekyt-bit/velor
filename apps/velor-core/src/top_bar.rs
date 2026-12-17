@@ -347,6 +347,7 @@ impl TopBarController {
                 material_override: Some(MaterialKind::FrostedGlass),
                 background_luma: guard.background_luma,
                 scale: self.scale,
+                shadow_pad_dip: 0.0,
                 corner_radius_dip: 0.0,
                 squircle_power: 2.0,
                 refraction_ior: 1.02,

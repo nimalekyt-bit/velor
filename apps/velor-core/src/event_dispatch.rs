@@ -11,7 +11,7 @@ use std::time::Instant;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::actions::{
-    handle_drag_move, handle_files_dropped, handle_left_click, handle_left_down,
+    compute_drop_slot, handle_drag_move, handle_files_dropped, handle_left_click, handle_left_down,
     handle_middle_click,
 };
 use crate::context_menus::build_context_popup_items;
@@ -102,19 +102,7 @@ pub fn drain_host_events(
         match ev {
             HostWindowEvent::CursorMoved(px, py) => {
                 let (lx, ly) = to_dip(px, py);
-                if handle_drag_move(&mut guard, host, current_frame, lx, ly) {
-                    guard.cursor_local_dip = Some((lx, ly));
-                    guard.hovered_index = None;
-                    rctx.scheduler.request_redraw();
-                } else if is_cursor_in_dock_zone(lx, ly, current_frame, &guard) {
-                    guard.cursor_local_dip = Some((lx, ly));
-                    guard.hovered_index = hit_test_items(&current_frame.items, Point::new(lx, ly));
-                    rctx.scheduler.request_redraw();
-                } else if guard.cursor_local_dip.take().is_some()
-                    || guard.hovered_index.take().is_some()
-                {
-                    rctx.scheduler.request_redraw();
-                }
+                handle_cursor_moved(&mut guard, host, current_frame, lx, ly, rctx);
             }
             HostWindowEvent::CursorLeft => {
                 if guard.dragging_index.is_none() {
@@ -144,32 +132,116 @@ pub fn drain_host_events(
                 local_y,
                 screen_x,
                 screen_y,
-            } => {
-                let (lx, ly) = to_dip(local_x, local_y);
-                let items = build_context_popup_items(i18n, lx, ly, current_frame, &guard);
-                *popup = GlassPopupMenu::open(
-                    primary_monitor,
-                    screen_x,
-                    screen_y,
-                    items,
-                    theme,
-                    &mut guard,
-                    rctx,
-                )
-                .ok();
-                rctx.scheduler.request_redraw();
+            } => open_dock_right_click(
+                i18n,
+                primary_monitor,
+                current_frame,
+                &mut guard,
+                theme,
+                rctx,
+                popup,
+                to_dip(local_x, local_y),
+                (screen_x, screen_y),
+            ),
+            HostWindowEvent::ExternalDragOver(px, py) => {
+                let (lx, ly) = to_dip(px, py);
+                on_external_drag_over(&mut guard, current_frame, lx, ly, rctx);
             }
-            HostWindowEvent::FilesDropped(paths) => {
-                if handle_files_dropped(&mut guard, &paths) {
-                    rctx.scheduler.request_redraw();
-                }
+            HostWindowEvent::ExternalDragLeave => on_external_drag_leave(&mut guard, rctx),
+            HostWindowEvent::ExternalDrop { paths, x, y } => {
+                let (lx, ly) = to_dip(x, y);
+                on_external_drop(&mut guard, current_frame, &paths, lx, ly, rctx);
             }
+            HostWindowEvent::FilesDropped(paths) => on_files_dropped(&mut guard, &paths, rctx),
             HostWindowEvent::DpiChanged(_) => rctx.scheduler.request_redraw(),
             HostWindowEvent::Closed => return true,
             _ => {}
         }
     }
     false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_dock_right_click(
+    i18n: &I18nService,
+    mon: &MonitorInfo,
+    frame: &LayoutFrame,
+    guard: &mut VelorAppState,
+    theme: &ThemeConfig,
+    rctx: &mut RenderContext,
+    popup: &mut Option<GlassPopupMenu>,
+    local_dip: (f32, f32),
+    screen_px: (i32, i32),
+) {
+    let items = build_context_popup_items(i18n, local_dip.0, local_dip.1, frame, guard);
+    *popup = GlassPopupMenu::open(mon, screen_px.0, screen_px.1, items, theme, guard, rctx).ok();
+    rctx.scheduler.request_redraw();
+}
+
+fn handle_cursor_moved(
+    guard: &mut VelorAppState,
+    host: &HostWindow,
+    current_frame: &LayoutFrame,
+    lx: f32,
+    ly: f32,
+    rctx: &mut RenderContext,
+) {
+    if handle_drag_move(guard, host, current_frame, lx, ly) {
+        guard.cursor_local_dip = Some((lx, ly));
+        guard.hovered_index = None;
+        rctx.scheduler.request_redraw();
+    } else if is_cursor_in_dock_zone(lx, ly, current_frame, guard) {
+        guard.cursor_local_dip = Some((lx, ly));
+        guard.hovered_index = hit_test_items(&current_frame.items, Point::new(lx, ly));
+        rctx.scheduler.request_redraw();
+    } else if guard.cursor_local_dip.take().is_some() || guard.hovered_index.take().is_some() {
+        rctx.scheduler.request_redraw();
+    }
+}
+
+fn on_external_drag_over(
+    guard: &mut VelorAppState,
+    current_frame: &LayoutFrame,
+    lx: f32,
+    ly: f32,
+    rctx: &mut RenderContext,
+) {
+    guard.cursor_local_dip = Some((lx, ly));
+    guard.external_drag_active = true;
+    guard.external_drag_slot = Some(compute_drop_slot(guard, current_frame, lx, ly));
+    guard.hovered_index = None;
+    rctx.scheduler.request_redraw();
+}
+
+fn on_external_drag_leave(guard: &mut VelorAppState, rctx: &mut RenderContext) {
+    guard.external_drag_active = false;
+    guard.cursor_local_dip = None;
+    rctx.scheduler.request_redraw();
+}
+
+fn on_files_dropped(guard: &mut VelorAppState, paths: &[String], rctx: &mut RenderContext) {
+    let slot = guard.pinned_count;
+    if handle_files_dropped(guard, paths, slot) {
+        rctx.scheduler.request_redraw();
+    }
+}
+
+fn on_external_drop(
+    guard: &mut VelorAppState,
+    current_frame: &LayoutFrame,
+    paths: &[String],
+    lx: f32,
+    ly: f32,
+    rctx: &mut RenderContext,
+) {
+    let slot = compute_drop_slot(guard, current_frame, lx, ly);
+    guard.external_drag_active = false;
+    guard.external_drag_slot = None;
+    guard.external_drag_gap = Spring::new(0.0);
+    guard.cursor_local_dip = None;
+    if handle_files_dropped(guard, paths, slot) {
+        rctx.scheduler.request_redraw();
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -204,6 +276,8 @@ pub fn flush_config_and_hot_reload(
     {
         guard.config = new_cfg;
         *i18n = I18nService::new(&guard.config.locale, Some(&paths.locales_dir));
+        guard.recycle_bin_title = i18n.text("tray-recycle-bin");
+        guard.drop_hint_label = i18n.text("dock-drop-add");
         *theme = load_active_theme(&guard.config, guard.safe_mode);
         *rules = ProcessRules {
             force_pause: guard.config.game_guard.force_game_processes.clone(),

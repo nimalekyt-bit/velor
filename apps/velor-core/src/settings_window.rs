@@ -9,14 +9,16 @@ use std::sync::mpsc::Receiver;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::frame_render::{RenderContext, capture_static_roi};
-use crate::glass_panel::{GlassPanelParams, render_glass_panel};
+use crate::glass_panel::{
+    FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel,
+};
 use crate::macos_icons::{push_sidebar_badge, push_traffic_lights};
 use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
 use crate::settings_pages::{apply_control_action, build_tab_ui};
 use crate::state::VelorAppState;
 
-const WIN_W: f32 = 740.0;
-const WIN_H: f32 = 490.0;
+const WIN_W: f32 = 780.0;
+const WIN_H: f32 = 516.0;
 
 pub struct SettingsWindow {
     host: HostWindow,
@@ -44,19 +46,24 @@ impl SettingsWindow {
         let scale = mon.scale_factor().factor();
         let w_px = (WIN_W * scale).round() as i32;
         let h_px = (WIN_H * scale).round() as i32;
-        let left = mon.bounds.left + (mon.bounds.width() - w_px) / 2;
-        let top = mon.bounds.top + (mon.bounds.height() - h_px) / 2;
+        let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
+        let inner_left = mon.bounds.left + (mon.bounds.width() - w_px) / 2;
+        let inner_top = mon.bounds.top + (mon.bounds.height() - h_px) / 2;
         let bounds = PhysicalRect {
-            left,
-            top,
-            right: left + w_px,
-            bottom: top + h_px,
+            left: inner_left - pad_px,
+            top: inner_top - pad_px,
+            right: inner_left + w_px + pad_px,
+            bottom: inner_top + h_px + pad_px,
         };
         let (tx, ev_rx) = std::sync::mpsc::channel();
         let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
         let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture =
-            DesktopCaptureRoi::new(&rctx.gpu.device, w_px.max(1) as u32, h_px.max(1) as u32).ok();
+        let mut capture = DesktopCaptureRoi::new(
+            &rctx.gpu.device,
+            bounds.width().max(1) as u32,
+            bounds.height().max(1) as u32,
+        )
+        .ok();
         if !rctx.use_capture
             && let Some(ref mut cap) = capture
         {
@@ -130,8 +137,9 @@ impl SettingsWindow {
         while let Ok(ev) = self.ev_rx.try_recv() {
             match ev {
                 HostWindowEvent::LeftDown(px, py) => {
-                    let (lx, ly) = (px as f32 / self.scale, py as f32 / self.scale);
-                    if ly < 42.0 && lx > 84.0 {
+                    let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    if (0.0..=42.0).contains(&ly) && (84.0..=WIN_W).contains(&lx) {
                         self.dragging_window = Some((px, py));
                         self.host.set_mouse_capture(true);
                     } else if let Some(hit) = self
@@ -150,7 +158,8 @@ impl SettingsWindow {
                     }
                 }
                 HostWindowEvent::CursorMoved(px, py) => {
-                    let (lx, ly) = (px as f32 / self.scale, py as f32 / self.scale);
+                    let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
                     self.lights_hovered =
                         (12.0..=76.0).contains(&lx) && (12.0..=34.0).contains(&ly);
                     if let Some((ox, oy)) = self.dragging_window {
@@ -171,8 +180,8 @@ impl SettingsWindow {
                         || self.dragging_slider.take().is_some();
                     if !was_drag {
                         self.handle_click(
-                            px as f32 / self.scale,
-                            py as f32 / self.scale,
+                            px as f32 / self.scale - FLOATING_SHADOW_PAD,
+                            py as f32 / self.scale - FLOATING_SHADOW_PAD,
                             locales_dir,
                             i18n,
                             guard,
@@ -238,9 +247,9 @@ impl SettingsWindow {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
         let dark = theme.tint_color[0] < 0.45;
         let tint = if dark {
-            [0.09, 0.11, 0.16, 0.84]
+            [0.09, 0.11, 0.15, 0.68]
         } else {
-            [0.94, 0.96, 0.99, 0.88]
+            [0.94, 0.96, 0.99, 0.78]
         };
         render_glass_panel(
             GlassPanelParams {
@@ -250,7 +259,8 @@ impl SettingsWindow {
                 material_override: Some(MaterialKind::FrostedGlass),
                 background_luma: guard.background_luma,
                 scale: self.scale,
-                corner_radius_dip: 18.0,
+                shadow_pad_dip: FLOATING_SHADOW_PAD,
+                corner_radius_dip: 16.0,
                 squircle_power: 3.0,
                 refraction_ior: 1.06,
                 chromatic_aberration: 0.0,
@@ -315,6 +325,8 @@ impl SettingsWindow {
             &mut cmds,
             &mut self.hits,
         );
+        let pad_px = FLOATING_SHADOW_PAD * s;
+        offset_overlay_cmds(&mut cmds, pad_px, pad_px);
         overlay.draw_on_surface(&surface, &cmds);
     }
 
@@ -331,25 +343,38 @@ impl SettingsWindow {
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
         let side_fill = if dark {
-            [0.05, 0.06, 0.10, 0.36 * alpha]
+            [0.04, 0.05, 0.09, 0.28 * alpha]
         } else {
-            [0.85, 0.88, 0.95, 0.42 * alpha]
+            [0.86, 0.89, 0.95, 0.34 * alpha]
+        };
+        let divider_col = if dark {
+            [1.0, 1.0, 1.0, 0.10 * alpha]
+        } else {
+            [0.0, 0.0, 0.0, 0.08 * alpha]
         };
         cmds.extend([
             OverlayDrawCmd::RoundedPill {
-                x: 8.0 * s,
-                y: 8.0 * s,
-                w: 192.0 * s,
-                h: (WIN_H - 16.0) * s,
-                radius: 13.0 * s,
+                x: 2.0 * s,
+                y: 2.0 * s,
+                w: 201.0 * s,
+                h: (WIN_H - 4.0) * s,
+                radius: 14.0 * s,
                 fill: side_fill,
-                border: [1.0, 1.0, 1.0, 0.12 * alpha],
+                border: [0.0; 4],
+            },
+            OverlayDrawCmd::Line {
+                x1: 204.0 * s,
+                y1: 12.0 * s,
+                x2: 204.0 * s,
+                y2: (WIN_H - 12.0) * s,
+                width: 1.0,
+                color: divider_col,
             },
             OverlayDrawCmd::Text {
                 text: i18n.text("settings-title"),
                 x: 84.0 * s,
                 y: 11.0 * s,
-                w: 110.0 * s,
+                w: 114.0 * s,
                 h: 24.0 * s,
                 color: sub,
                 size_px: 12.2 * s,
@@ -357,13 +382,13 @@ impl SettingsWindow {
                 align: OverlayTextAlign::Left,
             },
             OverlayDrawCmd::RoundedPill {
-                x: 16.0 * s,
+                x: 14.0 * s,
                 y: self.tab_pill_y.value * s,
                 w: 176.0 * s,
                 h: 36.0 * s,
                 radius: 9.0 * s,
-                fill: [accent[0], accent[1], accent[2], 0.32 * alpha],
-                border: [accent[0], accent[1], accent[2], 0.65 * alpha],
+                fill: [accent[0], accent[1], accent[2], 0.30 * alpha],
+                border: [accent[0], accent[1], accent[2], 0.58 * alpha],
             },
         ]);
         push_traffic_lights(s, alpha, self.lights_hovered, cmds);

@@ -1,12 +1,13 @@
 use config::VelorConfig;
 use core_types::{DockPosition, LayoutMode, MaterialKind, MonitorInfo};
 use diagnostics::{FlightRecorder, PerfHudMetrics, WireframeOverlayState, sample_process_handles};
+use i18n::I18nService;
 use ipc::RuntimeStatsSnapshot;
 use physics::Spring;
 use physics::layout::LayoutFrame;
 use std::collections::HashMap;
 
-use crate::dock_model::merge_pinned_and_running;
+use crate::dock_model::{append_recycle_bin, merge_pinned_and_running};
 
 pub struct VelorAppState {
     pub config: VelorConfig,
@@ -20,7 +21,15 @@ pub struct VelorAppState {
     pub dragging_index: Option<usize>,
     pub drag_cursor_dip: Option<(f32, f32)>,
     pub drag_poof_alpha: f32,
+    pub external_drag_active: bool,
+    pub external_drag_slot: Option<usize>,
+    pub external_drag_gap: Spring,
+    pub external_drag_axis_dip: Spring,
+    pub drop_hint_label: String,
+    pub recycle_bin_full: bool,
+    pub recycle_bin_title: String,
     pub hidden_by_user: bool,
+    pub auto_hidden: bool,
     pub safe_mode: bool,
     pub wireframe: WireframeOverlayState,
     pub perf_hud_visible: bool,
@@ -43,10 +52,23 @@ pub struct VelorAppState {
 }
 
 impl VelorAppState {
-    pub fn new(config: VelorConfig, safe_mode: bool) -> Self {
+    pub fn new(mut config: VelorConfig, safe_mode: bool, i18n: &I18nService) -> Self {
+        let mut config_dirty = false;
+        if !config.pins_imported && config.pinned_apps.is_empty() {
+            let imported = win_platform::taskbar_pins::read_windows_taskbar_pins();
+            if !imported.is_empty() {
+                config.pinned_apps = imported;
+            }
+            config.pins_imported = true;
+            config_dirty = true;
+        }
         let monitors = win_platform::display_topology::enumerate_monitors();
         let running = win_platform::window_tracker::enumerate_real_windows();
-        let (apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
+        let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
+        let recycle_bin_title = i18n.text("tray-recycle-bin");
+        let drop_hint_label = i18n.text("dock-drop-add");
+        let (mut apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
+        append_recycle_bin(&mut apps, &recycle_bin_title, recycle_bin_full);
         let mut hide_spring = Spring::new(0.0);
         hide_spring.set_target(1.0);
         let icon_ids = apps.iter().map(|a| a.id.clone()).collect();
@@ -65,13 +87,21 @@ impl VelorAppState {
             dragging_index: None,
             drag_cursor_dip: None,
             drag_poof_alpha: 1.0,
+            external_drag_active: false,
+            external_drag_slot: None,
+            external_drag_gap: Spring::new(0.0),
+            external_drag_axis_dip: Spring::new(0.0),
+            drop_hint_label,
+            recycle_bin_full,
+            recycle_bin_title,
             hidden_by_user: false,
+            auto_hidden: false,
             safe_mode,
             wireframe: WireframeOverlayState::default(),
             perf_hud_visible: false,
             game_guard_paused: false,
             host_visible: true,
-            config_dirty: false,
+            config_dirty,
             open_settings_requested: false,
             toggle_control_center_requested: false,
             hide_spring,
@@ -93,13 +123,24 @@ impl VelorAppState {
             return false;
         }
         let running = win_platform::window_tracker::enumerate_real_windows();
-        let (merged, pinned_count) = merge_pinned_and_running(&self.config.pinned_apps, running);
+        let (mut merged, pinned_count) =
+            merge_pinned_and_running(&self.config.pinned_apps, running);
+        append_recycle_bin(&mut merged, &self.recycle_bin_title, self.recycle_bin_full);
         if merged == self.apps && pinned_count == self.pinned_count {
             return false;
         }
         self.apps = merged;
         self.pinned_count = pinned_count;
         true
+    }
+
+    pub fn poll_recycle_bin(&mut self) -> bool {
+        let full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
+        if full == self.recycle_bin_full {
+            return false;
+        }
+        self.recycle_bin_full = full;
+        self.refresh_apps()
     }
 
     pub fn trigger_launch_bounce(&mut self, idx: usize) {
@@ -111,6 +152,9 @@ impl VelorAppState {
     pub fn swap_apps_live(&mut self, from: usize, to: usize) {
         let len = self.apps.len();
         if from == to || from >= len || to >= len {
+            return;
+        }
+        if self.apps[from].id == "velor:recycle_bin" || self.apps[to].id == "velor:recycle_bin" {
             return;
         }
         self.apps.swap(from, to);
@@ -169,7 +213,7 @@ impl VelorAppState {
             fps_estimate: self.fps_estimate,
             gpu_frame_ms: self.gpu_frame_ms,
             working_set_mb: handles.working_set_mb,
-            window_count: self.apps.len(),
+            window_count: self.apps.len().saturating_sub(1),
             safe_mode: self.safe_mode,
         }
     }
@@ -186,7 +230,7 @@ impl VelorAppState {
     }
 
     pub fn tick_hide_spring(&mut self, dt_sec: f32) -> bool {
-        let target = if self.hidden_by_user || self.game_guard_paused {
+        let target = if self.hidden_by_user || self.game_guard_paused || self.auto_hidden {
             0.0
         } else {
             1.0
@@ -266,7 +310,10 @@ impl VelorAppState {
         }
         let tuning = self.config.animation_preset.tuning().into();
         let mut active = false;
-        let tip_target = if self.hovered_index.is_some() && self.dragging_index.is_none() {
+        let tip_target = if self.hovered_index.is_some()
+            && self.dragging_index.is_none()
+            && !self.external_drag_active
+        {
             1.0
         } else {
             0.0
@@ -274,33 +321,32 @@ impl VelorAppState {
         self.tooltip_alpha.set_target(tip_target);
         active |= self.tooltip_alpha.step(dt_sec, tuning);
 
-        let island_idx = match self.config.layout {
-            LayoutMode::SplitIslands | LayoutMode::DualBar => 1,
-            _ => 0,
-        };
-        let island = frame
-            .islands
-            .get(island_idx)
-            .or_else(|| frame.islands.first())
-            .copied()
-            .unwrap_or(frame.surface_bounds);
-        let target_span = if horizontal {
-            island.width
-        } else {
-            island.height
-        };
-        if self.island_width_spring.value <= 1.0 {
-            self.island_width_spring = Spring::new(target_span);
-        } else {
-            self.island_width_spring.set_target(target_span);
-            active |= self.island_width_spring.step(dt_sec, tuning);
-        }
+        let prev_gap = self.external_drag_gap.value;
+        self.external_drag_gap
+            .set_target(if self.external_drag_active { 1.0 } else { 0.0 });
+        active |= self.external_drag_gap.step(dt_sec, tuning);
+        let gap_px = (frame.effective_icon_size + self.config.icon_spacing_dip)
+            * self.external_drag_gap.value.clamp(0.0, 1.0);
+        let drop_slot = self
+            .external_drag_slot
+            .unwrap_or(self.pinned_count)
+            .min(frame.items.len());
+
+        active |= self.step_island_and_gap(frame, horizontal, gap_px, prev_gap, drop_slot, dt_sec);
+
         for (idx, item) in frame.items.iter().enumerate() {
-            let axis_c = if horizontal {
+            let mut axis_c = if horizontal {
                 item.rect.x + item.rect.width * 0.5
             } else {
                 item.rect.y + item.rect.height * 0.5
             };
+            if gap_px > 0.1 {
+                axis_c += if idx < drop_slot {
+                    -gap_px * 0.5
+                } else {
+                    gap_px * 0.5
+                };
+            }
             self.icon_scales[idx].set_target(item.scale);
             self.icon_x_offsets[idx].set_target(axis_c);
             let bounce_target = if self.pressed_index == Some(idx) {
@@ -312,6 +358,70 @@ impl VelorAppState {
             active |= self.icon_scales[idx].step(dt_sec, tuning);
             active |= self.icon_x_offsets[idx].step(dt_sec, tuning);
             active |= self.icon_bounce_y[idx].step(dt_sec, tuning);
+        }
+        active
+    }
+
+    fn step_island_and_gap(
+        &mut self,
+        frame: &LayoutFrame,
+        horizontal: bool,
+        gap_px: f32,
+        prev_gap: f32,
+        drop_slot: usize,
+        dt_sec: f32,
+    ) -> bool {
+        let tuning = self.config.animation_preset.tuning().into();
+        let mut active = false;
+        let island_idx = match self.config.layout {
+            LayoutMode::SplitIslands | LayoutMode::DualBar => 1,
+            _ => 0,
+        };
+        let island = frame
+            .islands
+            .get(island_idx)
+            .or_else(|| frame.islands.first())
+            .copied()
+            .unwrap_or(frame.surface_bounds);
+        let base_span = if horizontal {
+            island.width
+        } else {
+            island.height
+        };
+        let target_span = base_span + gap_px;
+        if self.island_width_spring.value <= 1.0 {
+            self.island_width_spring = Spring::new(target_span);
+        } else {
+            self.island_width_spring.set_target(target_span);
+            active |= self.island_width_spring.step(dt_sec, tuning);
+        }
+        let step_px = frame.effective_icon_size + self.config.icon_spacing_dip;
+        let item_c = |i: usize| {
+            let r = frame.items[i].rect;
+            if horizontal {
+                r.x + r.width * 0.5
+            } else {
+                r.y + r.height * 0.5
+            }
+        };
+        let gap_c = if frame.items.is_empty() {
+            if horizontal {
+                island.x + island.width * 0.5
+            } else {
+                island.y + island.height * 0.5
+            }
+        } else if drop_slot == 0 {
+            item_c(0) - step_px * 0.5
+        } else if drop_slot < frame.items.len() {
+            (item_c(drop_slot - 1) + item_c(drop_slot)) * 0.5
+        } else {
+            item_c(frame.items.len() - 1) + step_px * 0.5
+        };
+        if self.external_drag_active && prev_gap <= 0.02 {
+            self.external_drag_axis_dip = Spring::new(gap_c);
+        } else {
+            self.external_drag_axis_dip.set_target(gap_c);
+            active |= self.external_drag_axis_dip.step(dt_sec, tuning);
         }
         active
     }

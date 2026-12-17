@@ -18,6 +18,7 @@ use win_platform::window_host::{HostWindow, HostWindowEvent};
 use crate::cli::CliArgs;
 use crate::event_dispatch::{drain_host_events, flush_config_and_hot_reload, is_optical};
 use crate::frame_render::{RenderContext, capture_static_roi, render_single_frame};
+use crate::intellihide::IntelliHideController;
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 use crate::top_bar::TopBarController;
@@ -44,7 +45,7 @@ pub fn run(
     let exclude = (args.live_backdrop || !cfg.screenshot_friendly)
         && render_profile.allow_desktop_duplication
         && is_optical(theme.material);
-    let mut app_state = VelorAppState::new(cfg, safe_mode.is_safe_mode);
+    let mut app_state = VelorAppState::new(cfg, safe_mode.is_safe_mode, &i18n);
     app_state.open_settings_requested = args.settings;
     let state = Arc::new(Mutex::new(app_state));
 
@@ -216,6 +217,7 @@ fn run_event_loop(
     let mut last_win_poll = Instant::now();
     let mut last_self_save: Option<Instant> = None;
     let mut frame_counter = 0_u32;
+    let mut intellihide = IntelliHideController::new();
 
     loop {
         if !host.pump_messages()
@@ -263,6 +265,7 @@ fn run_event_loop(
             start_time,
             &mut last_win_poll,
             win_events,
+            &mut intellihide,
             host,
             mon,
             &mut latest_frame,
@@ -289,6 +292,7 @@ fn step_frame_and_surfaces(
     start_time: Instant,
     last_win_poll: &mut Instant,
     win_events: &WinEventWatcher,
+    intellihide: &mut IntelliHideController,
     host: &HostWindow,
     mon: &MonitorInfo,
     latest_frame: &mut LayoutFrame,
@@ -310,6 +314,16 @@ fn step_frame_and_surfaces(
         rctx,
         surfaces,
     );
+    if !args.smoke_test {
+        let overlay_open = surfaces.popup.is_some()
+            || surfaces.control_center.is_some()
+            || surfaces.settings.is_some();
+        let velor_hwnds = [host.hwnd().0 as isize];
+        if intellihide.update(now, mon, latest_frame, guard, &velor_hwnds, overlay_open) {
+            rctx.scheduler.request_redraw();
+        }
+        guard.auto_hidden = intellihide.is_auto_hidden;
+    }
     let spring_active = guard.tick_hide_spring(dt);
     *latest_frame = build_layout_frame(mon, guard);
     let icon_spring_active = guard.sync_icon_springs(latest_frame, dt);
@@ -393,6 +407,9 @@ fn poll_runtime_signals(
     }
     if fallback_due {
         *last_win_poll = now;
+        if guard.poll_recycle_bin() {
+            rctx.scheduler.request_redraw();
+        }
         if !smoke_test
             && !guard.game_guard_paused
             && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows
@@ -412,7 +429,7 @@ fn sync_game_guard_visibility(
     if smoke_test {
         return false;
     }
-    if guard.game_guard_paused || guard.hidden_by_user {
+    if guard.game_guard_paused || guard.hidden_by_user || guard.auto_hidden {
         if guard.hide_spring.value <= 0.02 && guard.host_visible {
             host.hide();
             guard.host_visible = false;

@@ -142,6 +142,23 @@ pub fn build_windows_popup_items(i18n: &I18nService, guard: &VelorAppState) -> V
 }
 
 fn build_app_items(i18n: &I18nService, idx: usize, app: &core_types::AppItem) -> Vec<PopupItem> {
+    if app.id == "velor:recycle_bin" {
+        return vec![
+            act(
+                PopupAction::OpenRecycleBin,
+                i18n.text("ctx-open-recycle-bin"),
+                "",
+                false,
+            ),
+            PopupItem::Separator,
+            act(
+                PopupAction::EmptyRecycleBin,
+                i18n.text("ctx-empty-recycle-bin"),
+                "",
+                false,
+            ),
+        ];
+    }
     let launch_label = i18n.text(if app.window_count > 0 {
         "menu-new-window"
     } else {
@@ -264,22 +281,13 @@ pub fn apply_popup_action(
                 win_platform::window_tracker::close_window(hwnd);
             }
         }
-        PopupAction::OpenSettings => guard.open_settings_requested = true,
-        PopupAction::ToggleFullMacos => {
-            let currently_full = guard.config.layout == LayoutMode::DualBar
-                && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
-            if currently_full {
-                guard.config.taskbar_mode = TaskbarMode::KeepWindows;
-                let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
-            } else {
-                guard.config.layout = LayoutMode::DualBar;
-                guard.config.position = DockPosition::Bottom;
-                guard.config.taskbar_mode = TaskbarMode::ReplaceWindows;
-                let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
-            }
-            guard.island_width_spring = physics::Spring::new(0.0);
-            guard.config_dirty = true;
+        PopupAction::OpenRecycleBin => win_platform::recycle_bin::open_recycle_bin(),
+        PopupAction::EmptyRecycleBin => {
+            win_platform::recycle_bin::empty_recycle_bin();
+            guard.poll_recycle_bin();
         }
+        PopupAction::OpenSettings => guard.open_settings_requested = true,
+        PopupAction::ToggleFullMacos => toggle_full_macos_mode(guard),
         PopupAction::OpenStart => win_platform::window_tracker::open_start_menu(),
         PopupAction::OpenExplorer => win_platform::window_tracker::open_explorer(),
         PopupAction::OpenTerminal => win_platform::window_tracker::open_terminal(),
@@ -314,4 +322,20 @@ pub fn apply_popup_action(
         PopupAction::ExitApp => return true,
     }
     false
+}
+
+fn toggle_full_macos_mode(guard: &mut VelorAppState) {
+    let currently_full = guard.config.layout == LayoutMode::DualBar
+        && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
+    if currently_full {
+        guard.config.taskbar_mode = TaskbarMode::KeepWindows;
+        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+    } else {
+        guard.config.layout = LayoutMode::DualBar;
+        guard.config.position = DockPosition::Bottom;
+        guard.config.taskbar_mode = TaskbarMode::ReplaceWindows;
+        let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
+    }
+    guard.island_width_spring = physics::Spring::new(0.0);
+    guard.config_dirty = true;
 }

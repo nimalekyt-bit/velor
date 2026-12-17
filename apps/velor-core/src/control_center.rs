@@ -10,7 +10,9 @@ use tray_widgets::network::read_network_status;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::frame_render::{RenderContext, capture_static_roi};
-use crate::glass_panel::{GlassPanelParams, render_glass_panel};
+use crate::glass_panel::{
+    FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel,
+};
 use crate::ipc_handler::load_active_theme;
 use crate::macos_icons::{push_badge_tile, push_speaker_icon, push_wifi_icon};
 use crate::state::VelorAppState;
@@ -42,19 +44,24 @@ impl ControlCenterPopup {
         let scale = mon.scale_factor().factor();
         let w_px = (CC_W_DIP * scale).round() as i32;
         let h_px = (CC_H_DIP * scale).round() as i32;
-        let left = (mon.bounds.right - w_px - (12.0 * scale) as i32).max(mon.bounds.left + 8);
-        let top = mon.bounds.top + (38.0 * scale) as i32;
+        let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
+        let inner_left = (mon.bounds.right - w_px - (12.0 * scale) as i32).max(mon.bounds.left + 8);
+        let inner_top = mon.bounds.top + (38.0 * scale) as i32;
         let bounds = PhysicalRect {
-            left,
-            top,
-            right: left + w_px,
-            bottom: top + h_px,
+            left: inner_left - pad_px,
+            top: inner_top - pad_px,
+            right: inner_left + w_px + pad_px,
+            bottom: inner_top + h_px + pad_px,
         };
         let (tx, ev_rx) = std::sync::mpsc::channel();
         let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
         let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture =
-            DesktopCaptureRoi::new(&rctx.gpu.device, w_px.max(1) as u32, h_px.max(1) as u32).ok();
+        let mut capture = DesktopCaptureRoi::new(
+            &rctx.gpu.device,
+            bounds.width().max(1) as u32,
+            bounds.height().max(1) as u32,
+        )
+        .ok();
         if !rctx.use_capture
             && let Some(ref mut cap) = capture
         {
@@ -92,22 +99,23 @@ impl ControlCenterPopup {
         while let Ok(ev) = self.ev_rx.try_recv() {
             match ev {
                 HostWindowEvent::LeftDown(px, py) => {
-                    let (lx, ly) = (px as f32 / self.scale, py as f32 / self.scale);
+                    let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
                     if (154.0..=220.0).contains(&ly) && (16.0..=CC_W_DIP - 16.0).contains(&lx) {
                         self.dragging_slider = true;
                         self.update_volume_from_x(lx);
                     }
                 }
                 HostWindowEvent::CursorMoved(px, _) if self.dragging_slider => {
-                    self.update_volume_from_x(px as f32 / self.scale);
+                    self.update_volume_from_x(px as f32 / self.scale - FLOATING_SHADOW_PAD);
                 }
                 HostWindowEvent::LeftClick(px, py) => {
                     let was_slider = self.dragging_slider;
                     self.dragging_slider = false;
                     if !was_slider {
                         self.handle_click(
-                            px as f32 / self.scale,
-                            py as f32 / self.scale,
+                            px as f32 / self.scale - FLOATING_SHADOW_PAD,
+                            py as f32 / self.scale - FLOATING_SHADOW_PAD,
                             guard,
                             theme,
                         );
@@ -198,6 +206,7 @@ impl ControlCenterPopup {
                 material_override: Some(MaterialKind::FrostedGlass),
                 background_luma: guard.background_luma,
                 scale: self.scale,
+                shadow_pad_dip: FLOATING_SHADOW_PAD,
                 corner_radius_dip: 18.0,
                 squircle_power: 3.0,
                 refraction_ior: 1.06,
@@ -283,6 +292,7 @@ impl ControlCenterPopup {
                 align: OverlayTextAlign::Center,
             },
         ]);
+        offset_overlay_cmds(&mut cmds, FLOATING_SHADOW_PAD * s, FLOATING_SHADOW_PAD * s);
         overlay.draw_on_surface(&surface, &cmds);
     }
 
@@ -330,7 +340,7 @@ impl ControlCenterPopup {
             (
                 [16.0, 100.0, 146.0, 50.0],
                 rep,
-                i18n.text("cc-replace-taskbar"),
+                i18n.text("cc-taskbar-short"),
                 rep_sub,
             ),
             (

@@ -12,6 +12,10 @@ pub struct ExtractedIconRgba {
 
 #[must_use]
 pub fn extract_app_icon(exe_path: &str, target_size: u32) -> Option<ExtractedIconRgba> {
-    let raw = win32_extract::extract_jumbo_icon(exe_path, target_size);
+    let raw = if exe_path.starts_with("velor:") {
+        None
+    } else {
+        win32_extract::extract_jumbo_icon(exe_path, target_size)
+    };
     macos_style::polish_macos_icon(exe_path, raw, target_size)
 }

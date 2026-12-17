@@ -113,9 +113,17 @@ pub struct VelorConfig {
     pub update_channel: UpdateChannel,
     pub auto_check_updates: bool,
     pub onboarding_completed: bool,
+    #[serde(default)]
+    pub pins_imported: bool,
+    #[serde(default = "default_true")]
+    pub smart_autohide: bool,
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for VelorConfig {
@@ -140,6 +148,8 @@ impl Default for VelorConfig {
             update_channel: UpdateChannel::Stable,
             auto_check_updates: true,
             onboarding_completed: false,
+            pins_imported: false,
+            smart_autohide: true,
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),

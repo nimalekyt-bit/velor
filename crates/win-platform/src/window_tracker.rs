@@ -1,16 +1,18 @@
 use core_types::{AppItem, WindowId, WindowState};
 use std::collections::BTreeMap;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_D,
     VK_LWIN, VK_N, VK_S,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::uipi_access::query_process_image_path;
@@ -192,6 +194,57 @@ pub fn open_explorer() {
 pub fn open_terminal() {
     if std::process::Command::new("wt.exe").spawn().is_err() {
         let _ = std::process::Command::new("powershell.exe").spawn();
+    }
+}
+
+#[must_use]
+pub fn cursor_screen_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    // SAFETY: Valid mutable POINT passed to Win32 GetCursorPos.
+    if unsafe { GetCursorPos(&mut pt).is_ok() } {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn is_foreground_overlapping_rect(
+    rect_px: (i32, i32, i32, i32),
+    ignore_hwnds: &[isize],
+) -> bool {
+    // SAFETY: Inspecting foreground HWND class and bounds using safe Win32 getters.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || ignore_hwnds.contains(&(fg.0 as isize)) {
+            return false;
+        }
+        if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+            return false;
+        }
+        let mut cls_buf = [0_u16; 64];
+        let cls_len = GetClassNameW(fg, &mut cls_buf) as usize;
+        let cls = String::from_utf16_lossy(&cls_buf[..cls_len]);
+        if matches!(
+            cls.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return false;
+        }
+        let mut wr = RECT::default();
+        let ok = DwmGetWindowAttribute(
+            fg,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut wr).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+            || GetWindowRect(fg, &mut wr).is_ok();
+        if !ok {
+            return false;
+        }
+        let (rl, rt, rr, rb) = rect_px;
+        wr.left < rr && wr.right > rl && wr.top < rb && wr.bottom > rt
     }
 }
 

@@ -12,6 +12,8 @@ use crate::macos_icons::{
 };
 use crate::top_bar::TopZone;
 
+pub const FLOATING_SHADOW_PAD: f32 = 24.0;
+
 pub struct GlassPanelParams<'a> {
     pub dcomp: &'a DCompSurface,
     pub capture: Option<&'a DesktopCaptureRoi>,
@@ -19,6 +21,7 @@ pub struct GlassPanelParams<'a> {
     pub material_override: Option<MaterialKind>,
     pub background_luma: f32,
     pub scale: f32,
+    pub shadow_pad_dip: f32,
     pub corner_radius_dip: f32,
     pub squircle_power: f32,
     pub refraction_ior: f32,
@@ -40,7 +43,13 @@ pub fn render_glass_panel(p: GlassPanelParams<'_>, rctx: &mut RenderContext) {
     if let Some(mat) = p.material_override {
         panel_theme.material = mat;
     }
-    let margin = if p.corner_radius_dip > 0.0 { 2.0 } else { 0.0 };
+    let margin = if p.shadow_pad_dip > 0.0 {
+        p.shadow_pad_dip * p.scale
+    } else if p.corner_radius_dip > 0.0 {
+        2.0
+    } else {
+        0.0
+    };
     let uniforms = MaterialUniforms {
         surface_size: [sw as f32, sh as f32],
         panel_center: [sw as f32 * 0.5, sh as f32 * 0.5],
@@ -160,5 +169,33 @@ pub fn push_top_bar_zone(
         TopZone::ControlCenter => push_cc_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::Search => push_search_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::System | TopZone::File | TopZone::View | TopZone::Windows => {}
+    }
+}
+
+pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    for cmd in cmds {
+        match cmd {
+            OverlayDrawCmd::RoundedPill { x, y, .. }
+            | OverlayDrawCmd::GradientPill { x, y, .. }
+            | OverlayDrawCmd::Text { x, y, .. } => {
+                *x += dx;
+                *y += dy;
+            }
+            OverlayDrawCmd::Circle { cx, cy, .. }
+            | OverlayDrawCmd::StrokeCircle { cx, cy, .. }
+            | OverlayDrawCmd::Arc { cx, cy, .. } => {
+                *cx += dx;
+                *cy += dy;
+            }
+            OverlayDrawCmd::Line { x1, y1, x2, y2, .. } => {
+                *x1 += dx;
+                *y1 += dy;
+                *x2 += dx;
+                *y2 += dy;
+            }
+        }
     }
 }

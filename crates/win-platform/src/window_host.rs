@@ -40,12 +40,20 @@ pub enum HostWindowEvent {
     },
     FocusLost,
     FilesDropped(Vec<String>),
+    ExternalDragOver(i32, i32),
+    ExternalDragLeave,
+    ExternalDrop {
+        paths: Vec<String>,
+        x: i32,
+        y: i32,
+    },
     DpiChanged(u32),
     Closed,
 }
 
 pub struct HostWindow {
     hwnd: HWND,
+    has_ole_drop: bool,
 }
 
 impl HostWindow {
@@ -101,7 +109,7 @@ impl HostWindow {
             if no_activate {
                 ex_style |= WS_EX_NOACTIVATE;
             }
-            let boxed = Box::into_raw(Box::new(events));
+            let boxed = Box::into_raw(Box::new(events.clone()));
 
             let hwnd = CreateWindowExW(
                 ex_style,
@@ -121,10 +129,16 @@ impl HostWindow {
 
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, boxed as isize);
 
-            let host = Self { hwnd };
-            if accept_drops {
-                DragAcceptFiles(hwnd, true);
-            }
+            let has_ole_drop = if accept_drops {
+                let ok = crate::drop_target::register_drop_target(hwnd, events);
+                if !ok {
+                    DragAcceptFiles(hwnd, true);
+                }
+                ok
+            } else {
+                false
+            };
+            let host = Self { hwnd, has_ole_drop };
             host.set_exclude_from_capture(exclude_from_capture);
             Ok(host)
         }
@@ -228,6 +242,9 @@ impl HostWindow {
 
 impl Drop for HostWindow {
     fn drop(&mut self) {
+        if self.has_ole_drop {
+            crate::drop_target::revoke_drop_target(self.hwnd);
+        }
         // SAFETY: Cleaning up GWLP_USERDATA sender and destroying owned HWND.
         unsafe {
             let ptr =

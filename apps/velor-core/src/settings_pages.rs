@@ -6,8 +6,8 @@ use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 use crate::ipc_handler::load_active_theme;
 use crate::settings_controls::{
-    ControlAction, ControlRegion, ThemePalette, push_heading, push_segmented, push_slider,
-    push_toggle,
+    CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_action_button,
+    push_heading, push_segmented, push_slider, push_theme_preview_card, push_toggle,
 };
 use crate::state::VelorAppState;
 
@@ -35,111 +35,21 @@ fn build_appearance_tab(
     hits: &mut Vec<ControlRegion>,
 ) {
     push_heading(i18n.text("settings-tab-appearance"), 22.0, p, cmds);
-    let s = p.s;
     for (i, id) in ThemeConfig::builtin_ids().iter().enumerate() {
         let Ok(t) = ThemeConfig::builtin(id) else {
             continue;
         };
         let col = (i % 2) as f32;
         let row = (i / 2) as f32;
-        let (x, y, w, h) = (218.0 + col * 252.0, 62.0 + row * 96.0, 238.0, 82.0);
+        let (x, y, w, h) = (CONTENT_X + col * 270.0, 62.0 + row * 96.0, 258.0, 84.0);
         let active = guard.config.active_theme == *id;
-        let border = if active {
-            p.accent
-        } else {
-            [1.0, 1.0, 1.0, 0.16 * p.alpha]
-        };
-        cmds.push(OverlayDrawCmd::RoundedPill {
-            x: x * s,
-            y: y * s,
-            w: w * s,
-            h: h * s,
-            radius: 13.0 * s,
-            fill: [1.0, 1.0, 1.0, if active { 0.15 } else { 0.06 } * p.alpha],
-            border,
-        });
-        push_mini_theme_preview(x + 10.0, y + 12.0, s, p.alpha, &t, cmds);
-        cmds.push(OverlayDrawCmd::Text {
-            text: t.name,
-            x: (x + 100.0) * s,
-            y: (y + 22.0) * s,
-            w: 126.0 * s,
-            h: 38.0 * s,
-            color: p.fg,
-            size_px: 13.0 * s,
-            bold: active,
-            align: OverlayTextAlign::Left,
-        });
+        push_theme_preview_card(x, y, w, h, id, &t, active, p, cmds);
         hits.push(ControlRegion {
             x,
             y,
             w,
             h,
             action: ControlAction::SelectTheme((*id).to_owned()),
-        });
-    }
-}
-
-fn push_mini_theme_preview(
-    x: f32,
-    y: f32,
-    s: f32,
-    alpha: f32,
-    t: &ThemeConfig,
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    let pw = 80.0;
-    let ph = 58.0;
-    let bg_top = [
-        0.10 + t.accent_color[0] * 0.25,
-        0.18 + t.accent_color[1] * 0.25,
-        0.42 + t.accent_color[2] * 0.35,
-        alpha,
-    ];
-    let bg_bot = [0.04, 0.08, 0.20, alpha];
-    cmds.extend([
-        OverlayDrawCmd::GradientPill {
-            x: x * s,
-            y: y * s,
-            w: pw * s,
-            h: ph * s,
-            radius: 9.0 * s,
-            top: bg_top,
-            bottom: bg_bot,
-            border: [1.0, 1.0, 1.0, 0.22 * alpha],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: (x + 8.0) * s,
-            y: (y + 38.0) * s,
-            w: 64.0 * s,
-            h: 14.0 * s,
-            radius: 5.5 * s,
-            fill: [
-                t.tint_color[0],
-                t.tint_color[1],
-                t.tint_color[2],
-                0.88 * alpha,
-            ],
-            border: [t.rim_color[0], t.rim_color[1], t.rim_color[2], 0.75 * alpha],
-        },
-    ]);
-    let dots = [
-        [0.98, 0.40, 0.36, alpha],
-        [
-            t.accent_color[0],
-            t.accent_color[1],
-            t.accent_color[2],
-            alpha,
-        ],
-        [0.96, 0.78, 0.24, alpha],
-        [0.32, 0.84, 0.48, alpha],
-    ];
-    for (idx, col) in dots.iter().enumerate() {
-        cmds.push(OverlayDrawCmd::Circle {
-            cx: (x + 19.0 + idx as f32 * 14.0) * s,
-            cy: (y + 45.0) * s,
-            r: 4.0 * s,
-            fill: *col,
         });
     }
 }
@@ -152,49 +62,25 @@ fn build_dock_tab(
     hits: &mut Vec<ControlRegion>,
 ) {
     push_heading(i18n.text("settings-tab-dock"), 22.0, p, cmds);
-    let icon_ratio = ((guard.config.icon_size_dip - 36.0) / 32.0).clamp(0.0, 1.0);
-    let mag_ratio = ((guard.config.magnification_scale - 1.0) / 0.8).clamp(0.0, 1.0);
-    let sp_ratio = ((guard.config.icon_spacing_dip - 2.0) / 14.0).clamp(0.0, 1.0);
-
-    push_slider(
-        i18n.text("settings-icon-size"),
-        format!("{:.0} px", guard.config.icon_size_dip),
-        68.0,
-        icon_ratio,
-        ControlAction::SliderIconSize,
-        p,
-        cmds,
-        hits,
-    );
-    push_slider(
-        i18n.text("settings-magnification"),
-        format!("{:.2}x", guard.config.magnification_scale),
-        134.0,
-        mag_ratio,
-        ControlAction::SliderMag,
-        p,
-        cmds,
-        hits,
-    );
-    push_slider(
-        i18n.text("settings-spacing"),
-        format!("{:.0} px", guard.config.icon_spacing_dip),
-        200.0,
-        sp_ratio,
-        ControlAction::SliderSpacing,
-        p,
-        cmds,
-        hits,
-    );
+    build_dock_sliders(p, i18n, guard, cmds, hits);
 
     let layouts = [
-        (i18n.text("layout-dual-bar"), LayoutMode::DualBar),
-        (i18n.text("layout-floating-dock"), LayoutMode::FloatingDock),
-        (i18n.text("layout-full-taskbar"), LayoutMode::FullTaskbar),
-        (i18n.text("layout-split-islands"), LayoutMode::SplitIslands),
+        (i18n.text("layout-short-dual-bar"), LayoutMode::DualBar),
+        (
+            i18n.text("layout-short-floating-dock"),
+            LayoutMode::FloatingDock,
+        ),
+        (
+            i18n.text("layout-short-full-taskbar"),
+            LayoutMode::FullTaskbar,
+        ),
+        (
+            i18n.text("layout-short-split-islands"),
+            LayoutMode::SplitIslands,
+        ),
     ];
     push_segmented(
-        276.0,
+        252.0,
         &layouts,
         |l| guard.config.layout == *l,
         ControlAction::SetLayout,
@@ -210,7 +96,7 @@ fn build_dock_tab(
         (i18n.text("pos-right"), DockPosition::Right),
     ];
     push_segmented(
-        334.0,
+        304.0,
         &positions,
         |pos| guard.config.position == *pos,
         ControlAction::SetPosition,
@@ -222,8 +108,59 @@ fn build_dock_tab(
     push_toggle(
         i18n.text("cc-replace-taskbar"),
         guard.config.taskbar_mode == TaskbarMode::ReplaceWindows,
-        398.0,
+        362.0,
         ControlAction::ToggleReplaceTaskbar,
+        p,
+        cmds,
+        hits,
+    );
+    push_toggle(
+        i18n.text("settings-smart-autohide"),
+        guard.config.smart_autohide,
+        420.0,
+        ControlAction::ToggleSmartAutoHide,
+        p,
+        cmds,
+        hits,
+    );
+}
+
+fn build_dock_sliders(
+    p: ThemePalette<'_>,
+    i18n: &I18nService,
+    guard: &VelorAppState,
+    cmds: &mut Vec<OverlayDrawCmd>,
+    hits: &mut Vec<ControlRegion>,
+) {
+    let icon_ratio = ((guard.config.icon_size_dip - 36.0) / 32.0).clamp(0.0, 1.0);
+    let mag_ratio = ((guard.config.magnification_scale - 1.0) / 0.8).clamp(0.0, 1.0);
+    let sp_ratio = ((guard.config.icon_spacing_dip - 2.0) / 14.0).clamp(0.0, 1.0);
+    push_slider(
+        i18n.text("settings-icon-size"),
+        format!("{:.0} px", guard.config.icon_size_dip),
+        62.0,
+        icon_ratio,
+        ControlAction::SliderIconSize,
+        p,
+        cmds,
+        hits,
+    );
+    push_slider(
+        i18n.text("settings-magnification"),
+        format!("{:.2}x", guard.config.magnification_scale),
+        122.0,
+        mag_ratio,
+        ControlAction::SliderMag,
+        p,
+        cmds,
+        hits,
+    );
+    push_slider(
+        i18n.text("settings-spacing"),
+        format!("{:.0} px", guard.config.icon_spacing_dip),
+        182.0,
+        sp_ratio,
+        ControlAction::SliderSpacing,
         p,
         cmds,
         hits,
@@ -245,7 +182,7 @@ fn build_animations_tab(
         ("Reduce".to_owned(), AnimationPreset::ReduceMotion),
     ];
     push_segmented(
-        80.0,
+        76.0,
         &presets,
         |pr| guard.config.animation_preset == *pr,
         ControlAction::SetPreset,
@@ -256,7 +193,7 @@ fn build_animations_tab(
     push_toggle(
         i18n.text("settings-screenshot-friendly"),
         guard.config.screenshot_friendly,
-        152.0,
+        142.0,
         ControlAction::ToggleScreenshotFriendly,
         p,
         cmds,
@@ -275,7 +212,7 @@ fn build_system_tab(
     push_toggle(
         i18n.text("cc-game-guard"),
         guard.config.game_guard.enabled,
-        72.0,
+        68.0,
         ControlAction::ToggleGameGuard,
         p,
         cmds,
@@ -284,7 +221,7 @@ fn build_system_tab(
     push_toggle(
         i18n.text("settings-oled-care"),
         guard.config.display.oled_care_enabled,
-        134.0,
+        126.0,
         ControlAction::ToggleOledCare,
         p,
         cmds,
@@ -296,10 +233,18 @@ fn build_system_tab(
         ("Auto".to_owned(), "auto".to_owned()),
     ];
     push_segmented(
-        204.0,
+        190.0,
         &langs,
         |l| guard.config.locale == *l,
         ControlAction::SetLocale,
+        p,
+        cmds,
+        hits,
+    );
+    push_action_button(
+        i18n.text("settings-import-pins"),
+        244.0,
+        ControlAction::ImportWindowsPins,
         p,
         cmds,
         hits,
@@ -311,37 +256,39 @@ fn build_system_tab(
         "{:.0} FPS  |  GPU {:.2} ms  |  RAM {:.1} MB  |  {} windows",
         snap.fps_estimate, snap.gpu_frame_ms, snap.working_set_mb, snap.window_count
     );
-    cmds.push(OverlayDrawCmd::RoundedPill {
-        x: 218.0 * s,
-        y: 280.0 * s,
-        w: 492.0 * s,
-        h: 76.0 * s,
-        radius: 12.0 * s,
-        fill: [1.0, 1.0, 1.0, 0.08 * p.alpha],
-        border: [1.0, 1.0, 1.0, 0.16 * p.alpha],
-    });
-    cmds.push(OverlayDrawCmd::Text {
-        text: i18n.text("settings-telemetry"),
-        x: 234.0 * s,
-        y: 290.0 * s,
-        w: 300.0 * s,
-        h: 20.0 * s,
-        color: p.sub,
-        size_px: 12.0 * s,
-        bold: true,
-        align: OverlayTextAlign::Left,
-    });
-    cmds.push(OverlayDrawCmd::Text {
-        text: stats_line,
-        x: 234.0 * s,
-        y: 318.0 * s,
-        w: 460.0 * s,
-        h: 24.0 * s,
-        color: p.fg,
-        size_px: 13.5 * s,
-        bold: false,
-        align: OverlayTextAlign::Left,
-    });
+    cmds.extend([
+        OverlayDrawCmd::RoundedPill {
+            x: CONTENT_X * s,
+            y: 304.0 * s,
+            w: CONTENT_W * s,
+            h: 74.0 * s,
+            radius: 12.0 * s,
+            fill: [1.0, 1.0, 1.0, 0.07 * p.alpha],
+            border: [1.0, 1.0, 1.0, 0.14 * p.alpha],
+        },
+        OverlayDrawCmd::Text {
+            text: i18n.text("settings-telemetry"),
+            x: (CONTENT_X + 16.0) * s,
+            y: 314.0 * s,
+            w: 320.0 * s,
+            h: 20.0 * s,
+            color: p.sub,
+            size_px: 12.0 * s,
+            bold: true,
+            align: OverlayTextAlign::Left,
+        },
+        OverlayDrawCmd::Text {
+            text: stats_line,
+            x: (CONTENT_X + 16.0) * s,
+            y: 342.0 * s,
+            w: (CONTENT_W - 32.0) * s,
+            h: 24.0 * s,
+            color: p.fg,
+            size_px: 13.2 * s,
+            bold: false,
+            align: OverlayTextAlign::Left,
+        },
+    ]);
 }
 
 pub fn apply_control_action(
@@ -352,7 +299,7 @@ pub fn apply_control_action(
     i18n: &mut I18nService,
     locales_dir: &std::path::Path,
 ) {
-    let ratio = ((lx - 218.0) / 492.0).clamp(0.0, 1.0);
+    let ratio = ((lx - CONTENT_X) / CONTENT_W).clamp(0.0, 1.0);
     match action {
         ControlAction::SelectTheme(id) => {
             guard.config.active_theme = id.clone();
@@ -379,6 +326,9 @@ pub fn apply_control_action(
                 let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
             }
         }
+        ControlAction::ToggleSmartAutoHide => {
+            guard.config.smart_autohide = !guard.config.smart_autohide;
+        }
         ControlAction::ToggleScreenshotFriendly => {
             guard.config.screenshot_friendly = !guard.config.screenshot_friendly;
         }
@@ -388,9 +338,28 @@ pub fn apply_control_action(
         ControlAction::ToggleOledCare => {
             guard.config.display.oled_care_enabled = !guard.config.display.oled_care_enabled;
         }
+        ControlAction::ImportWindowsPins => {
+            let pins = win_platform::taskbar_pins::read_windows_taskbar_pins();
+            for pin in pins {
+                let key = pin.to_lowercase();
+                if !guard
+                    .config
+                    .pinned_apps
+                    .iter()
+                    .any(|p| p.to_lowercase() == key)
+                {
+                    guard.config.pinned_apps.push(pin);
+                }
+            }
+            guard.config.pins_imported = true;
+            guard.refresh_apps();
+        }
         ControlAction::SetLocale(loc) => {
             guard.config.locale = loc.clone();
             *i18n = I18nService::new(loc, Some(locales_dir));
+            guard.recycle_bin_title = i18n.text("tray-recycle-bin");
+            guard.drop_hint_label = i18n.text("dock-drop-add");
+            guard.refresh_apps();
         }
     }
     guard.config_dirty = true;
