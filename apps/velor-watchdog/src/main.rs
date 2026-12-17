@@ -1,0 +1,28 @@
+use clap::Parser;
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Threading::{
+    INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
+
+#[derive(Debug, Parser)]
+#[command(name = "velor-watchdog")]
+struct Args {
+    #[arg(long)]
+    parent_pid: Option<u32>,
+}
+
+fn main() {
+    let args = Args::parse();
+    let Some(pid) = args.parent_pid else {
+        return;
+    };
+
+    // SAFETY: Waiting on parent process handle and restoring Windows taskbar if parent exits unexpectedly.
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let _ = WaitForSingleObject(handle, INFINITE);
+            let _ = CloseHandle(handle);
+        }
+    }
+    let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+}

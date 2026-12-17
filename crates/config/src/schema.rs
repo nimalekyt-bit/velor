@@ -1,0 +1,148 @@
+use core_types::{DockPosition, LayoutMode, QualityTier, TaskbarMode, WinKeyAction};
+use serde::{Deserialize, Serialize};
+
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimationPreset {
+    Airy,
+    #[default]
+    MacOs,
+    Snappy,
+    ReduceMotion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+    Nightly,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpringTuning {
+    pub stiffness: f32,
+    pub damping: f32,
+}
+
+impl AnimationPreset {
+    #[must_use]
+    pub const fn tuning(self) -> SpringTuning {
+        match self {
+            Self::Airy => SpringTuning {
+                stiffness: 210.0,
+                damping: 20.0,
+            },
+            Self::MacOs => SpringTuning {
+                stiffness: 320.0,
+                damping: 26.0,
+            },
+            Self::Snappy => SpringTuning {
+                stiffness: 480.0,
+                damping: 34.0,
+            },
+            Self::ReduceMotion => SpringTuning {
+                stiffness: 1200.0,
+                damping: 80.0,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplaySettings {
+    pub max_content_width_ultrawide: f32,
+    pub oled_care_enabled: bool,
+    pub oled_idle_dim: f32,
+    pub oled_pixel_shift_px: f32,
+    pub fps_cap: Option<u32>,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            max_content_width_ultrawide: 2200.0,
+            oled_care_enabled: true,
+            oled_idle_dim: 0.85,
+            oled_pixel_shift_px: 1.5,
+            fps_cap: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameGuardConfig {
+    pub enabled: bool,
+    pub per_monitor: bool,
+    pub force_game_processes: Vec<String>,
+    pub ignore_processes: Vec<String>,
+}
+
+impl Default for GameGuardConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            per_monitor: true,
+            force_game_processes: Vec::new(),
+            ignore_processes: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VelorConfig {
+    pub schema_version: u32,
+    pub locale: String,
+    pub active_theme: String,
+    pub layout: LayoutMode,
+    pub position: DockPosition,
+    pub taskbar_mode: TaskbarMode,
+    pub win_key_action: WinKeyAction,
+    pub custom_launcher_cmd: Option<String>,
+    pub animation_preset: AnimationPreset,
+    pub icon_size_dip: f32,
+    pub icon_spacing_dip: f32,
+    pub magnification_scale: f32,
+    pub magnification_radius_dip: f32,
+    pub auto_hide: bool,
+    pub quality_tier: QualityTier,
+    pub screenshot_friendly: bool,
+    pub update_channel: UpdateChannel,
+    pub auto_check_updates: bool,
+    pub onboarding_completed: bool,
+    pub pinned_apps: Vec<String>,
+    pub display: DisplaySettings,
+    pub game_guard: GameGuardConfig,
+}
+
+impl Default for VelorConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            locale: "auto".to_owned(),
+            active_theme: "liquid_glass_dark".to_owned(),
+            layout: LayoutMode::FloatingDock,
+            position: DockPosition::Bottom,
+            taskbar_mode: TaskbarMode::KeepWindows,
+            win_key_action: WinKeyAction::NativeStart,
+            custom_launcher_cmd: None,
+            animation_preset: AnimationPreset::MacOs,
+            icon_size_dip: 48.0,
+            icon_spacing_dip: 8.0,
+            magnification_scale: 1.48,
+            magnification_radius_dip: 140.0,
+            auto_hide: false,
+            quality_tier: QualityTier::Auto,
+            screenshot_friendly: false,
+            update_channel: UpdateChannel::Stable,
+            auto_check_updates: true,
+            onboarding_completed: false,
+            pinned_apps: Vec::new(),
+            display: DisplaySettings::default(),
+            game_guard: GameGuardConfig::default(),
+        }
+    }
+}

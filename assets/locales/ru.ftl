@@ -1,0 +1,42 @@
+app-name = Velor
+app-tagline = Бархатная скорость и визуал нового поколения для Windows
+
+tray-open-settings = Открыть настройки
+tray-reload-config = Перезагрузить конфигурацию
+tray-safe-mode-badge = Безопасный режим (Safe Mode)
+tray-exit = Выход из Velor
+
+material-liquid-glass = Жидкое стекло (Liquid Glass)
+material-frosted-glass = Матовое стекло (Frosted Glass)
+material-native-mica = Нативный Mica / Acrylic
+material-flat-minimal = Минимализм (Flat)
+material-aura-glow = Динамическая аура (Aura Glow)
+material-custom-hlsl = Пользовательский шейдер
+
+layout-floating-dock = Парящий док
+layout-full-taskbar = Классическая панель
+layout-split-islands = Разделённые островки
+layout-dual-bar = Двойная панель (верх + низ)
+
+taskbar-mode-keep = Оставить стандартную панель Windows
+taskbar-mode-replace = Полностью заменить панель Windows
+
+win-key-native = Открывать стандартное меню «Пуск»
+win-key-velor = Открывать лаунчер Velor
+win-key-custom = Запускать сторонний лаунчер
+
+onboarding-title = Добро пожаловать в Velor
+onboarding-subtitle = Выберите удобную раскладку и стиль. Все настройки можно изменить позже.
+onboarding-items-count = { $count ->
+    [one] { $count } окно открыто
+    [few] { $count } окна открыто
+   *[other] { $count } окон открыто
+}
+
+safe-mode-notice = Velor запущен в безопасном режиме после двух быстрых сбоев. Пользовательские шейдеры отключены.
+game-guard-active = Игровой режим: рендер на паузе (0% GPU)
+shader-error-banner = Ошибка компиляции шейдера { $shader }: строка { $line }
+
+diag-bundle-exported = Диагностический пакет сохранён: { $path }
+update-available = Доступна новая версия Velor { $version }
+error-ipc-connect = Не удалось подключиться к работающему процессу Velor

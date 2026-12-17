@@ -1,0 +1,14 @@
+schema_version = 1
+id = "windows_mica_clean"
+name = "Windows Mica Clean"
+material = "native_backdrop"
+corner_radius = 14.0
+squircle_power = 2.6
+blur_radius = 0.0
+refraction_ior = 1.0
+chromatic_aberration = 0.0
+specular_strength = 0.25
+tint_color = [0.11, 0.12, 0.14, 0.72]
+rim_color = [1.00, 1.00, 1.00, 0.18]
+accent_color = [0.00, 0.47, 0.84, 1.00]
+adaptive_contrast = true

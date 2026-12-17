@@ -1,0 +1,16 @@
+[package]
+name = "tray-widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-types.workspace = true
+win-platform.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_System_SystemInformation"]
+
+[lints]
+workspace = true

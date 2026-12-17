@@ -1,0 +1,10 @@
+target/
+**/*.pdb
+**/*.dmp
+**/*.log
+**/*.bak.*
+data/
+.vs/
+.vscode/
+*.user
+*.suo

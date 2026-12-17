@@ -1,0 +1,126 @@
+use core_types::{AppItem, WindowId, WindowState};
+use std::collections::BTreeMap;
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE,
+    SetForegroundWindow, ShowWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
+
+use crate::uipi_access::query_process_image_path;
+
+#[must_use]
+pub fn enumerate_real_windows() -> Vec<AppItem> {
+    let mut raw_windows: Vec<(HWND, String, String, bool)> = Vec::new();
+    let ptr = (&raw mut raw_windows).cast::<std::ffi::c_void>();
+    // SAFETY: EnumWindows calls enum_proc synchronously with valid pointer to raw_windows.
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(ptr as isize));
+    }
+
+    let fg = unsafe { GetForegroundWindow() };
+    let mut grouped: BTreeMap<String, AppItem> = BTreeMap::new();
+
+    for (hwnd, title, exe_path, is_minimized) in raw_windows {
+        let key = exe_path.to_lowercase();
+        let state = if hwnd == fg {
+            WindowState::Focused
+        } else if is_minimized {
+            WindowState::Minimized
+        } else {
+            WindowState::Normal
+        };
+
+        grouped
+            .entry(key.clone())
+            .and_modify(|item| {
+                item.window_count += 1;
+                if state == WindowState::Focused {
+                    item.state = WindowState::Focused;
+                    item.primary_hwnd = Some(WindowId(hwnd.0 as isize));
+                }
+            })
+            .or_insert_with(|| AppItem {
+                id: key,
+                title,
+                exe_path,
+                aumid: None,
+                pinned: false,
+                primary_hwnd: Some(WindowId(hwnd.0 as isize)),
+                window_count: 1,
+                state,
+                badge_count: 0,
+            });
+    }
+
+    grouped.into_values().collect()
+}
+
+pub fn activate_or_toggle_window(window_id: WindowId) {
+    let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
+    // SAFETY: Activating or toggling a previously enumerated top-level HWND.
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        } else if GetForegroundWindow() == hwnd {
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        } else {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let list = unsafe { &mut *(lparam.0 as *mut Vec<(HWND, String, String, bool)>) };
+
+    let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+    if !visible {
+        return BOOL(1);
+    }
+
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && (ex_style & WS_EX_APPWINDOW.0) == 0 {
+        return BOOL(1);
+    }
+
+    let mut cloaked = 0_u32;
+    let cloaked_ok = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+    };
+    if cloaked_ok && cloaked != 0 {
+        return BOOL(1);
+    }
+
+    let title_len = unsafe { GetWindowTextLengthW(hwnd) };
+    if title_len <= 0 {
+        return BOOL(1);
+    }
+
+    let mut buf = vec![0_u16; (title_len + 1) as usize];
+    let copied = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if copied <= 0 {
+        return BOOL(1);
+    }
+    let title = String::from_utf16_lossy(&buf[..copied as usize]);
+
+    let mut pid = 0_u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == std::process::id() {
+        return BOOL(1);
+    }
+
+    let Some(exe_path) = query_process_image_path(pid) else {
+        return BOOL(1);
+    };
+    let is_minimized = unsafe { IsIconic(hwnd).as_bool() };
+    list.push((hwnd, title, exe_path, is_minimized));
+    BOOL(1)
+}

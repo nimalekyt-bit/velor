@@ -1,0 +1,207 @@
+use core_types::PhysicalRect;
+use std::sync::mpsc::Sender;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    IDC_ARROW, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, RegisterClassExW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE, WM_DESTROY, WM_DPICHANGED, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSEXW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+use windows::core::w;
+
+#[derive(Debug, Clone)]
+pub enum HostWindowEvent {
+    CursorMoved(i32, i32),
+    CursorLeft,
+    LeftClick(i32, i32),
+    RightClick(i32, i32),
+    DpiChanged(u32),
+    Closed,
+}
+
+pub struct HostWindow {
+    hwnd: HWND,
+}
+
+impl HostWindow {
+    pub fn create(
+        bounds: PhysicalRect,
+        exclude_from_capture: bool,
+        events: Sender<HostWindowEvent>,
+    ) -> Result<Self, String> {
+        // SAFETY: Registering window class and creating a WS_EX_NOREDIRECTIONBITMAP popup window.
+        unsafe {
+            let hinst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+            let class_name = w!("VelorDockHostWindow");
+            let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinst.into(),
+                hCursor: cursor,
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            let _ = RegisterClassExW(&wc);
+
+            let ex_style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            let boxed = Box::into_raw(Box::new(events));
+
+            let hwnd = CreateWindowExW(
+                ex_style,
+                class_name,
+                w!("Velor"),
+                WS_POPUP,
+                bounds.left,
+                bounds.top,
+                bounds.width().max(1),
+                bounds.height().max(1),
+                None,
+                None,
+                hinst,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+
+            SetWindowLongPtrW(
+                hwnd,
+                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                boxed as isize,
+            );
+
+            let host = Self { hwnd };
+            host.set_exclude_from_capture(exclude_from_capture);
+            Ok(host)
+        }
+    }
+
+    #[must_use]
+    pub const fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub fn set_exclude_from_capture(&self, exclude: bool) {
+        let affinity = if exclude {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        // SAFETY: Setting display affinity on owned HWND.
+        unsafe {
+            let _ = SetWindowDisplayAffinity(self.hwnd, affinity);
+        }
+    }
+
+    pub fn show(&self) {
+        // SAFETY: Showing owned popup window without stealing focus.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    pub fn hide(&self) {
+        // SAFETY: Hiding owned popup window.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    pub fn set_bounds(&self, bounds: PhysicalRect) {
+        // SAFETY: Repositioning owned HWND.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                bounds.left,
+                bounds.top,
+                bounds.width().max(1),
+                bounds.height().max(1),
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+    }
+
+    pub fn pump_messages(&self) -> bool {
+        let mut msg = MSG::default();
+        // SAFETY: Standard non-blocking Win32 message pump for current thread.
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
+                    return false;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        true
+    }
+}
+
+impl Drop for HostWindow {
+    fn drop(&mut self) {
+        // SAFETY: Cleaning up GWLP_USERDATA sender and destroying owned HWND.
+        unsafe {
+            let ptr = SetWindowLongPtrW(
+                self.hwnd,
+                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                0,
+            ) as *mut Sender<HostWindowEvent>;
+            if !ptr.is_null() {
+                drop(Box::from_raw(ptr));
+            }
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+            hwnd,
+            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+        ) as *const Sender<HostWindowEvent>
+    };
+
+    if !ptr.is_null() {
+        let tx = unsafe { &*ptr };
+        let x = (lparam.0 & 0xFFFF) as i16 as i32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        match msg {
+            WM_MOUSEMOVE => {
+                let _ = tx.send(HostWindowEvent::CursorMoved(x, y));
+            }
+            WM_MOUSELEAVE => {
+                let _ = tx.send(HostWindowEvent::CursorLeft);
+            }
+            WM_LBUTTONUP => {
+                let _ = tx.send(HostWindowEvent::LeftClick(x, y));
+            }
+            WM_RBUTTONUP => {
+                let _ = tx.send(HostWindowEvent::RightClick(x, y));
+            }
+            WM_DPICHANGED => {
+                let dpi = (wparam.0 & 0xFFFF) as u32;
+                let _ = tx.send(HostWindowEvent::DpiChanged(dpi));
+            }
+            WM_DESTROY => {
+                let _ = tx.send(HostWindowEvent::Closed);
+                unsafe { PostQuitMessage(0) };
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}

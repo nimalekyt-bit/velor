@@ -1,0 +1,7 @@
+{
+  "version": "0.1.0",
+  "description": "Silky-smooth native taskbar and dock for Windows 10/11",
+  "homepage": "https://github.com/velor/velor",
+  "license": "MIT OR Apache-2.0",
+  "bin": ["velor.exe", "velor-settings.exe"]
+}

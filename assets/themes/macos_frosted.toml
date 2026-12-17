@@ -1,0 +1,14 @@
+schema_version = 1
+id = "macos_frosted"
+name = "Frosted Glass"
+material = "frosted_glass"
+corner_radius = 20.0
+squircle_power = 4.0
+blur_radius = 22.0
+refraction_ior = 1.0
+chromatic_aberration = 0.0
+specular_strength = 0.45
+tint_color = [0.12, 0.13, 0.16, 0.55]
+rim_color = [1.00, 1.00, 1.00, 0.28]
+accent_color = [0.25, 0.65, 1.00, 1.00]
+adaptive_contrast = true

@@ -1,0 +1,14 @@
+schema_version = 1
+id = "liquid_glass_dark"
+name = "Liquid Glass Dark"
+material = "liquid_glass"
+corner_radius = 22.0
+squircle_power = 4.2
+blur_radius = 18.0
+refraction_ior = 1.48
+chromatic_aberration = 0.012
+specular_strength = 0.85
+tint_color = [0.08, 0.10, 0.14, 0.38]
+rim_color = [0.92, 0.96, 1.00, 0.55]
+accent_color = [0.35, 0.72, 1.00, 1.00]
+adaptive_contrast = true

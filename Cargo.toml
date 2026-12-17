@@ -1,0 +1,87 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-types",
+    "crates/config",
+    "crates/diagnostics",
+    "crates/i18n",
+    "crates/updater",
+    "crates/physics",
+    "crates/win-platform",
+    "crates/game-guard",
+    "crates/tray-widgets",
+    "crates/render-engine",
+    "crates/ipc",
+    "crates/plugins-api",
+    "apps/velor-core",
+    "apps/velor-watchdog",
+    "apps/velor-updater",
+    "apps/velor-settings",
+    "tests/velor-tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+core-types = { path = "crates/core-types" }
+config = { path = "crates/config" }
+diagnostics = { path = "crates/diagnostics" }
+i18n = { path = "crates/i18n" }
+updater = { path = "crates/updater" }
+physics = { path = "crates/physics" }
+win-platform = { path = "crates/win-platform" }
+game-guard = { path = "crates/game-guard" }
+tray-widgets = { path = "crates/tray-widgets" }
+render-engine = { path = "crates/render-engine" }
+ipc = { path = "crates/ipc" }
+plugins-api = { path = "crates/plugins-api" }
+
+windows = "0.58"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+tracing-appender = "0.2"
+fluent-bundle = "0.15"
+unic-langid = "0.9"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+sha2 = "0.10"
+hex = "0.4"
+semver = { version = "1", features = ["serde"] }
+notify = "7"
+directories = "5"
+clap = { version = "4", features = ["derive"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+too_many_lines = "warn"
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release-fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

@@ -1,0 +1,16 @@
+[package]
+name = "velor-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "velor-updater"
+path = "src/main.rs"
+
+[dependencies]
+updater.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

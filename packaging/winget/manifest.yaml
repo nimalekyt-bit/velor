@@ -1,0 +1,8 @@
+PackageIdentifier: Velor.Velor
+PackageVersion: 0.1.0
+PackageName: Velor
+Publisher: Velor
+License: MIT OR Apache-2.0
+ShortDescription: Silky-smooth native taskbar and dock for Windows 10/11
+ManifestType: singleton
+ManifestVersion: 1.6.0

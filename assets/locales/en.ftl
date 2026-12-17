@@ -1,0 +1,41 @@
+app-name = Velor
+app-tagline = Silky-smooth native taskbar and dock for Windows
+
+tray-open-settings = Open Settings
+tray-reload-config = Reload Configuration
+tray-safe-mode-badge = Safe Mode
+tray-exit = Exit Velor
+
+material-liquid-glass = Liquid Glass
+material-frosted-glass = Frosted Glass
+material-native-mica = Native Mica / Acrylic
+material-flat-minimal = Flat Minimal
+material-aura-glow = Aura Glow
+material-custom-hlsl = Custom Shader
+
+layout-floating-dock = Floating Dock
+layout-full-taskbar = Full-Width Taskbar
+layout-split-islands = Split Islands
+layout-dual-bar = Dual Bar
+
+taskbar-mode-keep = Keep native Windows taskbar
+taskbar-mode-replace = Replace native Windows taskbar
+
+win-key-native = Open native Windows Start menu
+win-key-velor = Open Velor launcher
+win-key-custom = Launch third-party launcher
+
+onboarding-title = Welcome to Velor
+onboarding-subtitle = Pick your preferred layout and style. Everything remains customizable anytime.
+onboarding-items-count = { $count ->
+    [one] { $count } window open
+   *[other] { $count } windows open
+}
+
+safe-mode-notice = Velor started in Safe Mode after two rapid crashes. Custom shaders are disabled.
+game-guard-active = Game Guard active: rendering paused (0% GPU)
+shader-error-banner = Shader compile error in { $shader }: line { $line }
+
+diag-bundle-exported = Diagnostic bundle saved: { $path }
+update-available = Velor update { $version } is available
+error-ipc-connect = Failed to connect to running Velor instance

@@ -1,0 +1,14 @@
+schema_version = 1
+id = "oled_stealth"
+name = "OLED Stealth"
+material = "flat_minimal"
+corner_radius = 16.0
+squircle_power = 3.2
+blur_radius = 0.0
+refraction_ior = 1.0
+chromatic_aberration = 0.0
+specular_strength = 0.08
+tint_color = [0.01, 0.01, 0.02, 0.88]
+rim_color = [0.22, 0.24, 0.28, 0.25]
+accent_color = [0.30, 0.62, 0.92, 1.00]
+adaptive_contrast = false
