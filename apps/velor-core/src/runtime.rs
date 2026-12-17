@@ -68,12 +68,15 @@ pub fn run(
         return 1;
     };
 
-    // Capture a clean background ROI BEFORE showing the dock window so screenshots see Velor.
     if is_optical(theme.material)
         && render_profile.allow_desktop_duplication
         && let Some(ref mut cap) = rctx.capture
+        && let Ok(mut guard) = state.lock()
     {
-        capture_backdrop_with_fallback(&state, initial_bounds, cap, &rctx.gpu);
+        let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, initial_bounds);
+        if !cap.has_valid_frame {
+            capture_static_roi(initial_bounds, cap, &rctx.gpu, &mut guard);
+        }
     }
 
     let endpoint_file = paths.data_dir.join("ipc.endpoint");
@@ -231,6 +234,7 @@ fn run_event_loop(
     let rules = ProcessRules::default();
     let start_time = Instant::now();
     let mut last_tick = Instant::now();
+    let mut last_win_poll = Instant::now();
     let mut frame_counter = 0_u32;
     let mut latest_frame = initial_frame;
 
@@ -257,17 +261,8 @@ fn run_event_loop(
             .clamp(0.001, 0.05);
         last_tick = now;
 
-        let signal = detect_fullscreen_signal(&rules);
         let mut guard = state.lock().expect("lock");
-        guard.game_guard_paused = signal.active;
-        if guard.game_guard_paused
-            && let Some(ref mut cap) = rctx.capture
-        {
-            cap.release_for_game_mode();
-        }
-        if frame_counter > 0 && frame_counter.is_multiple_of(30) {
-            guard.apps = win_platform::window_tracker::enumerate_real_windows();
-        }
+        poll_runtime_signals(&rules, now, &mut last_win_poll, &mut guard, rctx);
         let spring_active = guard.tick_hide_spring(dt);
         latest_frame = build_layout_frame(primary_monitor, &guard);
         let icon_spring_active = guard.sync_icon_springs(&latest_frame, dt);
@@ -278,7 +273,7 @@ fn run_event_loop(
             theme.material,
             next_bounds,
             &mut current_bounds,
-            &guard,
+            &mut guard,
             rctx,
         );
 
@@ -314,6 +309,29 @@ fn run_event_loop(
     }
 }
 
+fn poll_runtime_signals(
+    rules: &ProcessRules,
+    now: Instant,
+    last_win_poll: &mut Instant,
+    guard: &mut VelorAppState,
+    rctx: &mut RenderContext,
+) {
+    guard.game_guard_paused = detect_fullscreen_signal(rules).active;
+    if guard.game_guard_paused
+        && let Some(ref mut cap) = rctx.capture
+    {
+        cap.release_for_game_mode();
+    }
+    if now.duration_since(*last_win_poll).as_millis() >= 500 {
+        *last_win_poll = now;
+        let fresh = win_platform::window_tracker::enumerate_real_windows();
+        if fresh != guard.apps {
+            guard.apps = fresh;
+            rctx.scheduler.request_redraw();
+        }
+    }
+}
+
 fn sync_surface_bounds(
     host: &HostWindow,
     next_bounds: PhysicalRect,
@@ -337,7 +355,7 @@ fn update_bounds_and_capture(
     material: MaterialKind,
     next_bounds: PhysicalRect,
     current_bounds: &mut PhysicalRect,
-    guard: &VelorAppState,
+    guard: &mut VelorAppState,
     rctx: &mut RenderContext,
 ) {
     if next_bounds != *current_bounds {
@@ -347,18 +365,10 @@ fn update_bounds_and_capture(
             && is_optical(material)
             && let Some(ref mut cap) = rctx.capture
         {
-            host.hide();
-            if let Some(bgra) =
-                win_platform::desktop_snapshot::capture_desktop_roi_bgra(*current_bounds)
-            {
-                let _ = cap.upload_bgra_fallback(
-                    &rctx.gpu.context,
-                    current_bounds.width().max(1) as u32,
-                    current_bounds.height().max(1) as u32,
-                    &bgra,
-                );
-            }
-            host.show();
+            host.set_exclude_from_capture(true);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            capture_static_roi(*current_bounds, cap, &rctx.gpu, guard);
+            host.set_exclude_from_capture(false);
         }
     }
 
@@ -369,6 +379,25 @@ fn update_bounds_and_capture(
     {
         rctx.scheduler.request_redraw();
     }
+}
+
+fn is_cursor_in_dock_zone(lx: f32, ly: f32, frame: &LayoutFrame, guard: &VelorAppState) -> bool {
+    let island = frame
+        .islands
+        .first()
+        .copied()
+        .unwrap_or(frame.surface_bounds);
+    let w = guard.island_width_spring.value.max(island.width);
+    let cx = island.x + island.width * 0.5;
+    let lift_pad = if guard.cursor_local_dip.is_some() {
+        34.0
+    } else {
+        12.0
+    };
+    lx >= cx - w * 0.5 - 14.0
+        && lx <= cx + w * 0.5 + 14.0
+        && ly >= island.y - lift_pad
+        && ly <= island.y + island.height + 8.0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -387,11 +416,14 @@ fn drain_host_events(
         let s = primary_monitor.scale_factor().factor();
         match ev {
             HostWindowEvent::CursorMoved(px, py) => {
-                guard.cursor_local_dip = Some((
-                    current_frame.surface_bounds.x + px as f32 / s,
-                    current_frame.surface_bounds.y + py as f32 / s,
-                ));
-                rctx.scheduler.request_redraw();
+                let lx = current_frame.surface_bounds.x + px as f32 / s;
+                let ly = current_frame.surface_bounds.y + py as f32 / s;
+                if is_cursor_in_dock_zone(lx, ly, current_frame, &guard) {
+                    guard.cursor_local_dip = Some((lx, ly));
+                    rctx.scheduler.request_redraw();
+                } else if guard.cursor_local_dip.take().is_some() {
+                    rctx.scheduler.request_redraw();
+                }
             }
             HostWindowEvent::CursorLeft => {
                 guard.cursor_local_dip = None;
@@ -443,24 +475,18 @@ const fn is_optical(material: MaterialKind) -> bool {
     )
 }
 
-fn capture_backdrop_with_fallback(
-    state: &Arc<Mutex<VelorAppState>>,
+fn capture_static_roi(
     bounds: PhysicalRect,
     cap: &mut DesktopCaptureRoi,
     gpu: &GpuDevice,
+    guard: &mut VelorAppState,
 ) {
-    let _ = cap.try_acquire_roi(&gpu.device, &gpu.context, bounds);
-    if !cap.has_valid_frame
-        && let Some(bgra) = win_platform::desktop_snapshot::capture_desktop_roi_bgra(bounds)
-    {
+    if let Some(bgra) = win_platform::desktop_snapshot::capture_desktop_roi_bgra(bounds) {
         let w = bounds.width().max(1) as u32;
         let h = bounds.height().max(1) as u32;
         if cap.upload_bgra_fallback(&gpu.context, w, h, &bgra) {
-            let luma =
+            guard.background_luma =
                 render_engine::luminance::estimate_luma_from_rgba_sample(&bgra).background_luma;
-            if let Ok(mut guard) = state.lock() {
-                guard.background_luma = luma;
-            }
         }
     }
 }

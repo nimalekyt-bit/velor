@@ -126,4 +126,39 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn floating_dock_surface_bounds_invariant_under_hover() {
+        let mon = make_monitor(1920, 1080, 96);
+        let (lw, lh) = mon.logical_size();
+        for item_count in [1, 2, 5, 6, 12] {
+            let make_input = |cursor| LayoutInput {
+                monitor: &mon,
+                mode: LayoutMode::FloatingDock,
+                position: DockPosition::Bottom,
+                use_work_area: true,
+                item_count,
+                icon_size_dip: 48.0,
+                spacing_dip: 8.0,
+                max_content_width_ultrawide: 2200.0,
+                cursor_local_dip: cursor,
+                magnification_scale: 1.4,
+                magnification_radius_dip: 140.0,
+            };
+            let base = compute_layout(make_input(None));
+            let sb = base.surface_bounds;
+            for step in -4..=4 {
+                let cx = lw * 0.5 + step as f32 * 45.0;
+                let cy = lh - 40.0;
+                let frame = compute_layout(make_input(Some((cx, cy))));
+                assert_eq!(frame.surface_bounds, sb);
+                for item in &frame.items {
+                    assert!(item.rect.x >= sb.x);
+                    assert!(item.rect.y >= sb.y);
+                    assert!(item.rect.x + item.rect.width <= sb.x + sb.width);
+                    assert!(item.rect.y + item.rect.height <= sb.y + sb.height);
+                }
+            }
+        }
+    }
 }

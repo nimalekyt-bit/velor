@@ -44,11 +44,20 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     let padding_top = 10.0;
     let padding_bottom = 14.0;
     let span = compute_span(&slots, icon_size, padding_x);
+    let max_span = compute_max_span(
+        input.item_count,
+        icon_size,
+        input.spacing_dip,
+        input.magnification_scale,
+        input.magnification_radius_dip,
+        padding_x,
+    );
     let thickness = icon_size + padding_top + padding_bottom;
     let island = compute_island_rect(input.position, area, span, thickness);
+    let max_island = compute_island_rect(input.position, area, max_span, thickness);
     let surface = compute_surface_with_headroom(
         input.position,
-        island,
+        max_island,
         icon_size,
         input.magnification_scale,
         logical_w,
@@ -82,6 +91,35 @@ fn compute_span(slots: &[MagnifiedSlot], icon_size: f32, padding: f32) -> f32 {
                 + padding * 2.0
         })
         .unwrap_or(140.0)
+}
+
+fn compute_max_span(
+    item_count: usize,
+    icon_size: f32,
+    spacing: f32,
+    mag_scale: f32,
+    mag_radius: f32,
+    padding: f32,
+) -> f32 {
+    let slots_a = compute_magnification(
+        item_count,
+        icon_size,
+        spacing,
+        Some(0.0),
+        mag_scale,
+        mag_radius,
+    );
+    let slots_b = compute_magnification(
+        item_count,
+        icon_size,
+        spacing,
+        Some((icon_size + spacing) * 0.5),
+        mag_scale,
+        mag_radius,
+    );
+    let span_a = compute_span(&slots_a, icon_size, padding);
+    let span_b = compute_span(&slots_b, icon_size, padding);
+    span_a.max(span_b) + 8.0
 }
 
 fn compute_island_rect(

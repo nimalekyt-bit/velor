@@ -16,6 +16,7 @@ pub struct VelorAppState {
     pub perf_hud_visible: bool,
     pub game_guard_paused: bool,
     pub hide_spring: Spring,
+    pub island_width_spring: Spring,
     pub icon_scales: Vec<Spring>,
     pub icon_x_offsets: Vec<Spring>,
     pub background_luma: f32,
@@ -43,6 +44,7 @@ impl VelorAppState {
             perf_hud_visible: false,
             game_guard_paused: false,
             hide_spring,
+            island_width_spring: Spring::new(0.0),
             icon_scales,
             icon_x_offsets,
             background_luma: 0.25,
@@ -112,6 +114,16 @@ impl VelorAppState {
         }
         let tuning = self.config.animation_preset.tuning().into();
         let mut active = false;
+        let target_w = frame
+            .islands
+            .first()
+            .map_or(frame.surface_bounds.width, |i| i.width);
+        if self.island_width_spring.value <= 1.0 {
+            self.island_width_spring = Spring::new(target_w);
+        } else {
+            self.island_width_spring.set_target(target_w);
+            active |= self.island_width_spring.step(dt_sec, tuning);
+        }
         for (idx, item) in frame.items.iter().enumerate() {
             let cx = item.rect.x + item.rect.width * 0.5;
             self.icon_scales[idx].set_target(item.scale);

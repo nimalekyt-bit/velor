@@ -177,12 +177,17 @@ fn build_uniforms(
         .first()
         .copied()
         .unwrap_or(cur_frame.surface_bounds);
+    let smooth_w = if guard.island_width_spring.value > 1.0 {
+        guard.island_width_spring.value
+    } else {
+        island.width
+    };
     let rel_cx = (island.x + island.width * 0.5 - cur_frame.surface_bounds.x) * scale;
     let rel_cy = (island.y + island.height * 0.5 - cur_frame.surface_bounds.y) * scale;
     MaterialUniforms {
         surface_size: [sw as f32, sh as f32],
         panel_center: [rel_cx, rel_cy],
-        panel_half_size: [(island.width * scale) * 0.5, (island.height * scale) * 0.5],
+        panel_half_size: [(smooth_w * scale) * 0.5, (island.height * scale) * 0.5],
         cursor_pos: guard
             .cursor_local_dip
             .map(|(cx, cy)| {
