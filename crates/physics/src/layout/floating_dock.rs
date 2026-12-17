@@ -6,8 +6,14 @@ use crate::magnification::{MagnifiedSlot, compute_magnification};
 #[must_use]
 pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     let (logical_w, logical_h) = input.monitor.logical_size();
+    let area = if input.use_work_area {
+        input.monitor.work_area_logical()
+    } else {
+        DipRect::new(0.0, 0.0, logical_w, logical_h)
+    };
+
     let horizontal = matches!(input.position, DockPosition::Bottom | DockPosition::Top);
-    let available = if horizontal { logical_w } else { logical_h };
+    let available = if horizontal { area.width } else { area.height };
 
     let icon_size = adaptive_icon_size(
         available,
@@ -15,11 +21,13 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
         input.icon_size_dip,
         input.spacing_dip,
     );
+    let center_x = area.x + area.width * 0.5;
+    let center_y = area.y + area.height * 0.5;
     let cursor_axis = input.cursor_local_dip.map(|(x, y)| {
         if horizontal {
-            x - logical_w * 0.5
+            x - center_x
         } else {
-            y - logical_h * 0.5
+            y - center_y
         }
     });
 
@@ -35,19 +43,27 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     let padding = 14.0;
     let span = compute_span(&slots, icon_size, padding);
     let thickness = icon_size + padding * 2.0;
-    let island = compute_island_rect(input.position, logical_w, logical_h, span, thickness);
+    let island = compute_island_rect(input.position, area, span, thickness);
+    let surface = compute_surface_with_headroom(
+        input.position,
+        island,
+        icon_size,
+        input.magnification_scale,
+        logical_w,
+        logical_h,
+    );
     let items = build_item_rects(
         &slots,
         input.position,
-        logical_w,
-        logical_h,
+        center_x,
+        center_y,
         island,
         icon_size,
         thickness,
     );
 
     LayoutFrame {
-        surface_bounds: island,
+        surface_bounds: surface,
         islands: vec![island],
         items,
         effective_icon_size: icon_size,
@@ -68,35 +84,67 @@ fn compute_span(slots: &[MagnifiedSlot], icon_size: f32, padding: f32) -> f32 {
 
 fn compute_island_rect(
     position: DockPosition,
-    logical_w: f32,
-    logical_h: f32,
+    area: DipRect,
     span: f32,
     thickness: f32,
 ) -> DipRect {
     let margin = 12.0;
     match position {
         DockPosition::Bottom => DipRect::new(
-            (logical_w - span) * 0.5,
-            logical_h - thickness - margin,
+            area.x + (area.width - span) * 0.5,
+            area.y + area.height - thickness - margin,
             span,
             thickness,
         ),
-        DockPosition::Top => DipRect::new((logical_w - span) * 0.5, margin, span, thickness),
-        DockPosition::Left => DipRect::new(margin, (logical_h - span) * 0.5, thickness, span),
+        DockPosition::Top => DipRect::new(
+            area.x + (area.width - span) * 0.5,
+            area.y + margin,
+            span,
+            thickness,
+        ),
+        DockPosition::Left => DipRect::new(
+            area.x + margin,
+            area.y + (area.height - span) * 0.5,
+            thickness,
+            span,
+        ),
         DockPosition::Right => DipRect::new(
-            logical_w - thickness - margin,
-            (logical_h - span) * 0.5,
+            area.x + area.width - thickness - margin,
+            area.y + (area.height - span) * 0.5,
             thickness,
             span,
         ),
     }
 }
 
+fn compute_surface_with_headroom(
+    position: DockPosition,
+    island: DipRect,
+    icon_size: f32,
+    mag_scale: f32,
+    logical_w: f32,
+    logical_h: f32,
+) -> DipRect {
+    let shadow_pad = 24.0;
+    let lift_headroom = icon_size * (mag_scale - 1.0).max(0.0) + 28.0;
+    let (pad_l, pad_t, pad_r, pad_b) = match position {
+        DockPosition::Bottom => (shadow_pad, lift_headroom, shadow_pad, shadow_pad),
+        DockPosition::Top => (shadow_pad, shadow_pad, shadow_pad, lift_headroom),
+        DockPosition::Left => (shadow_pad, shadow_pad, lift_headroom, shadow_pad),
+        DockPosition::Right => (lift_headroom, shadow_pad, shadow_pad, shadow_pad),
+    };
+    let x1 = (island.x - pad_l).max(0.0);
+    let y1 = (island.y - pad_t).max(0.0);
+    let x2 = (island.x + island.width + pad_r).min(logical_w);
+    let y2 = (island.y + island.height + pad_b).min(logical_h);
+    DipRect::new(x1, y1, (x2 - x1).max(1.0), (y2 - y1).max(1.0))
+}
+
 fn build_item_rects(
     slots: &[MagnifiedSlot],
     position: DockPosition,
-    logical_w: f32,
-    logical_h: f32,
+    center_x: f32,
+    center_y: f32,
     island: DipRect,
     icon_size: f32,
     thickness: f32,
@@ -109,26 +157,26 @@ fn build_item_rects(
             let base_pad = (thickness - icon_size) * 0.5;
             let rect = match position {
                 DockPosition::Bottom => DipRect::new(
-                    logical_w * 0.5 + slot.offset_along_axis - sz * 0.5,
+                    center_x + slot.offset_along_axis - sz * 0.5,
                     island.y + base_pad - slot.lift - (sz - icon_size),
                     sz,
                     sz,
                 ),
                 DockPosition::Top => DipRect::new(
-                    logical_w * 0.5 + slot.offset_along_axis - sz * 0.5,
+                    center_x + slot.offset_along_axis - sz * 0.5,
                     island.y + base_pad + slot.lift,
                     sz,
                     sz,
                 ),
                 DockPosition::Left => DipRect::new(
                     island.x + base_pad + slot.lift,
-                    logical_h * 0.5 + slot.offset_along_axis - sz * 0.5,
+                    center_y + slot.offset_along_axis - sz * 0.5,
                     sz,
                     sz,
                 ),
                 DockPosition::Right => DipRect::new(
                     island.x + base_pad - slot.lift - (sz - icon_size),
-                    logical_h * 0.5 + slot.offset_along_axis - sz * 0.5,
+                    center_y + slot.offset_along_axis - sz * 0.5,
                     sz,
                     sz,
                 ),

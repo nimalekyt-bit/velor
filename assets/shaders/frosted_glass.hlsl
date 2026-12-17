@@ -37,9 +37,11 @@ float4 main(PSIn i) : SV_TARGET
 
     float aa = 1.0 - smoothstep(-0.75, 0.75, d);
     float shadow = exp(-max(d, 0.0) * 0.13) * 0.30 * step(0.0, d);
+    float hasLiveBg = step(0.0, BackgroundLuma);
 
     float3 bg = BlurredBg.Sample(LinearClamp, i.uv).rgb;
-    float3 frosted = lerp(bg, TintColor.rgb, TintColor.a);
+    float3 frostedLive = lerp(bg, TintColor.rgb, TintColor.a);
+    float3 frosted = lerp(TintColor.rgb, frostedLive, hasLiveBg);
     float grain = (ignNoise(px) - 0.5) * 0.018;
     frosted = saturate(frosted + grain) * DimFactor;
 
@@ -47,6 +49,7 @@ float4 main(PSIn i) : SV_TARGET
     float3 col = lerp(frosted, RimColor.rgb, innerRim * RimColor.a * (0.6 + 0.4 * SpecularStrength));
     col = applyDither(col, px);
 
-    float alpha = saturate(max(aa, shadow));
-    return float4(col * aa, alpha);
+    float bodyAlpha = lerp(saturate(TintColor.a + 0.15 + innerRim * 0.3), 1.0, hasLiveBg);
+    float alpha = saturate(max(aa * bodyAlpha, shadow));
+    return float4(col * aa * bodyAlpha, alpha);
 }

@@ -17,6 +17,7 @@ pub struct DesktopCaptureRoi {
     roi_srv: ID3D11ShaderResourceView,
     width: u32,
     height: u32,
+    pub has_valid_frame: bool,
     pub last_dirty_rects: usize,
 }
 
@@ -32,8 +33,24 @@ impl DesktopCaptureRoi {
             roi_srv,
             width: w,
             height: h,
+            has_valid_frame: false,
             last_dirty_rects: 0,
         })
+    }
+
+    pub fn resize(&mut self, device: &ID3D11Device, width: u32, height: u32) -> Result<(), String> {
+        let w = width.max(1);
+        let h = height.max(1);
+        if w == self.width && h == self.height {
+            return Ok(());
+        }
+        let (tex, srv) = create_roi_texture(device, w, h)?;
+        self.roi_tex = tex;
+        self.roi_srv = srv;
+        self.width = w;
+        self.height = h;
+        self.has_valid_frame = false;
+        Ok(())
     }
 
     #[must_use]
@@ -55,52 +72,30 @@ impl DesktopCaptureRoi {
             return false;
         };
 
+        let timeout_ms = if self.has_valid_frame { 0 } else { 80 };
         let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
-        // SAFETY: Zero-copy AcquireNextFrame with 0ms timeout (never blocks render loop).
-        let res = unsafe { dup.AcquireNextFrame(0, &mut frame_info, &mut resource) };
+        // SAFETY: Zero-copy AcquireNextFrame (80ms only on cold start to capture first desktop frame).
+        let res = unsafe { dup.AcquireNextFrame(timeout_ms, &mut frame_info, &mut resource) };
         if res.is_err() {
             self.last_dirty_rects = 0;
             return false;
         }
 
-        self.last_dirty_rects = usize::from(frame_info.TotalMetadataBufferSize > 0);
+        self.last_dirty_rects =
+            usize::from(frame_info.TotalMetadataBufferSize > 0 || !self.has_valid_frame);
         if let Some(res) = resource
             && let Ok(desktop_tex) = res.cast::<ID3D11Texture2D>()
         {
-            let mut tex_desc = D3D11_TEXTURE2D_DESC::default();
-            // SAFETY: Querying texture bounds to clamp CopySubresourceRegion safely within DXGI desktop surface.
-            unsafe {
-                desktop_tex.GetDesc(&mut tex_desc);
-            }
-            let left = (roi.left.max(0) as u32).min(tex_desc.Width);
-            let top = (roi.top.max(0) as u32).min(tex_desc.Height);
-            let right = left.saturating_add(self.width).min(tex_desc.Width);
-            let bottom = top.saturating_add(self.height).min(tex_desc.Height);
-
-            if right > left && bottom > top {
-                let src_box = D3D11_BOX {
-                    left,
-                    top,
-                    front: 0,
-                    right,
-                    bottom,
-                    back: 1,
-                };
-                // SAFETY: GPU-to-GPU CopySubresourceRegion of clamped ROI rectangle.
-                unsafe {
-                    context.CopySubresourceRegion(
-                        &self.roi_tex,
-                        0,
-                        0,
-                        0,
-                        0,
-                        &desktop_tex,
-                        0,
-                        Some(&src_box),
-                    );
-                }
-            }
+            copy_clamped_roi(
+                context,
+                &self.roi_tex,
+                &desktop_tex,
+                roi,
+                self.width,
+                self.height,
+            );
+            self.has_valid_frame = true;
         }
 
         unsafe {
@@ -111,12 +106,44 @@ impl DesktopCaptureRoi {
 
     pub fn release_for_game_mode(&mut self) {
         self.duplication = None;
+        self.has_valid_frame = false;
         self.last_dirty_rects = 0;
     }
 }
 
+fn copy_clamped_roi(
+    context: &ID3D11DeviceContext,
+    roi_tex: &ID3D11Texture2D,
+    desktop_tex: &ID3D11Texture2D,
+    roi: PhysicalRect,
+    width: u32,
+    height: u32,
+) {
+    let mut tex_desc = D3D11_TEXTURE2D_DESC::default();
+    unsafe {
+        desktop_tex.GetDesc(&mut tex_desc);
+    }
+    let left = (roi.left.max(0) as u32).min(tex_desc.Width);
+    let top = (roi.top.max(0) as u32).min(tex_desc.Height);
+    let right = left.saturating_add(width).min(tex_desc.Width);
+    let bottom = top.saturating_add(height).min(tex_desc.Height);
+
+    if right > left && bottom > top {
+        let src_box = D3D11_BOX {
+            left,
+            top,
+            front: 0,
+            right,
+            bottom,
+            back: 1,
+        };
+        unsafe {
+            context.CopySubresourceRegion(roi_tex, 0, 0, 0, 0, desktop_tex, 0, Some(&src_box));
+        }
+    }
+}
+
 fn try_init_duplication(device: &ID3D11Device) -> Option<IDXGIOutputDuplication> {
-    // SAFETY: Standard IDXGIOutput1::DuplicateOutput for primary display output.
     unsafe {
         let dxgi_dev: IDXGIDevice = device.cast().ok()?;
         let adapter = dxgi_dev.GetAdapter().ok()?;
@@ -146,7 +173,6 @@ fn create_roi_texture(
         ..Default::default()
     };
     let mut tex = None;
-    // SAFETY: Creating GPU ROI texture and SRV.
     unsafe {
         device
             .CreateTexture2D(&desc, None, Some(&mut tex))

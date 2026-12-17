@@ -1,3 +1,4 @@
+pub mod blur_pass;
 pub mod capture_dxgi;
 pub mod d2d_overlay;
 pub mod dcomp_surface;

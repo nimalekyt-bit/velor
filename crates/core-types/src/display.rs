@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::{PhysicalRect, ScaleFactor};
+use crate::geometry::{DipRect, PhysicalRect, ScaleFactor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MonitorId(pub u64);
@@ -39,6 +39,16 @@ impl MonitorInfo {
             self.bounds.width() as f32 / s,
             self.bounds.height() as f32 / s,
         )
+    }
+
+    #[must_use]
+    pub fn work_area_logical(&self) -> DipRect {
+        let s = self.scale_factor().factor();
+        let rel_x = (self.work_area.left - self.bounds.left) as f32 / s;
+        let rel_y = (self.work_area.top - self.bounds.top) as f32 / s;
+        let w = (self.work_area.width().max(1) as f32) / s;
+        let h = (self.work_area.height().max(1) as f32) / s;
+        DipRect::new(rel_x, rel_y, w, h)
     }
 
     #[must_use]

@@ -6,11 +6,16 @@ use crate::magnification::compute_magnification;
 #[must_use]
 pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     let (logical_w, logical_h) = input.monitor.logical_size();
+    let area = if input.use_work_area {
+        input.monitor.work_area_logical()
+    } else {
+        DipRect::new(0.0, 0.0, logical_w, logical_h)
+    };
     let max_span = match input.monitor.aspect() {
         DisplayAspect::Ultrawide | DisplayAspect::SuperUltrawide => {
-            logical_w.min(input.max_content_width_ultrawide)
+            area.width.min(input.max_content_width_ultrawide)
         }
-        _ => logical_w - 24.0,
+        _ => area.width - 24.0,
     };
 
     let icon_size = adaptive_icon_size(
@@ -23,15 +28,16 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     let island_h = icon_size + 20.0;
     let margin = 10.0;
     let y = match input.position {
-        DockPosition::Top => margin,
-        _ => logical_h - island_h - margin,
+        DockPosition::Top => area.y + margin,
+        _ => area.y + area.height - island_h - margin,
     };
 
+    let center_x = area.x + area.width * 0.5;
     let slots = compute_magnification(
         input.item_count,
         icon_size,
         input.spacing_dip,
-        input.cursor_local_dip.map(|(x, _)| x - logical_w * 0.5),
+        input.cursor_local_dip.map(|(x, _)| x - center_x),
         input.magnification_scale.min(1.25),
         input.magnification_radius_dip,
     );
@@ -43,11 +49,11 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
         .unwrap_or(120.0);
 
     let side_w = 120.0;
-    let zone_left_x = ((logical_w - max_span) * 0.5).max(12.0);
-    let zone_right_x = logical_w - zone_left_x - side_w;
+    let zone_left_x = area.x + ((area.width - max_span) * 0.5).max(12.0);
+    let zone_right_x = area.x + area.width - (zone_left_x - area.x) - side_w;
 
     let left_island = DipRect::new(zone_left_x, y, side_w, island_h);
-    let center_island = DipRect::new((logical_w - center_w) * 0.5, y, center_w, island_h);
+    let center_island = DipRect::new(center_x - center_w * 0.5, y, center_w, island_h);
     let right_island = DipRect::new(zone_right_x, y, side_w, island_h);
 
     let items = slots
@@ -58,7 +64,7 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
             LayoutItemRect {
                 index,
                 rect: DipRect::new(
-                    logical_w * 0.5 + slot.offset_along_axis - sz * 0.5,
+                    center_x + slot.offset_along_axis - sz * 0.5,
                     y + (island_h - sz) * 0.5,
                     sz,
                     sz,
@@ -69,7 +75,7 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
         .collect();
 
     LayoutFrame {
-        surface_bounds: DipRect::new(0.0, y, logical_w, island_h),
+        surface_bounds: DipRect::new(area.x, (y - 16.0).max(0.0), area.width, island_h + 26.0),
         islands: vec![left_island, center_island, right_island],
         items,
         effective_icon_size: icon_size,

@@ -6,11 +6,16 @@ use crate::magnification::compute_magnification;
 #[must_use]
 pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     let (logical_w, logical_h) = input.monitor.logical_size();
+    let area = if input.use_work_area {
+        input.monitor.work_area_logical()
+    } else {
+        DipRect::new(0.0, 0.0, logical_w, logical_h)
+    };
     let content_w = match input.monitor.aspect() {
         DisplayAspect::Ultrawide | DisplayAspect::SuperUltrawide => {
-            logical_w.min(input.max_content_width_ultrawide)
+            area.width.min(input.max_content_width_ultrawide)
         }
-        _ => logical_w,
+        _ => area.width,
     };
 
     let icon_size = adaptive_icon_size(
@@ -21,16 +26,17 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     );
     let bar_h = icon_size + 16.0;
     let y = match input.position {
-        DockPosition::Top => 0.0,
-        _ => logical_h - bar_h,
+        DockPosition::Top => area.y,
+        _ => area.y + area.height - bar_h,
     };
 
-    let bar = DipRect::new(0.0, y, logical_w, bar_h);
+    let bar = DipRect::new(area.x, y, area.width, bar_h);
+    let center_x = area.x + area.width * 0.5;
     let slots = compute_magnification(
         input.item_count,
         icon_size,
         input.spacing_dip,
-        input.cursor_local_dip.map(|(x, _)| x - logical_w * 0.5),
+        input.cursor_local_dip.map(|(x, _)| x - center_x),
         input.magnification_scale.min(1.2),
         input.magnification_radius_dip,
     );
@@ -43,7 +49,7 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
             LayoutItemRect {
                 index,
                 rect: DipRect::new(
-                    logical_w * 0.5 + slot.offset_along_axis - sz * 0.5,
+                    center_x + slot.offset_along_axis - sz * 0.5,
                     y + (bar_h - sz) * 0.5,
                     sz,
                     sz,

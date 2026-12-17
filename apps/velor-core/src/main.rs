@@ -3,6 +3,8 @@
 mod actions;
 mod autostart;
 mod cli;
+mod frame_render;
+mod ipc_handler;
 mod onboarding;
 mod runtime;
 mod single_instance;

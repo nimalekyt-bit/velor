@@ -39,12 +39,12 @@ float4 main(PSIn i) : SV_TARGET
     float aa = 1.0 - smoothstep(-0.75, 0.75, d);
     float shadow = exp(-max(d, 0.0) * 0.12) * 0.34 * step(0.0, d);
 
-    // Edge curvature zone creates physical lens bending near glass boundary.
     float rimWidth = max(CornerRadius * 1.15, 16.0);
     float edgeT = saturate(1.0 + d / rimWidth);
     float lensCurve = pow(edgeT, 2.2);
     float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
 
+    float hasLiveBg = step(0.0, BackgroundLuma);
     float bendStrength = max(RefractionIor - 1.0, 0.0) * 28.0 * lensCurve;
     float2 offsetUv = (-n2 * bendStrength) / max(SurfaceSize, 1.0);
     float2 caUv = (-n2 * (ChromaticAberration * lensCurve * 120.0)) / max(SurfaceSize, 1.0);
@@ -56,10 +56,11 @@ float4 main(PSIn i) : SV_TARGET
     float3 blurred = BlurredBg.Sample(LinearClamp, saturate(i.uv + offsetUv * 0.65)).rgb;
 
     float3 glassBg = lerp(blurred, refractedSharp, 0.38 + 0.42 * lensCurve);
-    float adaptiveTintAlpha = clamp(TintColor.a + (BackgroundLuma - 0.5) * 0.12, 0.18, 0.72);
-    float3 body = lerp(glassBg, TintColor.rgb, adaptiveTintAlpha);
+    float adaptiveTintAlpha = clamp(TintColor.a + (max(BackgroundLuma, 0.0) - 0.5) * 0.12, 0.24, 0.76);
+    float3 liveBody = lerp(glassBg, TintColor.rgb, adaptiveTintAlpha);
+    float3 fallbackBody = lerp(TintColor.rgb, AccentColor.rgb, 0.08 * lensCurve);
+    float3 body = lerp(fallbackBody, liveBody, hasLiveBg);
 
-    // Cursor-reactive Fresnel specular rim.
     float2 toCursor = CursorPos - px;
     float cursorProximity = exp(-dot(toCursor, toCursor) / 18000.0);
     float fresnel = pow(edgeT, 3.0) * (0.45 + 0.55 * cursorProximity) * SpecularStrength;
@@ -68,6 +69,7 @@ float4 main(PSIn i) : SV_TARGET
     body += RimColor.rgb * (fresnel * 0.32 + borderLine * RimColor.a * 0.75);
     body = applyDither(body * DimFactor, px);
 
-    float alpha = saturate(max(aa, shadow));
-    return float4(body * aa, alpha);
+    float glassAlpha = lerp(saturate(TintColor.a + 0.22 + borderLine * 0.45), 1.0, hasLiveBg);
+    float alpha = saturate(max(aa * glassAlpha, shadow));
+    return float4(body * aa * glassAlpha, alpha);
 }

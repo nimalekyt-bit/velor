@@ -20,6 +20,7 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11VertexShader,
 };
 
+use crate::blur_pass::{BlurInput, KawaseBlurPass};
 use crate::shader_compiler::compile_hlsl_source;
 
 #[repr(C)]
@@ -67,6 +68,7 @@ pub struct MaterialFrameParams {
 }
 
 pub struct RenderFrameRequest<'a> {
+    pub device: &'a ID3D11Device,
     pub context: &'a ID3D11DeviceContext,
     pub rtv: &'a ID3D11RenderTargetView,
     pub width: u32,
@@ -84,6 +86,7 @@ pub struct PanelRenderEngine {
     frosted_ps: ID3D11PixelShader,
     liquid_ps: ID3D11PixelShader,
     aura_ps: ID3D11PixelShader,
+    blur_pass: KawaseBlurPass,
     custom_ps: Option<ID3D11PixelShader>,
     pub last_shader_error: Option<String>,
     material_cb: ID3D11Buffer,
@@ -120,6 +123,7 @@ impl PanelRenderEngine {
         let frosted_ps_bytes = frosted_glass::compile_ps(shader_dir)?;
         let liquid_ps_bytes = liquid_glass::compile_ps(shader_dir)?;
         let aura_ps_bytes = aura_glow::compile_ps(shader_dir)?;
+        let blur_pass = KawaseBlurPass::new(device, shader_dir)?;
 
         // SAFETY: Creating D3D11 shader objects, dynamic constant buffers, sampler and premultiplied blend state.
         unsafe {
@@ -154,6 +158,7 @@ impl PanelRenderEngine {
                 frosted_ps,
                 liquid_ps,
                 aura_ps,
+                blur_pass,
                 custom_ps: None,
                 last_shader_error: None,
                 material_cb,
@@ -178,73 +183,122 @@ impl PanelRenderEngine {
         }
     }
 
-    pub fn render_frame(&self, req: &RenderFrameRequest<'_>) {
+    pub fn render_frame(&mut self, req: &RenderFrameRequest<'_>) {
         let context = req.context;
-        let rtv = req.rtv;
-        let width = req.width;
-        let height = req.height;
-        let bg_srv = req.bg_srv;
-        let frame = req.frame;
-        let icons = req.icons;
         let _frame_scope = GpuScope::begin(context, "Velor::RenderFrame");
         let clear_rgba = [0.0_f32, 0.0, 0.0, 0.0];
         let viewport = D3D11_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
-            Width: width.max(1) as f32,
-            Height: height.max(1) as f32,
+            Width: req.width.max(1) as f32,
+            Height: req.height.max(1) as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         };
 
-        // SAFETY: Standard D3D11 pipeline draw calls with verified constant buffers and RTV.
+        let needs_blur = matches!(
+            req.frame.theme.material,
+            MaterialKind::LiquidGlass | MaterialKind::FrostedGlass | MaterialKind::AuraGlow
+        );
+        let blurred_srv = if needs_blur && let Some(src) = req.bg_srv {
+            self.blur_pass
+                .blur_to_srv(&BlurInput {
+                    device: req.device,
+                    context,
+                    fullscreen_vs: &self.fullscreen_vs,
+                    sampler: &self.sampler,
+                    src_srv: src,
+                    width: req.width,
+                    height: req.height,
+                })
+                .cloned()
+        } else {
+            None
+        };
+
         unsafe {
-            context.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
-            context.ClearRenderTargetView(rtv, &clear_rgba);
+            context.OMSetRenderTargets(Some(&[Some(req.rtv.clone())]), None);
+            context.ClearRenderTargetView(req.rtv, &clear_rgba);
             context.RSSetViewports(Some(&[viewport]));
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.OMSetBlendState(&self.premul_blend, None, u32::MAX);
 
-            {
-                let _mat_scope = GpuScope::begin(context, "Velor::MaterialPass");
-                update_cb(context, &self.material_cb, &frame.uniforms);
-                context.VSSetShader(&self.fullscreen_vs, None);
-                let ps = match frame.theme.material {
-                    MaterialKind::FlatMinimal | MaterialKind::NativeBackdrop => &self.flat_ps,
-                    MaterialKind::FrostedGlass => &self.frosted_ps,
-                    MaterialKind::LiquidGlass => &self.liquid_ps,
-                    MaterialKind::AuraGlow => &self.aura_ps,
-                    MaterialKind::CustomHlsl => self.custom_ps.as_ref().unwrap_or(&self.liquid_ps),
-                };
-                context.PSSetShader(ps, None);
-                context.PSSetConstantBuffers(0, Some(&[Some(self.material_cb.clone())]));
-                context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-                if let Some(srv) = bg_srv {
-                    let srvs = [Some(srv.clone()), Some(srv.clone())];
-                    context.PSSetShaderResources(0, Some(&srvs));
-                }
-                context.Draw(3, 0);
+            self.draw_material_pass(context, req.bg_srv, blurred_srv.as_ref(), req.frame);
+            if !req.icons.is_empty() {
+                self.draw_icons_pass(context, req.frame, req.icons);
             }
+        }
+    }
 
-            if !icons.is_empty() {
-                let _icon_scope = GpuScope::begin(context, "Velor::IconsPass");
-                context.VSSetShader(&self.icon_vs, None);
-                context.PSSetShader(&self.icon_ps, None);
-                context.VSSetConstantBuffers(0, Some(&[Some(self.quad_cb.clone())]));
-                context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-                for icon in icons {
-                    let q = IconQuadUniforms {
-                        surface_size: frame.uniforms.surface_size,
-                        rect_pos: icon.rect_pos,
-                        rect_size: icon.rect_size,
-                        opacity: frame.uniforms.dim_factor,
-                        highlight: icon.highlight,
-                    };
-                    update_cb(context, &self.quad_cb, &q);
-                    context.PSSetShaderResources(0, Some(&[Some(icon.srv.clone())]));
-                    context.Draw(6, 0);
+    unsafe fn draw_material_pass(
+        &self,
+        context: &ID3D11DeviceContext,
+        bg_srv: Option<&ID3D11ShaderResourceView>,
+        blurred_srv: Option<&ID3D11ShaderResourceView>,
+        frame: &MaterialFrameParams,
+    ) {
+        let _mat_scope = GpuScope::begin(context, "Velor::MaterialPass");
+        unsafe {
+            update_cb(context, &self.material_cb, &frame.uniforms);
+            context.VSSetShader(&self.fullscreen_vs, None);
+            let ps = match frame.theme.material {
+                MaterialKind::FlatMinimal | MaterialKind::NativeBackdrop => &self.flat_ps,
+                MaterialKind::FrostedGlass => &self.frosted_ps,
+                MaterialKind::LiquidGlass => &self.liquid_ps,
+                MaterialKind::AuraGlow => &self.aura_ps,
+                MaterialKind::CustomHlsl => self.custom_ps.as_ref().unwrap_or(&self.liquid_ps),
+            };
+            context.PSSetShader(ps, None);
+            context.PSSetConstantBuffers(0, Some(&[Some(self.material_cb.clone())]));
+            context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+
+            match (frame.theme.material, bg_srv, blurred_srv) {
+                (MaterialKind::LiquidGlass, Some(sharp), Some(blur)) => {
+                    context
+                        .PSSetShaderResources(0, Some(&[Some(sharp.clone()), Some(blur.clone())]));
                 }
+                (_, Some(sharp), Some(blur)) => {
+                    context
+                        .PSSetShaderResources(0, Some(&[Some(blur.clone()), Some(sharp.clone())]));
+                }
+                (_, Some(sharp), None) => {
+                    context
+                        .PSSetShaderResources(0, Some(&[Some(sharp.clone()), Some(sharp.clone())]));
+                }
+                _ => {}
             }
+            context.Draw(3, 0);
+            let null_srvs: [Option<ID3D11ShaderResourceView>; 2] = [None, None];
+            context.PSSetShaderResources(0, Some(&null_srvs));
+        }
+    }
+
+    unsafe fn draw_icons_pass(
+        &self,
+        context: &ID3D11DeviceContext,
+        frame: &MaterialFrameParams,
+        icons: &[IconDrawItem<'_>],
+    ) {
+        let _icon_scope = GpuScope::begin(context, "Velor::IconsPass");
+        unsafe {
+            context.VSSetShader(&self.icon_vs, None);
+            context.PSSetShader(&self.icon_ps, None);
+            context.VSSetConstantBuffers(0, Some(&[Some(self.quad_cb.clone())]));
+            context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+            for icon in icons {
+                let q = IconQuadUniforms {
+                    surface_size: frame.uniforms.surface_size,
+                    rect_pos: icon.rect_pos,
+                    rect_size: icon.rect_size,
+                    opacity: frame.uniforms.dim_factor,
+                    highlight: icon.highlight,
+                };
+                update_cb(context, &self.quad_cb, &q);
+                context.PSSetShaderResources(0, Some(&[Some(icon.srv.clone())]));
+                context.Draw(6, 0);
+            }
+            let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
+            context.PSSetShaderResources(0, Some(&null_srv));
         }
     }
 }

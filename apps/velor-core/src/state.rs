@@ -24,6 +24,8 @@ impl VelorAppState {
     pub fn new(config: VelorConfig, safe_mode: bool) -> Self {
         let monitors = win_platform::display_topology::enumerate_monitors();
         let apps = win_platform::window_tracker::enumerate_real_windows();
+        let mut hide_spring = Spring::new(0.0);
+        hide_spring.set_target(1.0);
         Self {
             config,
             monitors,
@@ -34,7 +36,7 @@ impl VelorAppState {
             wireframe: WireframeOverlayState::default(),
             perf_hud_visible: false,
             game_guard_paused: false,
-            hide_spring: Spring::new(1.0),
+            hide_spring,
             flight: FlightRecorder::new(256),
             fps_estimate: 0.0,
             gpu_frame_ms: 0.0,

@@ -18,7 +18,7 @@ fn headless_warp_renders_valid_pixels_for_materials() {
         .join("..")
         .join("assets")
         .join("shaders");
-    let engine = PanelRenderEngine::new(&gpu.device, Some(&shader_dir)).expect("render engine");
+    let mut engine = PanelRenderEngine::new(&gpu.device, Some(&shader_dir)).expect("render engine");
 
     let width = 640_u32;
     let height = 96_u32;
@@ -26,7 +26,14 @@ fn headless_warp_renders_valid_pixels_for_materials() {
 
     for theme_id in ["liquid_glass_dark", "macos_frosted", "hypr_minimal"] {
         let alpha = render_and_sample_center(
-            &gpu, &engine, &rt_tex, &rtv, &staging, width, height, theme_id,
+            &gpu,
+            &mut engine,
+            &rt_tex,
+            &rtv,
+            &staging,
+            width,
+            height,
+            theme_id,
         );
         assert!(
             alpha > 20,
@@ -86,7 +93,7 @@ fn create_warp_targets(
 #[allow(clippy::too_many_arguments)]
 fn render_and_sample_center(
     gpu: &GpuDevice,
-    engine: &PanelRenderEngine,
+    engine: &mut PanelRenderEngine,
     rt_tex: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
     rtv: &windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView,
     staging: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
@@ -108,12 +115,13 @@ fn render_and_sample_center(
         refraction_ior: theme.refraction_ior,
         chromatic_aberration: theme.chromatic_aberration,
         specular_strength: theme.specular_strength,
-        background_luma: 0.2,
+        background_luma: -1.0,
         dim_factor: 1.0,
         time_sec: 0.1,
     };
     let frame_params = MaterialFrameParams { theme, uniforms };
     engine.render_frame(&RenderFrameRequest {
+        device: &gpu.device,
         context: &gpu.context,
         rtv,
         width,
