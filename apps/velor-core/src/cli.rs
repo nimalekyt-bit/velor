@@ -18,5 +18,7 @@ pub struct CliArgs {
     #[arg(long)]
     pub gpu_debug: bool,
     #[arg(long)]
+    pub live_backdrop: bool,
+    #[arg(long)]
     pub smoke_test: bool,
 }

@@ -13,7 +13,9 @@ float sdSquircleBox(float2 p, float2 halfSize, float radius, float n)
     float2 inner = halfSize - r;
     float2 q = max(abs(p) - inner, 0.0);
     float2 normQ = q / max(r, 1.0e-4);
-    float pNorm = pow(pow(normQ.x, n) + pow(normQ.y, n), 1.0 / n);
+    float px = pow(max(normQ.x, 1.0e-5), n);
+    float py = pow(max(normQ.y, 1.0e-5), n);
+    float pNorm = pow(max(px + py, 1.0e-5), 1.0 / n);
     float outside = (pNorm - 1.0) * r;
     float inside = min(max(abs(p.x) - halfSize.x, abs(p.y) - halfSize.y), 0.0);
     return (q.x > 0.0 || q.y > 0.0) ? outside : inside;

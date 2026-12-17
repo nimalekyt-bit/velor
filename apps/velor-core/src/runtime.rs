@@ -43,24 +43,38 @@ pub fn run(
 
     let render_profile = resolve_render_profile(cfg.quality_tier, &gpu.probe.snapshot);
     let mut theme = load_active_theme(&cfg, safe_mode.is_safe_mode);
+    let exclude_from_capture = (args.live_backdrop || !cfg.screenshot_friendly)
+        && render_profile.allow_desktop_duplication
+        && is_optical(theme.material);
     let state = Arc::new(Mutex::new(VelorAppState::new(cfg, safe_mode.is_safe_mode)));
 
     let (primary_monitor, initial_bounds, initial_frame) = compute_initial_geometry(&state);
-    let use_capture = should_use_capture(&theme, render_profile.allow_desktop_duplication, &state);
     let (ev_tx, ev_rx) = std::sync::mpsc::channel();
-    let Ok(host) = HostWindow::create(initial_bounds, use_capture, ev_tx) else {
+    let Ok(host) = HostWindow::create(initial_bounds, exclude_from_capture, ev_tx) else {
         tracing::error!("failed to create HostWindow");
         safe_mode.mark_clean_shutdown();
         return 1;
     };
 
-    let Ok(mut rctx) =
-        init_render_context(gpu, &host, &primary_monitor, initial_bounds, use_capture)
-    else {
+    let Ok(mut rctx) = init_render_context(
+        gpu,
+        &host,
+        &primary_monitor,
+        initial_bounds,
+        exclude_from_capture,
+    ) else {
         tracing::error!("failed to initialize GPU render context");
         safe_mode.mark_clean_shutdown();
         return 1;
     };
+
+    // Capture a clean background ROI BEFORE showing the dock window so screenshots see Velor.
+    if is_optical(theme.material)
+        && render_profile.allow_desktop_duplication
+        && let Some(ref mut cap) = rctx.capture
+    {
+        let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, initial_bounds);
+    }
 
     let endpoint_file = paths.data_dir.join("ipc.endpoint");
     let ipc_state = Arc::clone(&state);
@@ -181,14 +195,20 @@ fn log_startup_info(
     );
     if !args.smoke_test {
         host.show();
+        let shot_mode = if args.live_backdrop || !guard.config.screenshot_friendly {
+            "live-backdrop (hidden from capture)"
+        } else {
+            "screenshot-visible"
+        };
         println!(
-            "Velor active | {}x{} @ {}Hz (DPI {}) | windows: {} | theme: {} | RMB: switch material | LMB: focus/minimize | Ctrl+C / Esc: exit",
+            "Velor active | {}x{} @ {}Hz (DPI {}) | windows: {} | theme: {} | {} | RMB: switch material | LMB: focus/minimize | Esc/Ctrl+C: exit",
             mon.bounds.width(),
             mon.bounds.height(),
             mon.refresh_hz,
             mon.dpi,
             guard.apps.len(),
-            theme.name
+            theme.name,
+            shot_mode
         );
         if should_show_onboarding(&guard.config) {
             tracing::info!(title = %i18n.text("onboarding-title"), "first launch ready");
@@ -217,6 +237,7 @@ fn run_event_loop(
     loop {
         if !host.pump_messages()
             || drain_host_events(
+                args.live_backdrop,
                 ev_rx,
                 host,
                 primary_monitor,
@@ -311,7 +332,9 @@ fn sync_surface_bounds(
     rctx.scheduler.request_redraw();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drain_host_events(
+    live_backdrop: bool,
     ev_rx: &std::sync::mpsc::Receiver<HostWindowEvent>,
     host: &HostWindow,
     primary_monitor: &MonitorInfo,
@@ -344,7 +367,8 @@ fn drain_host_events(
             HostWindowEvent::RightClick(_, _) => {
                 let next_mat = guard.cycle_material();
                 *theme = load_active_theme(&guard.config, guard.safe_mode);
-                rctx.use_capture = is_optical(next_mat) && !guard.config.screenshot_friendly;
+                rctx.use_capture =
+                    is_optical(next_mat) && (live_backdrop || !guard.config.screenshot_friendly);
                 host.set_exclude_from_capture(rctx.use_capture);
                 rctx.scheduler.request_redraw();
             }
@@ -378,14 +402,4 @@ const fn is_optical(material: MaterialKind) -> bool {
         material,
         MaterialKind::LiquidGlass | MaterialKind::FrostedGlass | MaterialKind::AuraGlow
     )
-}
-
-fn should_use_capture(
-    theme: &ThemeConfig,
-    allow_duplication: bool,
-    state: &Arc<Mutex<VelorAppState>>,
-) -> bool {
-    is_optical(theme.material)
-        && allow_duplication
-        && !state.lock().expect("lock").config.screenshot_friendly
 }

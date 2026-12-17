@@ -185,6 +185,7 @@ fn run_blur_pass(
             context.Unmap(cb, 0);
         }
         context.OMSetRenderTargets(Some(&[Some(dst_rtv.clone())]), None);
+        context.OMSetBlendState(None, None, u32::MAX);
         context.RSSetViewports(Some(&[vp]));
         context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context.VSSetShader(vs, None);

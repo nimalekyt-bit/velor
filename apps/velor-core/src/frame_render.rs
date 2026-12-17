@@ -46,7 +46,7 @@ pub fn render_single_frame(
         .collect();
 
     let (sw, sh) = rctx.dcomp.size();
-    let has_live_bg = rctx.use_capture && rctx.capture.as_ref().is_some_and(|c| c.has_valid_frame);
+    let has_live_bg = rctx.capture.as_ref().is_some_and(|c| c.has_valid_frame);
     let uniforms = build_uniforms(
         cur_frame,
         theme,

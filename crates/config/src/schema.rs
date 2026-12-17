@@ -136,7 +136,7 @@ impl Default for VelorConfig {
             magnification_radius_dip: 140.0,
             auto_hide: false,
             quality_tier: QualityTier::Auto,
-            screenshot_friendly: false,
+            screenshot_friendly: true,
             update_channel: UpdateChannel::Stable,
             auto_check_updates: true,
             onboarding_completed: false,

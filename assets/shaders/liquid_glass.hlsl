@@ -41,7 +41,7 @@ float4 main(PSIn i) : SV_TARGET
 
     float rimWidth = max(CornerRadius * 1.15, 16.0);
     float edgeT = saturate(1.0 + d / rimWidth);
-    float lensCurve = pow(edgeT, 2.2);
+    float lensCurve = pow(max(edgeT, 1.0e-5), 2.2);
     float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
 
     float hasLiveBg = step(0.0, BackgroundLuma);
@@ -63,11 +63,11 @@ float4 main(PSIn i) : SV_TARGET
 
     float2 toCursor = CursorPos - px;
     float cursorProximity = exp(-dot(toCursor, toCursor) / 18000.0);
-    float fresnel = pow(edgeT, 3.0) * (0.45 + 0.55 * cursorProximity) * SpecularStrength;
+    float fresnel = pow(max(edgeT, 1.0e-5), 3.0) * (0.45 + 0.55 * cursorProximity) * SpecularStrength;
     float borderLine = smoothstep(-2.2, -0.3, d) * (1.0 - smoothstep(-0.3, 1.0, d));
 
     body += RimColor.rgb * (fresnel * 0.32 + borderLine * RimColor.a * 0.75);
-    body = applyDither(body * DimFactor, px);
+    body = saturate(applyDither(body * DimFactor, px));
 
     float glassAlpha = lerp(saturate(TintColor.a + 0.22 + borderLine * 0.45), 1.0, hasLiveBg);
     float alpha = saturate(max(aa * glassAlpha, shadow));

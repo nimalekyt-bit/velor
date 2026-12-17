@@ -74,9 +74,32 @@ unsafe fn hbitmap_to_rgba(hbmp: HBITMAP, size: u32) -> Option<ExtractedIconRgba>
         return None;
     }
 
-    // Convert BGRA -> premultiplied-ready RGBA.
+    // Convert BGRA -> premultiplied RGBA safely.
+    let mut has_alpha = false;
+    let mut needs_premul = false;
     for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
+        if px[3] > 0 {
+            has_alpha = true;
+        }
+        if px[0] > px[3] || px[1] > px[3] || px[2] > px[3] {
+            needs_premul = true;
+        }
+    }
+
+    if !has_alpha {
+        for px in bgra.as_chunks_mut::<4>().0 {
+            if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                px[3] = 255;
+            }
+        }
+    } else if needs_premul {
+        for px in bgra.as_chunks_mut::<4>().0 {
+            let a = u16::from(px[3]);
+            px[0] = ((u16::from(px[0]) * a + 127) / 255) as u8;
+            px[1] = ((u16::from(px[1]) * a + 127) / 255) as u8;
+            px[2] = ((u16::from(px[2]) * a + 127) / 255) as u8;
+        }
     }
 
     Some(ExtractedIconRgba {

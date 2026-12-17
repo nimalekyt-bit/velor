@@ -284,6 +284,7 @@ impl PanelRenderEngine {
             context.VSSetShader(&self.icon_vs, None);
             context.PSSetShader(&self.icon_ps, None);
             context.VSSetConstantBuffers(0, Some(&[Some(self.quad_cb.clone())]));
+            context.PSSetConstantBuffers(0, Some(&[Some(self.quad_cb.clone())]));
             context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             for icon in icons {
                 let q = IconQuadUniforms {
