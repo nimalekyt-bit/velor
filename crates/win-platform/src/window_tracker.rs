@@ -1,11 +1,11 @@
 use core_types::{AppItem, WindowId, WindowState};
 use std::collections::BTreeMap;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE,
-    SetForegroundWindow, ShowWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE,
+    SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::uipi_access::query_process_image_path;
@@ -69,6 +69,24 @@ pub fn activate_or_toggle_window(window_id: WindowId) {
         } else {
             let _ = SetForegroundWindow(hwnd);
         }
+    }
+}
+
+pub fn launch_app(exe_path: &str) -> bool {
+    std::process::Command::new(exe_path).spawn().is_ok()
+}
+
+pub fn open_file_location(exe_path: &str) {
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{exe_path}"))
+        .spawn();
+}
+
+pub fn close_window(window_id: WindowId) {
+    let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
+    // SAFETY: Posting WM_CLOSE asynchronously to top-level window.
+    unsafe {
+        let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
     }
 }
 

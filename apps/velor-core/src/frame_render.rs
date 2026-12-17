@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{MonitorInfo, WindowState};
+use core_types::{DipRect, DockPosition, LayoutMode, MonitorInfo, PhysicalRect, WindowState};
 use physics::layout::LayoutFrame;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
@@ -12,6 +12,22 @@ use win_platform::icons::extract_app_icon;
 
 use crate::state::VelorAppState;
 
+pub fn capture_static_roi(
+    bounds: PhysicalRect,
+    cap: &mut DesktopCaptureRoi,
+    gpu: &GpuDevice,
+    guard: &mut VelorAppState,
+) {
+    if let Some(bgra) = win_platform::desktop_snapshot::capture_desktop_roi_bgra(bounds) {
+        let w = bounds.width().max(1) as u32;
+        let h = bounds.height().max(1) as u32;
+        if cap.upload_bgra_fallback(&gpu.context, w, h, &bgra) {
+            guard.background_luma =
+                render_engine::luminance::estimate_luma_from_rgba_sample(&bgra).background_luma;
+        }
+    }
+}
+
 pub struct RenderContext {
     pub gpu: GpuDevice,
     pub dcomp: DCompSurface,
@@ -20,6 +36,20 @@ pub struct RenderContext {
     pub icon_cache: IconGpuCache,
     pub scheduler: RenderScheduler,
     pub use_capture: bool,
+}
+
+#[must_use]
+pub fn main_dock_island(frame: &LayoutFrame, layout: LayoutMode) -> DipRect {
+    let idx = match layout {
+        LayoutMode::SplitIslands | LayoutMode::DualBar => 1,
+        _ => 0,
+    };
+    frame
+        .islands
+        .get(idx)
+        .or_else(|| frame.islands.first())
+        .copied()
+        .unwrap_or(frame.surface_bounds)
 }
 
 pub fn render_single_frame(
@@ -92,13 +122,11 @@ fn collect_draw_items(
     rctx: &mut RenderContext,
 ) -> (Vec<DrawIconTuple>, Vec<IndicatorDrawItem>) {
     let mut draw_icons = Vec::with_capacity(cur_frame.items.len());
-    let mut indicators = Vec::with_capacity(cur_frame.items.len());
-    let island = cur_frame
-        .islands
-        .first()
-        .copied()
-        .unwrap_or(cur_frame.surface_bounds);
-    let ind_y = (island.y + island.height - 8.5 - cur_frame.surface_bounds.y) * scale;
+    let mut indicators = Vec::with_capacity(cur_frame.items.len() + 1);
+    let island = main_dock_island(cur_frame, guard.config.layout);
+    let pos = guard.config.position;
+    let horizontal = matches!(pos, DockPosition::Bottom | DockPosition::Top);
+    let sb = cur_frame.surface_bounds;
 
     for (idx, item) in cur_frame.items.iter().enumerate() {
         let Some(app) = guard.apps.get(idx) else {
@@ -121,44 +149,154 @@ fn collect_draw_items(
             .get(idx)
             .map_or(item.scale, |s| s.value)
             .max(0.5);
-        let smooth_cx = guard
+        let default_axis = if horizontal {
+            item.rect.x + item.rect.width * 0.5
+        } else {
+            item.rect.y + item.rect.height * 0.5
+        };
+        let smooth_axis = guard
             .icon_x_offsets
             .get(idx)
-            .map_or(item.rect.x + item.rect.width * 0.5, |s| s.value);
+            .map_or(default_axis, |s| s.value);
+        let bounce = guard.icon_bounce_y.get(idx).map_or(0.0, |s| s.value);
 
         let base = cur_frame.effective_icon_size;
         let sz_dip = base * smooth_scale;
-        let lift_dip = (smooth_scale - 1.0).max(0.0) * base * 0.35;
-        let x_dip = smooth_cx - sz_dip * 0.5;
-        let y_dip = island.y + 10.0 - lift_dip - (sz_dip - base);
-
-        let rx = (x_dip - cur_frame.surface_bounds.x) * scale;
-        let ry = (y_dip - cur_frame.surface_bounds.y) * scale;
+        let lift_dip = (smooth_scale - 1.0).max(0.0) * base * 0.35 + bounce;
+        let (x_dip, y_dip) = match pos {
+            DockPosition::Bottom => (
+                smooth_axis - sz_dip * 0.5,
+                island.y + 10.0 - lift_dip - (sz_dip - base),
+            ),
+            DockPosition::Top => (smooth_axis - sz_dip * 0.5, island.y + 10.0 + lift_dip),
+            DockPosition::Left => (island.x + 10.0 + lift_dip, smooth_axis - sz_dip * 0.5),
+            DockPosition::Right => (
+                island.x + 10.0 - lift_dip - (sz_dip - base),
+                smooth_axis - sz_dip * 0.5,
+            ),
+        };
         draw_icons.push((
             app.exe_path.clone(),
-            [rx, ry],
+            [(x_dip - sb.x) * scale, (y_dip - sb.y) * scale],
             [sz_dip * scale, sz_dip * scale],
             (smooth_scale - 1.0).max(0.0),
         ));
 
         if app.window_count > 0 {
-            let focused = app.state == WindowState::Focused;
-            let pill_w = if focused { 16.0 } else { 5.0 } * scale;
-            let pill_h = 3.5 * scale;
-            let pill_x = (smooth_cx - cur_frame.surface_bounds.x) * scale - pill_w * 0.5;
-            let color = if focused {
-                theme.accent_color
-            } else {
-                [0.88, 0.92, 0.98, 0.72]
-            };
-            indicators.push(IndicatorDrawItem {
-                rect_pos: [pill_x, ind_y],
-                rect_size: [pill_w, pill_h],
-                color,
-            });
+            indicators.push(build_app_indicator(
+                app,
+                pos,
+                island,
+                sb,
+                smooth_axis,
+                scale,
+                theme.accent_color,
+            ));
         }
     }
+
+    if let Some(div) = build_pinned_divider(guard, cur_frame, island, scale) {
+        indicators.push(div);
+    }
     (draw_icons, indicators)
+}
+
+fn build_app_indicator(
+    app: &core_types::AppItem,
+    pos: DockPosition,
+    island: DipRect,
+    sb: DipRect,
+    smooth_axis: f32,
+    scale: f32,
+    accent: [f32; 4],
+) -> IndicatorDrawItem {
+    let focused = app.state == WindowState::Focused;
+    let len = if focused {
+        16.0
+    } else if app.window_count > 1 {
+        9.0
+    } else {
+        5.0
+    } * scale;
+    let thick = 3.5 * scale;
+    let rel_axis = (smooth_axis
+        - if matches!(pos, DockPosition::Bottom | DockPosition::Top) {
+            sb.x
+        } else {
+            sb.y
+        })
+        * scale;
+    let (rect_pos, rect_size) = match pos {
+        DockPosition::Bottom => (
+            [
+                rel_axis - len * 0.5,
+                (island.y + island.height - 8.5 - sb.y) * scale,
+            ],
+            [len, thick],
+        ),
+        DockPosition::Top => (
+            [rel_axis - len * 0.5, (island.y + 5.0 - sb.y) * scale],
+            [len, thick],
+        ),
+        DockPosition::Left => (
+            [(island.x + 5.0 - sb.x) * scale, rel_axis - len * 0.5],
+            [thick, len],
+        ),
+        DockPosition::Right => (
+            [
+                (island.x + island.width - 8.5 - sb.x) * scale,
+                rel_axis - len * 0.5,
+            ],
+            [thick, len],
+        ),
+    };
+    let color = if focused {
+        accent
+    } else {
+        [0.88, 0.92, 0.98, 0.72]
+    };
+    IndicatorDrawItem {
+        rect_pos,
+        rect_size,
+        color,
+    }
+}
+
+fn build_pinned_divider(
+    guard: &VelorAppState,
+    frame: &LayoutFrame,
+    island: DipRect,
+    scale: f32,
+) -> Option<IndicatorDrawItem> {
+    let p = guard.pinned_count;
+    if p == 0 || p >= guard.apps.len() {
+        return None;
+    }
+    let c_prev = guard.icon_x_offsets.get(p - 1)?.value;
+    let c_next = guard.icon_x_offsets.get(p)?.value;
+    let mid = (c_prev + c_next) * 0.5;
+    let sb = frame.surface_bounds;
+    let (rect_pos, rect_size) = match guard.config.position {
+        DockPosition::Bottom | DockPosition::Top => (
+            [
+                (mid - sb.x) * scale - 0.75 * scale,
+                (island.y + (island.height - 26.0) * 0.5 - sb.y) * scale,
+            ],
+            [1.5 * scale, 26.0 * scale],
+        ),
+        DockPosition::Left | DockPosition::Right => (
+            [
+                (island.x + (island.width - 26.0) * 0.5 - sb.x) * scale,
+                (mid - sb.y) * scale - 0.75 * scale,
+            ],
+            [26.0 * scale, 1.5 * scale],
+        ),
+    };
+    Some(IndicatorDrawItem {
+        rect_pos,
+        rect_size,
+        color: [0.85, 0.90, 1.0, 0.24],
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,22 +310,29 @@ fn build_uniforms(
     has_live_bg: bool,
     guard: &VelorAppState,
 ) -> MaterialUniforms {
-    let island = cur_frame
-        .islands
-        .first()
-        .copied()
-        .unwrap_or(cur_frame.surface_bounds);
-    let smooth_w = if guard.island_width_spring.value > 1.0 {
+    let island = main_dock_island(cur_frame, guard.config.layout);
+    let horizontal = matches!(
+        guard.config.position,
+        DockPosition::Bottom | DockPosition::Top
+    );
+    let smooth_span = if guard.island_width_spring.value > 1.0 {
         guard.island_width_spring.value
-    } else {
+    } else if horizontal {
         island.width
+    } else {
+        island.height
+    };
+    let panel_half_size = if horizontal {
+        [(smooth_span * scale) * 0.5, (island.height * scale) * 0.5]
+    } else {
+        [(island.width * scale) * 0.5, (smooth_span * scale) * 0.5]
     };
     let rel_cx = (island.x + island.width * 0.5 - cur_frame.surface_bounds.x) * scale;
     let rel_cy = (island.y + island.height * 0.5 - cur_frame.surface_bounds.y) * scale;
     MaterialUniforms {
         surface_size: [sw as f32, sh as f32],
         panel_center: [rel_cx, rel_cy],
-        panel_half_size: [(smooth_w * scale) * 0.5, (island.height * scale) * 0.5],
+        panel_half_size,
         cursor_pos: guard
             .cursor_local_dip
             .map(|(cx, cy)| {

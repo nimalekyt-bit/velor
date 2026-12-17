@@ -3,6 +3,9 @@
 mod actions;
 mod autostart;
 mod cli;
+mod context_menus;
+mod dock_model;
+mod event_dispatch;
 mod frame_render;
 mod ipc_handler;
 mod onboarding;

@@ -51,6 +51,7 @@ impl ThemeConfig {
             "windows_mica_clean" => include_str!("../../../assets/themes/windows_mica_clean.toml"),
             "hypr_minimal" => include_str!("../../../assets/themes/hypr_minimal.toml"),
             "oled_stealth" => include_str!("../../../assets/themes/oled_stealth.toml"),
+            "aura_glow" => include_str!("../../../assets/themes/aura_glow.toml"),
             _ => return Err(ThemeError::UnknownBuiltin(id.to_owned())),
         };
         Ok(toml::from_str(raw)?)
@@ -70,6 +71,7 @@ impl ThemeConfig {
             "windows_mica_clean",
             "hypr_minimal",
             "oled_stealth",
+            "aura_glow",
         ]
     }
 }

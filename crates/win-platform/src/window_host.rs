@@ -1,18 +1,21 @@
 use core_types::PhysicalRect;
 use std::sync::mpsc::Sender;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
 };
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     IDC_ARROW, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, RegisterClassExW,
     SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowDisplayAffinity,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
-    WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WDA_NONE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
 
@@ -20,8 +23,16 @@ use windows::core::w;
 pub enum HostWindowEvent {
     CursorMoved(i32, i32),
     CursorLeft,
+    LeftDown(i32, i32),
     LeftClick(i32, i32),
-    RightClick(i32, i32),
+    MiddleClick(i32, i32),
+    RightClick {
+        local_x: i32,
+        local_y: i32,
+        screen_x: i32,
+        screen_y: i32,
+    },
+    FilesDropped(Vec<String>),
     DpiChanged(u32),
     Closed,
 }
@@ -79,6 +90,7 @@ impl HostWindow {
             );
 
             let host = Self { hwnd };
+            DragAcceptFiles(hwnd, true);
             host.set_exclude_from_capture(exclude_from_capture);
             Ok(host)
         }
@@ -196,11 +208,33 @@ unsafe extern "system" fn wnd_proc(
             WM_MOUSELEAVE => {
                 let _ = tx.send(HostWindowEvent::CursorLeft);
             }
+            WM_LBUTTONDOWN => {
+                let _ = tx.send(HostWindowEvent::LeftDown(x, y));
+            }
             WM_LBUTTONUP => {
                 let _ = tx.send(HostWindowEvent::LeftClick(x, y));
             }
+            WM_MBUTTONUP => {
+                let _ = tx.send(HostWindowEvent::MiddleClick(x, y));
+            }
             WM_RBUTTONUP => {
-                let _ = tx.send(HostWindowEvent::RightClick(x, y));
+                let mut pt = POINT { x, y };
+                unsafe {
+                    let _ = ClientToScreen(hwnd, &mut pt);
+                }
+                let _ = tx.send(HostWindowEvent::RightClick {
+                    local_x: x,
+                    local_y: y,
+                    screen_x: pt.x,
+                    screen_y: pt.y,
+                });
+            }
+            WM_DROPFILES => {
+                let paths = unsafe { collect_dropped_paths(HDROP(wparam.0 as *mut _)) };
+                if !paths.is_empty() {
+                    let _ = tx.send(HostWindowEvent::FilesDropped(paths));
+                }
+                return LRESULT(0);
             }
             WM_KEYDOWN => {
                 if wparam.0 as u16 == VK_ESCAPE.0 {
@@ -221,4 +255,22 @@ unsafe extern "system" fn wnd_proc(
     }
 
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+unsafe fn collect_dropped_paths(hdrop: HDROP) -> Vec<String> {
+    let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+    let mut paths = Vec::with_capacity(count as usize);
+    for idx in 0..count {
+        let len = unsafe { DragQueryFileW(hdrop, idx, None) };
+        if len == 0 {
+            continue;
+        }
+        let mut buf = vec![0_u16; (len + 1) as usize];
+        let copied = unsafe { DragQueryFileW(hdrop, idx, Some(&mut buf)) };
+        if copied > 0 {
+            paths.push(String::from_utf16_lossy(&buf[..copied as usize]));
+        }
+    }
+    unsafe { DragFinish(hdrop) };
+    paths
 }
