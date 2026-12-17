@@ -1,13 +1,29 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, SW_HIDE, SW_SHOW, ShowWindow,
+    FindWindowExW, GetWindowThreadProcessId, SW_HIDE, SW_SHOW, ShowWindow,
 };
 use windows::core::w;
 
 #[must_use]
 pub fn find_explorer_taskbar() -> Option<HWND> {
-    // SAFETY: Querying standard Shell_TrayWnd top-level handle.
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None).ok() }
+    let self_pid = std::process::id();
+    let mut prev = HWND::default();
+    loop {
+        // SAFETY: Enumerating top-level Shell_TrayWnd windows and skipping Velor's proxy window.
+        let found = unsafe { FindWindowExW(None, prev, w!("Shell_TrayWnd"), None) };
+        let Ok(hwnd) = found else {
+            return None;
+        };
+        if hwnd.is_invalid() || hwnd == prev {
+            return None;
+        }
+        let mut pid = 0_u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != 0 && pid != self_pid {
+            return Some(hwnd);
+        }
+        prev = hwnd;
+    }
 }
 
 fn for_each_secondary_taskbar<F: FnMut(HWND)>(mut f: F) {

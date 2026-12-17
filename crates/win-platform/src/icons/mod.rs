@@ -1,3 +1,4 @@
+pub mod hicon_extract;
 pub mod lnk_resolver;
 pub mod macos_style;
 pub mod uwp_manifest;

@@ -361,3 +361,30 @@ pub fn push_badge_tile(
         },
     ]);
 }
+
+pub fn push_tray_chevron_icon(
+    cx: f32,
+    cy: f32,
+    s: f32,
+    color: [f32; 4],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    cmds.extend([
+        OverlayDrawCmd::Line {
+            x1: cx - 4.2 * s,
+            y1: cy + 1.8 * s,
+            x2: cx,
+            y2: cy - 2.4 * s,
+            width: 1.7 * s,
+            color,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx,
+            y1: cy - 2.4 * s,
+            x2: cx + 4.2 * s,
+            y2: cy + 1.8 * s,
+            width: 1.7 * s,
+            color,
+        },
+    ]);
+}

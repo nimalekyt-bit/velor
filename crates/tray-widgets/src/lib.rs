@@ -7,3 +7,4 @@ pub mod network;
 pub mod notifications;
 pub mod stacks;
 pub mod system_tray_bridge;
+pub mod tray_protocol;

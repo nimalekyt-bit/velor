@@ -60,7 +60,7 @@ pub fn run(
         return 1;
     };
 
-    let mut surfaces = UiSurfaces::new();
+    let mut surfaces = UiSurfaces::new(args.smoke_test);
     prepare_startup(
         &args,
         render_profile.allow_desktop_duplication,
@@ -317,7 +317,8 @@ fn step_frame_and_surfaces(
     if !args.smoke_test {
         let overlay_open = surfaces.popup.is_some()
             || surfaces.control_center.is_some()
-            || surfaces.settings.is_some();
+            || surfaces.settings.is_some()
+            || surfaces.tray_popover.is_some();
         let velor_hwnds = [host.hwnd().0 as isize];
         if intellihide.update(now, mon, latest_frame, guard, &velor_hwnds, overlay_open) {
             rctx.scheduler.request_redraw();
@@ -401,6 +402,7 @@ fn poll_runtime_signals(
     {
         cap.release_for_game_mode();
     }
+    guard.tray_icon_count = surfaces.tray_bridge.active_count();
     let fallback_due = now.duration_since(*last_win_poll).as_millis() >= 2000;
     if (win_events.take_dirty() || fallback_due) && guard.refresh_apps() {
         rctx.scheduler.request_redraw();

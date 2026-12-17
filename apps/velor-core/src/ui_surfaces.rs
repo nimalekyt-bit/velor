@@ -8,6 +8,7 @@ use render_engine::{
     D2DOverlayRenderer, DCompSurface, GpuDevice, PanelRenderEngine, RenderScheduler,
 };
 use std::path::{Path, PathBuf};
+use tray_widgets::system_tray_bridge::SystemTrayBridge;
 use win_platform::window_host::HostWindow;
 
 use crate::autostart::build_autostart_command;
@@ -23,22 +24,27 @@ use crate::onboarding::should_show_onboarding;
 use crate::settings_window::SettingsWindow;
 use crate::state::VelorAppState;
 use crate::top_bar::{TopBarAction, TopBarController, TopZone};
+use crate::tray_popover::TrayPopover;
 
 pub struct UiSurfaces {
     pub top_bar: Option<TopBarController>,
     pub popup: Option<GlassPopupMenu>,
     pub control_center: Option<ControlCenterPopup>,
     pub settings: Option<SettingsWindow>,
+    pub tray_popover: Option<TrayPopover>,
+    pub tray_bridge: SystemTrayBridge,
     pub watchdog_spawned: bool,
 }
 
 impl UiSurfaces {
-    pub const fn new() -> Self {
+    pub fn new(smoke_test: bool) -> Self {
         Self {
             top_bar: None,
             popup: None,
             control_center: None,
             settings: None,
+            tray_popover: None,
+            tray_bridge: SystemTrayBridge::start(!smoke_test),
             watchdog_spawned: false,
         }
     }
@@ -177,19 +183,56 @@ pub fn step_secondary_surfaces(
                 TopBarAction::ToggleControlCenter => {
                     guard.toggle_control_center_requested = true;
                 }
+                TopBarAction::ToggleTray(anchor_x) => {
+                    guard.toggle_tray_requested = Some(anchor_x);
+                }
             }
         }
     }
 
+    handle_open_requests(mon, guard, theme, rctx, surfaces);
+    step_open_popups(
+        dt,
+        time_sec,
+        locales_dir,
+        i18n,
+        guard,
+        theme,
+        rctx,
+        surfaces,
+    )
+}
+
+fn handle_open_requests(
+    mon: &MonitorInfo,
+    guard: &mut VelorAppState,
+    theme: &ThemeConfig,
+    rctx: &mut RenderContext,
+    surfaces: &mut UiSurfaces,
+) {
     if guard.toggle_control_center_requested {
         guard.toggle_control_center_requested = false;
+        surfaces.tray_popover = None;
         if surfaces.control_center.is_some() {
             surfaces.control_center = None;
         } else {
             surfaces.control_center = ControlCenterPopup::open(mon, theme, guard, rctx).ok();
         }
     }
-
+    if let Some(anchor_raw) = guard.toggle_tray_requested.take() {
+        surfaces.control_center = None;
+        if surfaces.tray_popover.is_some() {
+            surfaces.tray_popover = None;
+        } else {
+            let anchor_x = if anchor_raw < 0 {
+                mon.bounds.right - (180.0 * mon.scale_factor().factor()) as i32
+            } else {
+                anchor_raw
+            };
+            surfaces.tray_popover =
+                TrayPopover::open(mon, anchor_x, &surfaces.tray_bridge, guard, rctx).ok();
+        }
+    }
     if guard.open_settings_requested {
         guard.open_settings_requested = false;
         if let Some(ref win) = surfaces.settings {
@@ -198,7 +241,19 @@ pub fn step_secondary_surfaces(
             surfaces.settings = SettingsWindow::open(mon, guard, rctx).ok();
         }
     }
+}
 
+#[allow(clippy::too_many_arguments)]
+fn step_open_popups(
+    dt: f32,
+    time_sec: f32,
+    locales_dir: &Path,
+    i18n: &mut I18nService,
+    guard: &mut VelorAppState,
+    theme: &mut ThemeConfig,
+    rctx: &mut RenderContext,
+    surfaces: &mut UiSurfaces,
+) -> (bool, bool) {
     let mut exit_req = false;
     if let Some(ref mut pop) = surfaces.popup {
         let (chosen, closed) = pop.update_and_render(dt, time_sec, theme, guard, rctx);
@@ -219,8 +274,22 @@ pub fn step_secondary_surfaces(
     {
         surfaces.settings = None;
     }
+    if let Some(ref mut pop) = surfaces.tray_popover
+        && pop.update_and_render(
+            dt,
+            time_sec,
+            i18n,
+            &surfaces.tray_bridge,
+            guard,
+            theme,
+            rctx,
+        )
+    {
+        surfaces.tray_popover = None;
+    }
     let any = surfaces.popup.is_some()
         || surfaces.control_center.is_some()
-        || surfaces.settings.is_some();
+        || surfaces.settings.is_some()
+        || surfaces.tray_popover.is_some();
     (any, exit_req)
 }

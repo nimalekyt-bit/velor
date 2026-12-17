@@ -105,3 +105,7 @@ dock-drop-add = Add to Dock
 tray-recycle-bin = Recycle Bin
 ctx-open-recycle-bin = Open Recycle Bin
 ctx-empty-recycle-bin = Empty Recycle Bin
+tray-title = System Tray
+tray-empty = No active tray icons — click ↻ to rescan
+tray-hint = LMB: Open  •  RMB: Menu  •  MMB: Double-click
+menu-system-tray = System Tray...

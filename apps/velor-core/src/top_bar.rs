@@ -2,7 +2,7 @@ use config::ThemeConfig;
 use core_types::{DockPosition, MaterialKind, MonitorInfo, PhysicalRect};
 use i18n::I18nService;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
-use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
+use render_engine::{DCompSurface, OverlayDrawCmd};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use tray_widgets::audio_mixer::{AudioEndpointSnapshot, adjust_master_volume, read_master_audio};
@@ -17,7 +17,9 @@ use win_platform::window_tracker::{
 };
 
 use crate::frame_render::{RenderContext, capture_static_roi};
-use crate::glass_panel::{GlassPanelParams, push_top_bar_zone, render_glass_panel};
+use crate::glass_panel::{
+    GlassPanelParams, push_top_bar_header, push_top_bar_zone, render_glass_panel,
+};
 use crate::state::VelorAppState;
 
 const BAR_HEIGHT_DIP: f32 = 30.0;
@@ -28,6 +30,7 @@ pub enum TopZone {
     File,
     View,
     Windows,
+    Tray,
     Search,
     Keyboard,
     Volume,
@@ -41,6 +44,7 @@ pub enum TopBarAction {
     OpenMenu(TopZone, i32, i32),
     OpenDockMenu(i32, i32),
     ToggleControlCenter,
+    ToggleTray(i32),
 }
 
 pub struct TopBarController {
@@ -63,6 +67,7 @@ pub struct TopBarController {
     audio: Option<AudioEndpointSnapshot>,
     net_connected: bool,
     battery_pct: Option<u8>,
+    tray_count: usize,
     hovered: Option<TopZone>,
     zones: Vec<(TopZone, f32, f32)>,
     last_poll: Instant,
@@ -125,6 +130,7 @@ impl TopBarController {
             audio: None,
             net_connected: true,
             battery_pct: None,
+            tray_count: guard.tray_icon_count,
             hovered: None,
             zones: Vec::new(),
             last_poll: Instant::now(),
@@ -181,6 +187,9 @@ impl TopBarController {
         zones.push((TopZone::Keyboard, rx - 34.0, rx));
         rx -= 36.0;
         zones.push((TopZone::Search, rx - 26.0, rx));
+        rx -= 28.0;
+        let tray_w = if self.tray_count > 0 { 42.0 } else { 26.0 };
+        zones.push((TopZone::Tray, rx - tray_w, rx));
         self.zones = zones;
     }
 
@@ -215,7 +224,12 @@ impl TopBarController {
         {
             self.last_theme_id = guard.config.active_theme.clone();
             self.last_locale = i18n.active_locale().to_owned();
+            self.tray_count = guard.tray_icon_count;
             self.poll_widgets(i18n);
+        } else if self.tray_count != guard.tray_icon_count {
+            self.tray_count = guard.tray_icon_count;
+            self.compute_zones();
+            self.needs_redraw = true;
         }
 
         while let Ok(ev) = self.ev_rx.try_recv() {
@@ -278,13 +292,13 @@ impl TopBarController {
             }
             HostWindowEvent::LeftClick(px, _) => {
                 let lx = px as f32 / self.scale;
-                if let Some((zone, x1, _)) = self
+                if let Some((zone, x1, x2)) = self
                     .zones
                     .iter()
                     .find(|(_, x1, x2)| lx >= *x1 && lx <= *x2)
                     .copied()
                 {
-                    self.handle_zone_click(zone, x1, actions, i18n);
+                    self.handle_zone_click(zone, x1, x2, actions, i18n);
                 }
             }
             HostWindowEvent::RightClick {
@@ -305,6 +319,7 @@ impl TopBarController {
         &mut self,
         zone: TopZone,
         x1_dip: f32,
+        x2_dip: f32,
         actions: &mut Vec<TopBarAction>,
         i18n: &I18nService,
     ) {
@@ -313,6 +328,10 @@ impl TopBarController {
         match zone {
             TopZone::System | TopZone::File | TopZone::View | TopZone::Windows => {
                 actions.push(TopBarAction::OpenMenu(zone, sx, sy));
+            }
+            TopZone::Tray => {
+                let cx = self.bounds.left + ((x1_dip + x2_dip) * 0.5 * self.scale) as i32;
+                actions.push(TopBarAction::ToggleTray(cx));
             }
             TopZone::Search => open_windows_search(),
             TopZone::Keyboard => {
@@ -398,6 +417,7 @@ impl TopBarController {
                 muted,
                 self.battery_pct,
                 self.net_connected,
+                self.tray_count,
                 &mut cmds,
             );
         }
@@ -413,77 +433,32 @@ impl TopBarController {
         theme: &ThemeConfig,
     ) -> Vec<OverlayDrawCmd> {
         let mut cmds = Vec::with_capacity(self.zones.len() * 3 + 6);
-        if let Some(hz) = self.hovered
-            && let Some((_, x1, x2)) = self.zones.iter().find(|(z, _, _)| *z == hz)
-        {
-            cmds.push(OverlayDrawCmd::RoundedPill {
-                x: *x1 * s,
-                y: 3.0 * s,
-                w: (*x2 - *x1) * s,
-                h: (BAR_HEIGHT_DIP - 6.0) * s,
-                radius: 6.0 * s,
-                fill: [1.0, 1.0, 1.0, 0.16],
-                border: [0.0; 4],
-            });
-        }
-        let app_w =
-            (self.active_app.chars().take(18).count() as f32 * 7.6 + 18.0).clamp(64.0, 155.0);
-        cmds.extend([
-            OverlayDrawCmd::Text {
-                text: "◆".to_owned(),
-                x: 8.0 * s,
-                y: 0.0,
-                w: 28.0 * s,
-                h: sh,
-                color: [
-                    theme.accent_color[0],
-                    theme.accent_color[1],
-                    theme.accent_color[2],
-                    1.0,
-                ],
-                size_px: 15.0 * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            },
-            OverlayDrawCmd::Text {
-                text: self.active_app.clone(),
-                x: 42.0 * s,
-                y: 0.0,
-                w: app_w * s,
-                h: sh,
-                color: fg,
-                size_px: 13.0 * s,
-                bold: true,
-                align: OverlayTextAlign::Left,
-            },
-            OverlayDrawCmd::Line {
-                x1: 0.0,
-                y1: sh - 0.5,
-                x2: sw,
-                y2: sh - 0.5,
-                width: 1.0,
-                color: [1.0, 1.0, 1.0, 0.16],
-            },
-        ]);
+        let hovered_bounds = self
+            .hovered
+            .and_then(|hz| self.zones.iter().find(|(z, _, _)| *z == hz))
+            .map(|(_, x1, x2)| (*x1, *x2));
+        let mut labels = Vec::with_capacity(3);
         for (zone, txt) in [
-            (TopZone::File, &self.file_label),
-            (TopZone::View, &self.view_label),
-            (TopZone::Windows, &self.win_label),
+            (TopZone::File, self.file_label.as_str()),
+            (TopZone::View, self.view_label.as_str()),
+            (TopZone::Windows, self.win_label.as_str()),
         ] {
             if let Some((_, x1, x2)) = self.zones.iter().find(|(z, _, _)| *z == zone) {
-                cmds.push(OverlayDrawCmd::Text {
-                    text: txt.clone(),
-                    x: *x1 * s,
-                    y: 0.0,
-                    w: (*x2 - *x1) * s,
-                    h: sh,
-                    color: [fg[0], fg[1], fg[2], 0.88],
-                    size_px: 12.6 * s,
-                    bold: false,
-                    align: OverlayTextAlign::Center,
-                });
+                labels.push((*x1, *x2, txt));
             }
         }
+        push_top_bar_header(
+            s,
+            sw,
+            sh,
+            BAR_HEIGHT_DIP,
+            fg,
+            theme.accent_color,
+            &self.active_app,
+            hovered_bounds,
+            &labels,
+            &mut cmds,
+        );
         cmds
     }
 }

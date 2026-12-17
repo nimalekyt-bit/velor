@@ -106,3 +106,7 @@ dock-drop-add = Добавить в док
 tray-recycle-bin = Корзина
 ctx-open-recycle-bin = Открыть корзину
 ctx-empty-recycle-bin = Очистить корзину
+tray-title = Системный трей
+tray-empty = Нет значков в трее — нажмите ↻
+tray-hint = ЛКМ: открыть  •  ПКМ: меню  •  СКМ: двойной клик
+menu-system-tray = Системный трей...

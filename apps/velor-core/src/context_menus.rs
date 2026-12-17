@@ -45,6 +45,12 @@ pub fn build_system_popup_items(i18n: &I18nService, guard: &VelorAppState) -> Ve
             false,
         ),
         act(
+            PopupAction::ToggleTray,
+            i18n.text("menu-system-tray"),
+            "",
+            false,
+        ),
+        act(
             PopupAction::ToggleFullMacos,
             i18n.text("menu-macos-full"),
             "",
@@ -198,6 +204,12 @@ pub fn build_dock_items(i18n: &I18nService, guard: &VelorAppState) -> Vec<PopupI
             false,
         ),
         act(
+            PopupAction::ToggleTray,
+            i18n.text("menu-system-tray"),
+            "",
+            false,
+        ),
+        act(
             PopupAction::ToggleFullMacos,
             i18n.text("menu-macos-full"),
             "",
@@ -319,6 +331,7 @@ pub fn apply_popup_action(
             guard.island_width_spring = physics::Spring::new(0.0);
             guard.config_dirty = true;
         }
+        PopupAction::ToggleTray => guard.toggle_tray_requested = Some(-1),
         PopupAction::ExitApp => return true,
     }
     false

@@ -33,6 +33,7 @@ pub enum PopupAction {
     CycleTheme,
     SetPosition(DockPosition),
     SetLayout(LayoutMode),
+    ToggleTray,
     ExitApp,
 }
 

@@ -1,14 +1,16 @@
 use config::ThemeConfig;
 use core_types::MaterialKind;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
+use render_engine::materials::IconDrawItem;
 use render_engine::{
-    DCompSurface, MaterialFrameParams, MaterialUniforms, OverlayDrawCmd, OverlayTextAlign,
-    PanelRenderEngine, RenderFrameRequest,
+    DCompSurface, GpuDevice, MaterialFrameParams, MaterialUniforms, OverlayDrawCmd,
+    OverlayTextAlign, PanelRenderEngine, RenderFrameRequest,
 };
 
 use crate::frame_render::RenderContext;
 use crate::macos_icons::{
-    push_battery_icon, push_cc_icon, push_search_icon, push_speaker_icon, push_wifi_icon,
+    push_battery_icon, push_cc_icon, push_search_icon, push_speaker_icon, push_tray_chevron_icon,
+    push_wifi_icon,
 };
 use crate::top_bar::TopZone;
 
@@ -35,6 +37,15 @@ pub struct GlassPanelParams<'a> {
 }
 
 pub fn render_glass_panel(p: GlassPanelParams<'_>, rctx: &mut RenderContext) {
+    render_glass_panel_with_icons(p, &[], &rctx.gpu, &mut rctx.render_engine);
+}
+
+pub fn render_glass_panel_with_icons(
+    p: GlassPanelParams<'_>,
+    icons: &[IconDrawItem<'_>],
+    gpu: &GpuDevice,
+    render_engine: &mut PanelRenderEngine,
+) {
     let (sw, sh) = p.dcomp.size();
     let has_bg = p.capture.is_some_and(|c| c.has_valid_frame);
     let bg_srv = has_bg.then(|| p.capture.map(|c| c.srv())).flatten();
@@ -75,16 +86,16 @@ pub fn render_glass_panel(p: GlassPanelParams<'_>, rctx: &mut RenderContext) {
         uniforms,
     };
     PanelRenderEngine::render_frame(
-        &mut rctx.render_engine,
+        render_engine,
         &RenderFrameRequest {
-            device: &rctx.gpu.device,
-            context: &rctx.gpu.context,
+            device: &gpu.device,
+            context: &gpu.context,
             rtv: p.dcomp.rtv(),
             width: sw,
             height: sh,
             bg_srv,
             frame: &frame_params,
-            icons: &[],
+            icons,
             indicators: &[],
         },
     );
@@ -104,6 +115,7 @@ pub fn push_top_bar_zone(
     muted: bool,
     battery_pct: Option<u8>,
     net_connected: bool,
+    tray_count: usize,
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let cy = h * 0.5;
@@ -168,7 +180,117 @@ pub fn push_top_bar_zone(
         TopZone::Network => push_wifi_icon(x + w * 0.5, cy, s, net_connected, fg, cmds),
         TopZone::ControlCenter => push_cc_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::Search => push_search_icon(x + w * 0.5, cy, s, fg, cmds),
+        TopZone::Tray => push_tray_zone(x, w, h, s, fg, tray_count, cmds),
         TopZone::System | TopZone::File | TopZone::View | TopZone::Windows => {}
+    }
+}
+
+fn push_tray_zone(
+    x: f32,
+    w: f32,
+    h: f32,
+    s: f32,
+    fg: [f32; 4],
+    tray_count: usize,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let cy = h * 0.5;
+    if tray_count > 0 {
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x: x + 2.0 * s,
+            y: 5.5 * s,
+            w: w - 4.0 * s,
+            h: h - 11.0 * s,
+            radius: 6.0 * s,
+            fill: [fg[0], fg[1], fg[2], 0.12],
+            border: [fg[0], fg[1], fg[2], 0.24],
+        });
+        push_tray_chevron_icon(x + 12.0 * s, cy, s, fg, cmds);
+        cmds.push(OverlayDrawCmd::Text {
+            text: tray_count.to_string(),
+            x: x + 19.0 * s,
+            y: 0.0,
+            w: w - 22.0 * s,
+            h,
+            color: fg,
+            size_px: 11.2 * s,
+            bold: true,
+            align: OverlayTextAlign::Center,
+        });
+    } else {
+        push_tray_chevron_icon(x + w * 0.5, cy, s, fg, cmds);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn push_top_bar_header(
+    s: f32,
+    sw: f32,
+    sh: f32,
+    bar_h_dip: f32,
+    fg: [f32; 4],
+    accent: [f32; 4],
+    active_app: &str,
+    hovered_bounds: Option<(f32, f32)>,
+    menu_labels: &[(f32, f32, &str)],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    if let Some((x1, x2)) = hovered_bounds {
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x: x1 * s,
+            y: 3.0 * s,
+            w: (x2 - x1) * s,
+            h: (bar_h_dip - 6.0) * s,
+            radius: 6.0 * s,
+            fill: [1.0, 1.0, 1.0, 0.16],
+            border: [0.0; 4],
+        });
+    }
+    let app_w = (active_app.chars().take(18).count() as f32 * 7.6 + 18.0).clamp(64.0, 155.0);
+    cmds.extend([
+        OverlayDrawCmd::Text {
+            text: "◆".to_owned(),
+            x: 8.0 * s,
+            y: 0.0,
+            w: 28.0 * s,
+            h: sh,
+            color: [accent[0], accent[1], accent[2], 1.0],
+            size_px: 15.0 * s,
+            bold: true,
+            align: OverlayTextAlign::Center,
+        },
+        OverlayDrawCmd::Text {
+            text: active_app.to_owned(),
+            x: 42.0 * s,
+            y: 0.0,
+            w: app_w * s,
+            h: sh,
+            color: fg,
+            size_px: 13.0 * s,
+            bold: true,
+            align: OverlayTextAlign::Left,
+        },
+        OverlayDrawCmd::Line {
+            x1: 0.0,
+            y1: sh - 0.5,
+            x2: sw,
+            y2: sh - 0.5,
+            width: 1.0,
+            color: [1.0, 1.0, 1.0, 0.16],
+        },
+    ]);
+    for &(x1, x2, txt) in menu_labels {
+        cmds.push(OverlayDrawCmd::Text {
+            text: txt.to_owned(),
+            x: x1 * s,
+            y: 0.0,
+            w: (x2 - x1) * s,
+            h: sh,
+            color: [fg[0], fg[1], fg[2], 0.88],
+            size_px: 12.6 * s,
+            bold: false,
+            align: OverlayTextAlign::Center,
+        });
     }
 }
 

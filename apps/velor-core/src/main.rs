@@ -22,6 +22,7 @@ mod settings_window;
 mod single_instance;
 mod state;
 mod top_bar;
+mod tray_popover;
 mod ui_surfaces;
 
 use clap::Parser;
