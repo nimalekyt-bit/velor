@@ -23,8 +23,8 @@ use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 use crate::top_bar::TopBarController;
 use crate::ui_surfaces::{
-    UiSurfaces, clamp_all_active_monitors, cleanup_runtime_files, ensure_watchdog_spawned,
-    init_render_context, log_startup_info, step_secondary_surfaces, sync_work_area,
+    UiSurfaces, clamp_all_active_monitors, ensure_watchdog_spawned, init_render_context,
+    log_startup_info, shutdown_surfaces_and_restore, step_secondary_surfaces, sync_work_area,
     update_bounds_and_capture,
 };
 
@@ -35,6 +35,9 @@ pub fn run(
     mut i18n: I18nService,
     safe_mode: SafeModeTracker,
 ) -> i32 {
+    if !args.smoke_test {
+        win_platform::taskbar_hider::install_shutdown_guard();
+    }
     args.apply_to_config(&mut cfg);
     let power = query_power_state();
     let Ok(gpu) = GpuDevice::create_hardware_preferred(args.gpu_debug, power.on_battery) else {
@@ -103,12 +106,10 @@ pub fn run(
         &mut surfaces,
     );
 
-    drop(surfaces);
     if let Some(ref mut srv) = ipc_server {
         srv.shutdown();
     }
-    let replace = state.lock().expect("lock").config.taskbar_mode == TaskbarMode::ReplaceWindows;
-    cleanup_runtime_files(&endpoint_file, replace);
+    shutdown_surfaces_and_restore(args.smoke_test, &state, surfaces, &endpoint_file);
     safe_mode.mark_clean_shutdown();
     rctx.gpu.report_live_objects_if_debug();
     0
@@ -222,7 +223,8 @@ fn run_event_loop(
     let mut intellihide = IntelliHideController::new();
 
     loop {
-        if !host.pump_messages()
+        if win_platform::taskbar_hider::is_shutdown_requested()
+            || !host.pump_messages()
             || drain_host_events(
                 ev_rx,
                 host,

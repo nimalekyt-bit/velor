@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::display_topology::enumerate_monitors;
-use crate::taskbar_hider::find_explorer_taskbar;
+use crate::taskbar_hider::{find_explorer_taskbar, find_secondary_taskbars};
 
 pub struct AppBarRegistration {
     hwnd: HWND,
@@ -132,6 +132,16 @@ pub fn set_primary_work_area(rect: PhysicalRect) -> bool {
     }
 }
 
+fn subtract_taskbar_rect(work: &mut PhysicalRect, mon_bounds: PhysicalRect, tr: RECT) {
+    let cy = (tr.top + tr.bottom) / 2;
+    let mid_y = (mon_bounds.top + mon_bounds.bottom) / 2;
+    if cy >= mid_y {
+        work.bottom = tr.top.min(mon_bounds.bottom);
+    } else {
+        work.top = tr.bottom.max(mon_bounds.top);
+    }
+}
+
 pub fn restore_default_work_area() {
     let monitors = enumerate_monitors();
     let tray = find_explorer_taskbar();
@@ -140,16 +150,27 @@ pub fn restore_default_work_area() {
         // SAFETY: Querying restored Explorer taskbar visibility and bounds.
         unsafe { IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut tr).is_ok() }
     });
+    let sec_rects: Vec<RECT> = find_secondary_taskbars()
+        .into_iter()
+        .filter_map(|hwnd| {
+            let mut sr = RECT::default();
+            // SAFETY: Querying restored secondary taskbar visibility and bounds.
+            let ok =
+                unsafe { IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut sr).is_ok() };
+            ok.then_some(sr)
+        })
+        .collect();
 
     for mon in &monitors {
         let mut work = mon.bounds;
         if mon.is_primary && tray_visible {
-            let cy = (tr.top + tr.bottom) / 2;
-            let mid_y = (mon.bounds.top + mon.bounds.bottom) / 2;
-            if cy >= mid_y {
-                work.bottom = tr.top.min(mon.bounds.bottom);
-            } else {
-                work.top = tr.bottom.max(mon.bounds.top);
+            subtract_taskbar_rect(&mut work, mon.bounds, tr);
+        } else if !mon.is_primary {
+            let b = mon.bounds;
+            if let Some(&sr) = sec_rects.iter().find(|sr| {
+                sr.right > b.left && sr.left < b.right && sr.bottom > b.top && sr.top < b.bottom
+            }) {
+                subtract_taskbar_rect(&mut work, mon.bounds, sr);
             }
         }
         let _ = set_primary_work_area(work);
@@ -213,6 +234,11 @@ impl WorkAreaReservation {
     #[must_use]
     pub fn active_regions(&self) -> &[(PhysicalRect, PhysicalRect)] {
         &self.active
+    }
+
+    pub fn disarm(&mut self) {
+        self.active.clear();
+        self.originals.clear();
     }
 
     pub fn restore(&mut self) {

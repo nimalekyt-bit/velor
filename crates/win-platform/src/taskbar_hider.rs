@@ -1,8 +1,15 @@
-use windows::Win32::Foundation::HWND;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::{BOOL, HWND};
+use windows::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOW, ShowWindow,
+    FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
 };
 use windows::core::w;
+
+static TASKBAR_HIDDEN_BY_PROCESS: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+static GUARD_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 #[must_use]
 pub fn find_explorer_taskbar() -> Option<HWND> {
@@ -26,7 +33,9 @@ pub fn find_explorer_taskbar() -> Option<HWND> {
     }
 }
 
-fn for_each_secondary_taskbar<F: FnMut(HWND)>(mut f: F) {
+#[must_use]
+pub fn find_secondary_taskbars() -> Vec<HWND> {
+    let mut result = Vec::new();
     let mut prev = HWND::default();
     loop {
         // SAFETY: Enumerating top-level Shell_SecondaryTrayWnd windows across monitors.
@@ -37,31 +46,64 @@ fn for_each_secondary_taskbar<F: FnMut(HWND)>(mut f: F) {
         if hwnd.is_invalid() || hwnd == prev {
             break;
         }
-        f(hwnd);
+        result.push(hwnd);
         prev = hwnd;
+    }
+    result
+}
+
+#[must_use]
+pub fn was_taskbar_hidden() -> bool {
+    TASKBAR_HIDDEN_BY_PROCESS.load(Ordering::Relaxed)
+}
+
+#[must_use]
+pub fn is_shutdown_requested() -> bool {
+    SHUTDOWN_REQUESTED.load(Ordering::Relaxed)
+}
+
+unsafe fn show_taskbar_hwnd(hwnd: HWND) {
+    // SAFETY: Restoring Shell_TrayWnd / Shell_SecondaryTrayWnd visibility and forcing repaint.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
     }
 }
 
 pub fn hide_explorer_taskbar() -> bool {
     let mut any = false;
+    let mut hid_any = false;
     if let Some(hwnd) = find_explorer_taskbar() {
         // SAFETY: Hiding primary Shell_TrayWnd only when currently visible.
         unsafe {
             if IsWindowVisible(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                hid_any = true;
             }
         }
         any = true;
     }
-    for_each_secondary_taskbar(|hwnd| {
+    for hwnd in find_secondary_taskbars() {
         // SAFETY: Hiding secondary monitor taskbar only when currently visible.
         unsafe {
             if IsWindowVisible(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                hid_any = true;
             }
         }
         any = true;
-    });
+    }
+    if hid_any || any {
+        TASKBAR_HIDDEN_BY_PROCESS.store(true, Ordering::SeqCst);
+    }
     any
 }
 
@@ -69,17 +111,45 @@ pub fn restore_explorer_taskbar() -> bool {
     let mut any = false;
     if let Some(hwnd) = find_explorer_taskbar() {
         // SAFETY: Restoring primary Shell_TrayWnd unconditionally on exit or crash recovery.
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-        }
+        unsafe { show_taskbar_hwnd(hwnd) };
         any = true;
     }
-    for_each_secondary_taskbar(|hwnd| {
+    for hwnd in find_secondary_taskbars() {
         // SAFETY: Restoring secondary monitor taskbar on exit or crash recovery.
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-        }
+        unsafe { show_taskbar_hwnd(hwnd) };
         any = true;
-    });
+    }
+    TASKBAR_HIDDEN_BY_PROCESS.store(false, Ordering::SeqCst);
     any
+}
+
+pub fn install_shutdown_guard() {
+    if GUARD_INSTALLED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    // SAFETY: Installing standard Win32 console control handler for Ctrl+C/close/logoff/shutdown.
+    unsafe {
+        let _ = SetConsoleCtrlHandler(Some(console_ctrl_handler), true);
+    }
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if was_taskbar_hidden() {
+            let _ = restore_explorer_taskbar();
+            crate::appbar::restore_default_work_area();
+        }
+        prev_hook(info);
+    }));
+}
+
+unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> BOOL {
+    SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+    if was_taskbar_hidden() {
+        let _ = restore_explorer_taskbar();
+        crate::appbar::restore_default_work_area();
+    }
+    if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT {
+        BOOL(1)
+    } else {
+        BOOL(0)
+    }
 }

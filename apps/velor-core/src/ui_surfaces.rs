@@ -149,15 +149,33 @@ pub fn clamp_all_active_monitors(work_area: &WorkAreaReservation) {
     }
 }
 
-pub fn cleanup_runtime_files(endpoint_file: &Path, replace_taskbar: bool) {
-    let _ = std::fs::remove_file(endpoint_file);
-    if replace_taskbar {
-        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+pub fn shutdown_surfaces_and_restore(
+    smoke_test: bool,
+    state: &std::sync::Arc<std::sync::Mutex<VelorAppState>>,
+    mut surfaces: UiSurfaces,
+    endpoint_file: &Path,
+) {
+    let should_restore = !smoke_test
+        && (state.lock().expect("lock").config.taskbar_mode == TaskbarMode::ReplaceWindows
+            || win_platform::taskbar_hider::was_taskbar_hidden());
+    if should_restore {
+        surfaces.work_area.disarm();
     }
-    win_platform::appbar::restore_default_work_area();
+    drop(surfaces);
+    let _ = std::fs::remove_file(endpoint_file);
+    if should_restore {
+        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+        win_platform::appbar::restore_default_work_area();
+    }
 }
 
 pub fn ensure_watchdog_spawned(spawned: &mut bool) {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     if *spawned {
         return;
     }
@@ -165,12 +183,19 @@ pub fn ensure_watchdog_spawned(spawned: &mut bool) {
         && let Some(dir) = exe.parent()
     {
         let wd = dir.join("velor-watchdog.exe");
-        if wd.exists()
-            && std::process::Command::new(wd)
-                .arg("--parent-pid")
-                .arg(std::process::id().to_string())
-                .spawn()
-                .is_ok()
+        if !wd.exists() {
+            tracing::warn!(path = %wd.display(), "velor-watchdog.exe missing next to velor.exe");
+            return;
+        }
+        if std::process::Command::new(wd)
+            .arg("--parent-pid")
+            .arg(std::process::id().to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .spawn()
+            .is_ok()
         {
             *spawned = true;
         }
