@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use win_platform::taskbar_hider::find_explorer_taskbar;
@@ -6,18 +7,19 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_BROADCAST,
-    HWND_TOPMOST, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SendNotifyMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_COPYDATA,
-    WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_USER, WNDCLASSEXW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, HWND_BROADCAST, HWND_TOPMOST, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SW_RESTORE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SendNotifyMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CONTEXTMENU,
+    WM_COPYDATA, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 use windows::core::w;
 
 pub use crate::tray_protocol::TrayIconEntry;
 use crate::tray_protocol::{
-    NotifyIconData32, SHELL_TRAY_SIGNATURE, ShellTrayDataHeader, TrayStore,
+    NotifyIconData32, SHELL_TRAY_SIGNATURE, ShellTrayDataHeader, TrayStore, prepare_notify_assets,
 };
 
 const WM_BRIDGE_QUIT: u32 = WM_APP + 1;
@@ -35,14 +37,20 @@ pub enum TrayClickKind {
     RightClick,
 }
 
+type AnchorSlot = Arc<Mutex<Option<(isize, u32, [i32; 4])>>>;
+
 struct BridgeWindowContext {
     store: Arc<Mutex<TrayStore>>,
+    visible_count: Arc<AtomicUsize>,
+    last_clicked_rect: AnchorSlot,
     explorer_hwnd: isize,
     self_hwnd: isize,
 }
 
 pub struct SystemTrayBridge {
     store: Arc<Mutex<TrayStore>>,
+    visible_count: Arc<AtomicUsize>,
+    last_clicked_rect: AnchorSlot,
     proxy_hwnd: Arc<Mutex<Option<isize>>>,
     thread: Option<JoinHandle<()>>,
     enabled: bool,
@@ -52,25 +60,33 @@ impl SystemTrayBridge {
     #[must_use]
     pub fn start(enabled: bool) -> Self {
         let store = Arc::new(Mutex::new(TrayStore::new()));
+        let visible_count = Arc::new(AtomicUsize::new(0));
+        let last_clicked_rect = Arc::new(Mutex::new(None));
         let proxy_hwnd = Arc::new(Mutex::new(None));
         if !enabled {
             return Self {
                 store,
+                visible_count,
+                last_clicked_rect,
                 proxy_hwnd,
                 thread: None,
                 enabled: false,
             };
         }
 
-        let thread_store = Arc::clone(&store);
-        let thread_hwnd = Arc::clone(&proxy_hwnd);
+        let t_store = Arc::clone(&store);
+        let t_count = Arc::clone(&visible_count);
+        let t_rect = Arc::clone(&last_clicked_rect);
+        let t_hwnd = Arc::clone(&proxy_hwnd);
         let handle = std::thread::Builder::new()
             .name("velor-tray-bridge".to_owned())
-            .spawn(move || run_proxy_thread(thread_store, thread_hwnd))
+            .spawn(move || run_proxy_thread(t_store, t_count, t_rect, t_hwnd))
             .ok();
 
         Self {
             store,
+            visible_count,
+            last_clicked_rect,
             proxy_hwnd,
             thread: handle,
             enabled: true,
@@ -81,12 +97,18 @@ impl SystemTrayBridge {
     pub fn snapshot(&self) -> Vec<TrayIconEntry> {
         let mut guard = self.store.lock().expect("tray store lock");
         guard.prune_dead_windows();
+        self.visible_count
+            .store(guard.visible_count(), Ordering::Relaxed);
         guard.visible_snapshot()
     }
 
     #[must_use]
     pub fn active_count(&self) -> usize {
-        self.store.lock().expect("tray store lock").visible_count()
+        self.visible_count.load(Ordering::Relaxed)
+    }
+
+    pub fn set_click_anchor(&self, hwnd_raw: isize, uid: u32, rect_px: [i32; 4]) {
+        *self.last_clicked_rect.lock().expect("anchor lock") = Some((hwnd_raw, uid, rect_px));
     }
 
     pub fn request_rescan(&self) {
@@ -96,78 +118,85 @@ impl SystemTrayBridge {
     }
 
     pub fn send_click(entry: &TrayIconEntry, kind: TrayClickKind, screen_x: i32, screen_y: i32) {
-        if entry.hwnd_raw == 0 || entry.callback_msg == 0 {
+        if entry.hwnd_raw == 0 {
             return;
         }
         let hwnd = HWND(entry.hwnd_raw as *mut core::ffi::c_void);
-        let mut pid = 0_u32;
-        // SAFETY: Granting foreground rights to tray icon owner and forwarding native mouse/shell notifications.
+        // SAFETY: Allowing background tray owners to raise windows/menus and posting standard tray msgs.
         unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid != 0 {
-                let _ = AllowSetForegroundWindow(pid);
+            let _ = AllowSetForegroundWindow(u32::MAX);
+            if entry.callback_msg == 0 {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+                return;
             }
             let _ = SetForegroundWindow(hwnd);
             if entry.version >= 4 {
-                let coords = ((screen_y as u16 as usize) << 16) | (screen_x as u16 as usize);
-                let msg = match kind {
-                    TrayClickKind::LeftClick | TrayClickKind::DoubleClick => NIN_SELECT,
-                    TrayClickKind::RightClick => WM_CONTEXTMENU,
-                };
-                let lparam = ((entry.uid as usize) << 16) | (msg as usize);
-                let _ = PostMessageW(
-                    hwnd,
-                    entry.callback_msg,
-                    WPARAM(coords),
-                    LPARAM(lparam as isize),
-                );
+                post_v4_click(hwnd, entry, kind, screen_x, screen_y);
             } else {
-                let uid = WPARAM(entry.uid as usize);
-                match kind {
-                    TrayClickKind::LeftClick => {
-                        let _ = PostMessageW(
-                            hwnd,
-                            entry.callback_msg,
-                            uid,
-                            LPARAM(WM_LBUTTONDOWN as isize),
-                        );
-                        let _ = PostMessageW(
-                            hwnd,
-                            entry.callback_msg,
-                            uid,
-                            LPARAM(WM_LBUTTONUP as isize),
-                        );
-                    }
-                    TrayClickKind::DoubleClick => {
-                        let _ = PostMessageW(
-                            hwnd,
-                            entry.callback_msg,
-                            uid,
-                            LPARAM(WM_LBUTTONDBLCLK as isize),
-                        );
-                        let _ = PostMessageW(
-                            hwnd,
-                            entry.callback_msg,
-                            uid,
-                            LPARAM(WM_LBUTTONUP as isize),
-                        );
-                    }
-                    TrayClickKind::RightClick => {
-                        let _ = PostMessageW(
-                            hwnd,
-                            entry.callback_msg,
-                            uid,
-                            LPARAM(WM_RBUTTONDOWN as isize),
-                        );
-                        let _ = PostMessageW(
-                            hwnd,
-                            entry.callback_msg,
-                            uid,
-                            LPARAM(WM_RBUTTONUP as isize),
-                        );
-                    }
-                }
+                post_legacy_click(hwnd, entry, kind);
             }
+        }
+    }
+}
+
+unsafe fn post_v4_click(
+    hwnd: HWND,
+    entry: &TrayIconEntry,
+    kind: TrayClickKind,
+    screen_x: i32,
+    screen_y: i32,
+) {
+    let coords = ((screen_y as u16 as usize) << 16) | (screen_x as u16 as usize);
+    let post = |m: u32| {
+        let lp = ((entry.uid as usize) << 16) | (m as usize);
+        unsafe {
+            let _ = PostMessageW(
+                hwnd,
+                entry.callback_msg,
+                WPARAM(coords),
+                LPARAM(lp as isize),
+            );
+        }
+    };
+    match kind {
+        TrayClickKind::LeftClick => {
+            post(WM_MOUSEMOVE);
+            post(WM_LBUTTONDOWN);
+            post(WM_LBUTTONUP);
+            post(NIN_SELECT);
+        }
+        TrayClickKind::DoubleClick => {
+            post(WM_LBUTTONDBLCLK);
+            post(WM_LBUTTONUP);
+            post(NIN_SELECT);
+        }
+        TrayClickKind::RightClick => {
+            post(WM_RBUTTONDOWN);
+            post(WM_RBUTTONUP);
+            post(WM_CONTEXTMENU);
+        }
+    }
+}
+
+unsafe fn post_legacy_click(hwnd: HWND, entry: &TrayIconEntry, kind: TrayClickKind) {
+    let uid = WPARAM(entry.uid as usize);
+    let post = |m: u32| unsafe {
+        let _ = PostMessageW(hwnd, entry.callback_msg, uid, LPARAM(m as isize));
+    };
+    match kind {
+        TrayClickKind::LeftClick => {
+            post(WM_MOUSEMOVE);
+            post(WM_LBUTTONDOWN);
+            post(WM_LBUTTONUP);
+        }
+        TrayClickKind::DoubleClick => {
+            post(WM_LBUTTONDBLCLK);
+            post(WM_LBUTTONUP);
+        }
+        TrayClickKind::RightClick => {
+            post(WM_RBUTTONDOWN);
+            post(WM_RBUTTONUP);
         }
     }
 }
@@ -198,7 +227,12 @@ fn broadcast_taskbar_created() {
     }
 }
 
-fn run_proxy_thread(store: Arc<Mutex<TrayStore>>, proxy_slot: Arc<Mutex<Option<isize>>>) {
+fn run_proxy_thread(
+    store: Arc<Mutex<TrayStore>>,
+    visible_count: Arc<AtomicUsize>,
+    last_clicked_rect: AnchorSlot,
+    proxy_slot: Arc<Mutex<Option<isize>>>,
+) {
     let explorer_hwnd = find_explorer_taskbar().map_or(0, |h| h.0 as isize);
     // SAFETY: Creating hidden proxy Shell_TrayWnd window on its own dedicated message loop thread.
     unsafe {
@@ -249,6 +283,8 @@ fn run_proxy_thread(store: Arc<Mutex<TrayStore>>, proxy_slot: Arc<Mutex<Option<i
 
         let ctx = Box::new(BridgeWindowContext {
             store,
+            visible_count,
+            last_clicked_rect,
             explorer_hwnd,
             self_hwnd: hwnd.0 as isize,
         });
@@ -278,6 +314,47 @@ fn run_proxy_thread(store: Arc<Mutex<TrayStore>>, proxy_slot: Arc<Mutex<Option<i
     }
 }
 
+unsafe fn query_anchor_rect(ctx: &BridgeWindowContext, cds: &COPYDATASTRUCT) -> Option<LRESULT> {
+    if cds.lpData.is_null() || cds.cbData < 24 {
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(cds.lpData.cast::<u8>(), cds.cbData as usize) };
+    let dw_msg = i32::from_ne_bytes(slice[0..4].try_into().ok()?);
+    if dw_msg != 1 && dw_msg != 2 {
+        return None;
+    }
+    let (anchor_hwnd, anchor_uid, rect) = (*ctx.last_clicked_rect.lock().ok()?)?;
+    let mut matched = false;
+    for off in [8_usize, 12, 16] {
+        if off + 8 <= slice.len() {
+            let h = i32::from_ne_bytes(slice[off..off + 4].try_into().ok()?) as isize;
+            let u = u32::from_ne_bytes(slice[off + 4..off + 8].try_into().ok()?);
+            if h == anchor_hwnd && u == anchor_uid {
+                matched = true;
+                break;
+            }
+        }
+        if off + 12 <= slice.len() {
+            let h = isize::from_ne_bytes(slice[off..off + 8].try_into().ok()?);
+            let u = u32::from_ne_bytes(slice[off + 8..off + 12].try_into().ok()?);
+            if h == anchor_hwnd && u == anchor_uid {
+                matched = true;
+                break;
+            }
+        }
+    }
+    if !matched {
+        return None;
+    }
+    let (x, y) = if dw_msg == 1 {
+        (rect[0], rect[1])
+    } else {
+        (rect[2], rect[3])
+    };
+    let packed = (((y as u16) as usize) << 16) | ((x as u16) as usize);
+    Some(LRESULT(packed as isize))
+}
+
 unsafe extern "system" fn proxy_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -301,21 +378,25 @@ unsafe extern "system" fn proxy_wnd_proc(
         if cds.dwData == 1 && !cds.lpData.is_null() && cds.cbData >= 8 + 152 {
             let hdr = unsafe { &*(cds.lpData as *const ShellTrayDataHeader) };
             if hdr.signature == SHELL_TRAY_SIGNATURE {
-                let payload_len =
-                    (cds.cbData as usize - 8).min(std::mem::size_of::<NotifyIconData32>());
+                let len = (cds.cbData as usize - 8).min(std::mem::size_of::<NotifyIconData32>());
                 let mut nid = NotifyIconData32::default();
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         (cds.lpData as *const u8).add(8),
                         (&raw mut nid).cast::<u8>(),
-                        payload_len,
+                        len,
                     );
                 }
-                ctx.store
-                    .lock()
-                    .expect("tray store lock")
-                    .apply_notify_message(hdr.dw_message, &nid);
+                let assets = prepare_notify_assets(hdr.dw_message, &nid);
+                let mut guard = ctx.store.lock().expect("tray store lock");
+                guard.apply_notify_message(hdr.dw_message, &nid, assets);
+                ctx.visible_count
+                    .store(guard.visible_count(), Ordering::Relaxed);
             }
+        } else if cds.dwData == 3
+            && let Some(res) = unsafe { query_anchor_rect(ctx, cds) }
+        {
+            return res;
         }
         if ctx.explorer_hwnd != 0 && ctx.explorer_hwnd != ctx.self_hwnd {
             let target = HWND(ctx.explorer_hwnd as *mut core::ffi::c_void);

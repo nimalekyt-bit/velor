@@ -46,9 +46,16 @@ pub struct NotifyIconData32 {
 
 impl Default for NotifyIconData32 {
     fn default() -> Self {
-        // SAFETY: All fields are plain integers or fixed integer arrays; all-zero bit pattern is valid.
+        // SAFETY: All fields are plain integers or fixed integer arrays; zero is valid.
         unsafe { std::mem::zeroed() }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PreparedTrayAssets {
+    pub exe_path: String,
+    pub process_name: String,
+    pub icon_rgba: Option<(u32, u32, Vec<u8>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +73,29 @@ pub struct TrayIconEntry {
     pub hidden: bool,
 }
 
+#[must_use]
+pub fn prepare_notify_assets(dw_message: u32, nid: &NotifyIconData32) -> PreparedTrayAssets {
+    if !matches!(dw_message, NIM_ADD | NIM_MODIFY) {
+        return PreparedTrayAssets::default();
+    }
+    let hwnd_raw = (nid.hwnd as i32) as isize;
+    let (exe_path, process_name) = resolve_tray_process(hwnd_raw);
+    let mut icon_rgba = None;
+    if (nid.u_flags & NIF_ICON) != 0 && nid.h_icon != 0 {
+        let hicon_raw = (nid.h_icon as i32) as isize;
+        icon_rgba =
+            extract_hicon_rgba(hicon_raw, 32).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
+    }
+    if icon_rgba.is_none() && dw_message == NIM_ADD && !exe_path.is_empty() {
+        icon_rgba = extract_app_icon(&exe_path, 32).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
+    }
+    PreparedTrayAssets {
+        exe_path,
+        process_name,
+        icon_rgba,
+    }
+}
+
 pub struct TrayStore {
     entries: Vec<TrayIconEntry>,
     revision: u64,
@@ -80,7 +110,12 @@ impl TrayStore {
         }
     }
 
-    pub fn apply_notify_message(&mut self, dw_message: u32, nid: &NotifyIconData32) {
+    pub fn apply_notify_message(
+        &mut self,
+        dw_message: u32,
+        nid: &NotifyIconData32,
+        assets: PreparedTrayAssets,
+    ) {
         let hwnd_raw = (nid.hwnd as i32) as isize;
         let key = make_tray_key(hwnd_raw, nid);
 
@@ -94,15 +129,8 @@ impl TrayStore {
                 }
             }
             NIM_ADD | NIM_MODIFY => {
-                let (exe_path, process_name) = resolve_tray_process(hwnd_raw);
                 if let Some(existing) = self.entries.iter_mut().find(|e| e.key == key) {
-                    update_entry_fields(
-                        existing,
-                        nid,
-                        &exe_path,
-                        &process_name,
-                        &mut self.revision,
-                    );
+                    merge_entry(existing, nid, assets, &mut self.revision);
                 } else {
                     let mut entry = TrayIconEntry {
                         key,
@@ -111,23 +139,13 @@ impl TrayStore {
                         callback_msg: 0,
                         version: 0,
                         tooltip: String::new(),
-                        exe_path: exe_path.clone(),
-                        process_name: process_name.clone(),
+                        exe_path: assets.exe_path.clone(),
+                        process_name: assets.process_name.clone(),
                         icon_revision: 0,
                         icon_rgba: None,
                         hidden: false,
                     };
-                    update_entry_fields(
-                        &mut entry,
-                        nid,
-                        &exe_path,
-                        &process_name,
-                        &mut self.revision,
-                    );
-                    if entry.icon_rgba.is_none() && !entry.exe_path.is_empty() {
-                        entry.icon_rgba = extract_app_icon(&entry.exe_path, 64)
-                            .map(|ic| (ic.width, ic.height, ic.pixels_rgba));
-                    }
+                    merge_entry(&mut entry, nid, assets, &mut self.revision);
                     self.entries.push(entry);
                 }
             }
@@ -171,18 +189,17 @@ fn make_tray_key(hwnd_raw: isize, nid: &NotifyIconData32) -> String {
     }
 }
 
-fn update_entry_fields(
+fn merge_entry(
     entry: &mut TrayIconEntry,
     nid: &NotifyIconData32,
-    exe_path: &str,
-    process_name: &str,
+    assets: PreparedTrayAssets,
     revision: &mut u64,
 ) {
-    if entry.exe_path.is_empty() && !exe_path.is_empty() {
-        entry.exe_path = exe_path.to_owned();
+    if entry.exe_path.is_empty() && !assets.exe_path.is_empty() {
+        entry.exe_path = assets.exe_path;
     }
-    if entry.process_name.is_empty() && !process_name.is_empty() {
-        entry.process_name = process_name.to_owned();
+    if entry.process_name.is_empty() && !assets.process_name.is_empty() {
+        entry.process_name = assets.process_name;
     }
     if (nid.u_flags & NIF_MESSAGE) != 0 {
         entry.callback_msg = nid.u_callback_message;
@@ -196,18 +213,10 @@ fn update_entry_fields(
     if (nid.u_flags & NIF_STATE) != 0 && (nid.dw_state_mask & NIS_HIDDEN) != 0 {
         entry.hidden = (nid.dw_state & NIS_HIDDEN) != 0;
     }
-    if (nid.u_flags & NIF_ICON) != 0 && nid.h_icon != 0 {
-        let hicon_raw = (nid.h_icon as i32) as isize;
-        let fetched = extract_hicon_rgba(hicon_raw, 64).or_else(|| {
-            (!entry.exe_path.is_empty())
-                .then(|| extract_app_icon(&entry.exe_path, 64))
-                .flatten()
-        });
-        if let Some(icon) = fetched {
-            *revision += 1;
-            entry.icon_revision = *revision;
-            entry.icon_rgba = Some((icon.width, icon.height, icon.pixels_rgba));
-        }
+    if let Some(rgba) = assets.icon_rgba {
+        *revision += 1;
+        entry.icon_revision = *revision;
+        entry.icon_rgba = Some(rgba);
     }
 }
 
@@ -261,7 +270,7 @@ mod tests {
         let tip: Vec<u16> = "Telegram".encode_utf16().collect();
         nid.sz_tip[..tip.len()].copy_from_slice(&tip);
 
-        store.apply_notify_message(NIM_ADD, &nid);
+        store.apply_notify_message(NIM_ADD, &nid, PreparedTrayAssets::default());
         assert_eq!(store.visible_count(), 1);
         assert_eq!(store.visible_snapshot()[0].tooltip, "Telegram");
 
@@ -273,10 +282,10 @@ mod tests {
             dw_state_mask: NIS_HIDDEN,
             ..Default::default()
         };
-        store.apply_notify_message(NIM_MODIFY, &mod_state);
+        store.apply_notify_message(NIM_MODIFY, &mod_state, PreparedTrayAssets::default());
         assert_eq!(store.visible_count(), 0);
 
-        store.apply_notify_message(NIM_DELETE, &mod_state);
+        store.apply_notify_message(NIM_DELETE, &mod_state, PreparedTrayAssets::default());
         assert!(store.visible_snapshot().is_empty());
     }
 }

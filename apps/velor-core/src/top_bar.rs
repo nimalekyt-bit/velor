@@ -4,7 +4,7 @@ use i18n::I18nService;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::{DCompSurface, OverlayDrawCmd};
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tray_widgets::audio_mixer::{AudioEndpointSnapshot, adjust_master_volume, read_master_audio};
 use tray_widgets::battery::read_battery_widget;
 use tray_widgets::clock::read_local_clock;
@@ -71,7 +71,6 @@ pub struct TopBarController {
     hovered: Option<TopZone>,
     zones: Vec<(TopZone, f32, f32)>,
     last_poll: Instant,
-    last_bg_refresh: Instant,
     needs_redraw: bool,
 }
 
@@ -134,7 +133,6 @@ impl TopBarController {
             hovered: None,
             zones: Vec::new(),
             last_poll: Instant::now(),
-            last_bg_refresh: Instant::now(),
             needs_redraw: true,
         };
         bar.poll_widgets(i18n);
@@ -236,22 +234,9 @@ impl TopBarController {
             self.handle_event(ev, &mut actions, i18n);
         }
 
-        let prev_app = self.active_app.clone();
         if self.last_poll.elapsed().as_millis() >= 900 {
             self.last_poll = Instant::now();
             self.poll_widgets(i18n);
-        }
-        if !smoke_test
-            && !rctx.use_capture
-            && (self.active_app != prev_app || self.last_bg_refresh.elapsed().as_secs() >= 4)
-            && let Some(ref mut cap) = self.capture
-        {
-            self.last_bg_refresh = Instant::now();
-            self.host.set_exclude_from_capture(true);
-            std::thread::sleep(Duration::from_millis(16));
-            capture_static_roi(self.bounds, cap, &rctx.gpu, guard);
-            self.host.set_exclude_from_capture(false);
-            self.needs_redraw = true;
         }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture

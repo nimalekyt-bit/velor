@@ -30,7 +30,11 @@ pub fn polish_macos_icon(
         "windowsterminal" | "wt" | "cmd" | "powershell" | "pwsh" => {
             Some(render_supersampled(sz, terminal_sample))
         }
-        _ => extracted.map(apply_subtle_gloss),
+        _ => Some(
+            extracted
+                .map(apply_subtle_gloss)
+                .unwrap_or_else(|| render_supersampled(sz, generic_app_sample)),
+        ),
     }
 }
 
@@ -99,6 +103,31 @@ fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let denom = (bax * bax + bay * bay).max(1e-6);
     let h = ((pax * bax + pay * bay) / denom).clamp(0.0, 1.0);
     ((pax - bax * h).powi(2) + (pay - bay * h).powi(2)).sqrt()
+}
+
+fn sd_rot_box(p: [f32; 2], center: [f32; 2], ang: f32, half: [f32; 2], r: f32) -> f32 {
+    let dx = p[0] - center[0];
+    let dy = p[1] - center[1];
+    let (s, c) = ang.sin_cos();
+    let rx = (dx * c + dy * s).abs() - half[0];
+    let ry = (-dx * s + dy * c).abs() - half[1];
+    let ox = rx.max(0.0);
+    let oy = ry.max(0.0);
+    (ox * ox + oy * oy).sqrt() + rx.max(ry).min(0.0) - r
+}
+
+fn generic_app_sample(nx: f32, ny: f32) -> [f32; 4] {
+    let body_d = squircle_sdf(nx, ny, 0.88);
+    let outer_a = smoothstep(0.015, -0.015, body_d);
+    if outer_a <= 0.001 {
+        return [0.0; 4];
+    }
+    let t = ((ny + 0.88) / 1.76).clamp(0.0, 1.0);
+    let mut rgb = mix3([0.28, 0.52, 0.94], [0.14, 0.22, 0.44], t);
+    let ring = smoothstep(0.03, 0.0, ((nx * nx + ny * ny).sqrt() - 0.36).abs());
+    let dot = smoothstep(0.14, 0.10, (nx * nx + ny * ny).sqrt());
+    rgb = mix3(rgb, [0.95, 0.98, 1.0], (ring * 0.65 + dot * 0.85).min(0.92));
+    [rgb[0], rgb[1], rgb[2], outer_a]
 }
 
 fn finder_sample(nx: f32, ny: f32) -> [f32; 4] {
@@ -180,56 +209,96 @@ fn terminal_sample(nx: f32, ny: f32) -> [f32; 4] {
     [rgb[0], rgb[1], rgb[2], outer_a]
 }
 
+fn recycle_papers_sample(nx: f32, ny: f32, top_y: f32) -> [f32; 4] {
+    if ny > top_y + 0.08 {
+        return [0.0; 4];
+    }
+    let d1 = sd_rot_box([nx, ny], [-0.19, top_y - 0.05], -0.34, [0.15, 0.18], 0.035);
+    let d2 = sd_rot_box([nx, ny], [0.16, top_y - 0.04], 0.30, [0.15, 0.17], 0.035);
+    let d3 = sd_rot_box([nx, ny], [0.01, top_y - 0.10], 0.07, [0.16, 0.20], 0.035);
+
+    let mut rgb = [0.0_f32; 3];
+    let mut alpha = 0.0_f32;
+    for (d, bright) in [(d1, 0.91), (d2, 0.94), (d3, 1.0)] {
+        let mask = smoothstep(0.015, -0.015, d);
+        if mask > 0.001 {
+            let shade = bright - ((ny - (top_y - 0.24)) * 0.35).clamp(0.0, 0.18);
+            let edge = smoothstep(-0.025, 0.0, d) * 0.14;
+            let col = [
+                (0.95 * shade - edge).clamp(0.0, 1.0),
+                (0.97 * shade - edge * 0.6).clamp(0.0, 1.0),
+                (1.00 * shade).clamp(0.0, 1.0),
+            ];
+            rgb = mix3(rgb, col, mask);
+            alpha = alpha + mask * (1.0 - alpha);
+        }
+    }
+    [rgb[0], rgb[1], rgb[2], alpha]
+}
+
 fn recycle_bin_sample(nx: f32, ny: f32, full: bool) -> [f32; 4] {
     let top_y = -0.52_f32;
-    let bot_y = 0.74_f32;
+    let bot_y = 0.72_f32;
     let vt = ((ny - top_y) / (bot_y - top_y)).clamp(0.0, 1.0);
-    let half_w = 0.56 - vt * 0.15;
-
-    let rim_d = ((nx / 0.56).powi(2) + ((ny - top_y) / 0.13).powi(2)).sqrt() - 1.0;
-    let rim_ring = (rim_d * 0.35).abs() - 0.022;
+    let half_w = 0.60 - vt * 0.17;
+    let d_bowl = ((nx / 0.60).powi(2) + ((ny - top_y) / 0.145).powi(2)).sqrt() - 1.0;
 
     let mut rgb = [0.0_f32; 3];
     let mut alpha = 0.0_f32;
 
-    if full && ny > -0.78 && ny < top_y + 0.06 && nx.abs() < 0.46 {
-        let p1 = ((nx + 0.16) / 0.22).powi(2) + ((ny + 0.54) / 0.19).powi(2);
-        let p2 = ((nx - 0.15) / 0.24).powi(2) + ((ny + 0.52) / 0.21).powi(2);
-        let paper_mask = smoothstep(1.06, 0.88, p1.min(p2));
-        if paper_mask > 0.001 {
-            let shade = 0.88 + 0.12 * (nx * 9.0 + ny * 7.0).sin();
-            rgb = [0.95 * shade, 0.97 * shade, 1.0];
-            alpha = paper_mask;
+    let well_a = smoothstep(0.015, -0.015, d_bowl * 0.24);
+    if well_a > 0.001 {
+        let t_depth = ((ny - (top_y - 0.14)) / 0.29).clamp(0.0, 1.0);
+        rgb = mix3([0.15, 0.18, 0.24], [0.34, 0.40, 0.49], t_depth);
+        alpha = well_a;
+    }
+
+    if full {
+        let paper = recycle_papers_sample(nx, ny, top_y);
+        if paper[3] > 0.001 {
+            rgb = mix3(rgb, [paper[0], paper[1], paper[2]], paper[3]);
+            alpha = alpha.max(paper[3]);
         }
     }
 
-    if ny >= top_y && ny <= bot_y + 0.07 {
-        let bot_arc = ((nx / 0.41).powi(2) + ((ny - bot_y) / 0.065).powi(2)).sqrt();
-        let in_body = (nx.abs() <= half_w) && (ny <= bot_y || bot_arc <= 1.0);
-        if in_body {
-            let edge_a = smoothstep(half_w + 0.025, half_w - 0.02, nx.abs());
-            let spec = (1.0 - ((nx + 0.24) * 3.0).abs()).clamp(0.0, 1.0) * 0.30;
-            let gx = (nx * 24.0 + ny * 18.0).sin();
-            let gy = (nx * 24.0 - ny * 18.0).sin();
-            let mesh = ((gx * gy).abs() > 0.55) as i32 as f32 * 0.12;
-            let body_col = mix3([0.52, 0.59, 0.69], [0.85, 0.90, 0.96], spec + mesh);
-            let body_a = (0.76 * edge_a).max(0.0);
-            rgb = mix3(rgb, body_col, body_a);
-            alpha = alpha.max(body_a);
+    let front_rim_wall = ny >= top_y - 0.01;
+    let bot_ellipse = ((nx / 0.43).powi(2) + ((ny - bot_y) / 0.078).powi(2)).sqrt();
+    if ny >= top_y - 0.02 && ny <= bot_y + 0.09 {
+        let side_d = nx.abs() - half_w;
+        let in_bot = if ny > bot_y {
+            (bot_ellipse - 1.0) * 0.24
+        } else {
+            -1.0
+        };
+        let body_sdf = side_d.max(in_bot).max(top_y - ny);
+        let top_cut = if front_rim_wall { 1.0 } else { 0.0 };
+        let body_a = smoothstep(0.016, -0.016, body_sdf) * top_cut;
+        if body_a > 0.001 {
+            let xn = (nx / half_w).clamp(-1.0, 1.0);
+            let cyl = (1.0 - (xn + 0.30).powi(2) * 0.52).clamp(0.32, 1.0);
+            let flutes = 0.055 * (xn * std::f32::consts::PI * 9.0).cos();
+            let lip_ao = smoothstep(top_y + 0.12, top_y, ny) * 0.16;
+            let foot_ring = smoothstep(0.05, 0.0, (vt - 0.94).abs()) * 0.10;
+            let base = mix3(
+                [0.52, 0.57, 0.65],
+                [0.95, 0.97, 0.99],
+                cyl + flutes - lip_ao + foot_ring,
+            );
+            let bounce = smoothstep(0.75, 0.98, xn) * 0.14;
+            let shaded = mix3(base, [0.98, 0.99, 1.0], bounce);
+            rgb = mix3(rgb, shaded, body_a);
+            alpha = alpha.max(body_a * 0.96);
         }
     }
 
-    let rim_a = smoothstep(0.015, -0.015, rim_ring);
+    let rim_ring = (d_bowl * 0.28).abs() - 0.022;
+    let rim_a = smoothstep(0.014, -0.014, rim_ring);
     if rim_a > 0.001 {
-        let rim_col = mix3(
-            [0.92, 0.95, 0.99],
-            [0.60, 0.67, 0.77],
-            (ny - top_y + 0.13) / 0.26,
-        );
+        let rt = ((ny - (top_y - 0.145)) / 0.29).clamp(0.0, 1.0);
+        let rim_col = mix3([1.0, 1.0, 1.0], [0.66, 0.72, 0.80], rt);
         rgb = mix3(rgb, rim_col, rim_a);
         alpha = alpha.max(rim_a);
     }
-
     [rgb[0], rgb[1], rgb[2], alpha]
 }
 

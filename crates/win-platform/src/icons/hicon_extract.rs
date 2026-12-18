@@ -1,18 +1,68 @@
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteDC, DeleteObject, SelectObject,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetObjectW, HGDIOBJ, SelectObject,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DI_NORMAL, DrawIconEx, GetIconInfo, HICON, ICONINFO,
+};
 
 use crate::icons::ExtractedIconRgba;
+
+fn detect_icon_size(hicon: HICON, fallback: u32) -> i32 {
+    let mut info = ICONINFO::default();
+    // SAFETY: Querying icon bitmap handles and releasing them immediately after inspecting BITMAP.
+    let ok = unsafe { GetIconInfo(hicon, &raw mut info).is_ok() };
+    if !ok {
+        return fallback.clamp(16, 64) as i32;
+    }
+    let mut bmp = BITMAP::default();
+    let sz = if !info.hbmColor.is_invalid() {
+        let got = unsafe {
+            GetObjectW(
+                HGDIOBJ(info.hbmColor.0),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&raw mut bmp).cast()),
+            )
+        };
+        if got > 0 {
+            bmp.bmWidth.max(bmp.bmHeight.abs())
+        } else {
+            fallback as i32
+        }
+    } else if !info.hbmMask.is_invalid() {
+        let got = unsafe {
+            GetObjectW(
+                HGDIOBJ(info.hbmMask.0),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&raw mut bmp).cast()),
+            )
+        };
+        if got > 0 {
+            bmp.bmWidth.max((bmp.bmHeight.abs() / 2).max(16))
+        } else {
+            fallback as i32
+        }
+    } else {
+        fallback as i32
+    };
+    unsafe {
+        if !info.hbmColor.is_invalid() {
+            let _ = DeleteObject(info.hbmColor);
+        }
+        if !info.hbmMask.is_invalid() {
+            let _ = DeleteObject(info.hbmMask);
+        }
+    }
+    sz.clamp(16, 64)
+}
 
 #[must_use]
 pub fn extract_hicon_rgba(hicon_raw: isize, target_size: u32) -> Option<ExtractedIconRgba> {
     if hicon_raw == 0 {
         return None;
     }
-    let sz = target_size.clamp(16, 128) as i32;
     let hicon = HICON(hicon_raw as *mut core::ffi::c_void);
+    let sz = detect_icon_size(hicon, target_size);
 
     // SAFETY: Creating a temporary top-down 32-bit DIB section, drawing HICON via DrawIconEx,
     // reading pixels safely, and freeing both HBITMAP and HDC before returning.

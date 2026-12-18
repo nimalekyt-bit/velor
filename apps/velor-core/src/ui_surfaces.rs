@@ -74,7 +74,7 @@ pub fn init_render_context(
         render_engine,
         overlay,
         capture,
-        icon_cache: IconGpuCache::new(128),
+        icon_cache: IconGpuCache::new(256),
         scheduler: RenderScheduler::new(monitor.refresh_hz),
         use_capture,
     })

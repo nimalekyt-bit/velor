@@ -7,7 +7,8 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SA
 
 pub struct IconGpuCache {
     max_entries: usize,
-    entries: HashMap<String, ID3D11ShaderResourceView>,
+    access_tick: u64,
+    entries: HashMap<String, (ID3D11ShaderResourceView, u64)>,
 }
 
 impl IconGpuCache {
@@ -15,6 +16,7 @@ impl IconGpuCache {
     pub fn new(max_entries: usize) -> Self {
         Self {
             max_entries: max_entries.max(32),
+            access_tick: 0,
             entries: HashMap::new(),
         }
     }
@@ -27,21 +29,53 @@ impl IconGpuCache {
         height: u32,
         rgba: &[u8],
     ) -> Option<&ID3D11ShaderResourceView> {
-        if !self.entries.contains_key(key) {
-            if self.entries.len() >= self.max_entries
-                && let Some(evict_key) = self.entries.keys().next().cloned()
-            {
-                self.entries.remove(&evict_key);
-            }
-            let srv = upload_rgba_srv(device, width, height, rgba)?;
-            self.entries.insert(key.to_owned(), srv);
+        self.access_tick = self.access_tick.wrapping_add(1);
+        let tick = self.access_tick;
+        if let Some((_, last_used)) = self.entries.get_mut(key) {
+            *last_used = tick;
+            return self.entries.get(key).map(|(srv, _)| srv);
         }
-        self.entries.get(key)
+        self.evict_if_full();
+        let srv = upload_rgba_srv(device, width, height, rgba)?;
+        self.entries.insert(key.to_owned(), (srv, tick));
+        self.entries.get(key).map(|(s, _)| s)
+    }
+
+    pub fn insert_or_replace(
+        &mut self,
+        device: &ID3D11Device,
+        key: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Option<&ID3D11ShaderResourceView> {
+        self.access_tick = self.access_tick.wrapping_add(1);
+        let tick = self.access_tick;
+        if !self.entries.contains_key(key) {
+            self.evict_if_full();
+        }
+        let srv = upload_rgba_srv(device, width, height, rgba)?;
+        self.entries.insert(key.to_owned(), (srv, tick));
+        self.entries.get(key).map(|(s, _)| s)
+    }
+
+    fn evict_if_full(&mut self) {
+        if self.entries.len() < self.max_entries {
+            return;
+        }
+        if let Some(lru_key) = self
+            .entries
+            .iter()
+            .min_by_key(|(_, (_, tick))| *tick)
+            .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&lru_key);
+        }
     }
 
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&ID3D11ShaderResourceView> {
-        self.entries.get(key)
+        self.entries.get(key).map(|(srv, _)| srv)
     }
 
     #[must_use]
