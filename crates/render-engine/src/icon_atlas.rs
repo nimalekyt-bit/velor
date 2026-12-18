@@ -87,6 +87,42 @@ impl IconGpuCache {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+fn build_mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut levels = vec![(width, height, rgba.to_vec())];
+    let (mut cur_w, mut cur_h) = (width, height);
+    while cur_w > 1 || cur_h > 1 {
+        let next_w = (cur_w / 2).max(1);
+        let next_h = (cur_h / 2).max(1);
+        let prev = &levels[levels.len() - 1].2;
+        let mut next = vec![0_u8; (next_w * next_h * 4) as usize];
+        for y in 0..next_h {
+            let sy0 = (y * 2).min(cur_h - 1);
+            let sy1 = (sy0 + 1).min(cur_h - 1);
+            for x in 0..next_w {
+                let sx0 = (x * 2).min(cur_w - 1);
+                let sx1 = (sx0 + 1).min(cur_w - 1);
+                let pts = [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)];
+                let dst = ((y * next_w + x) * 4) as usize;
+                for c in 0..4 {
+                    let sum: u32 = pts
+                        .iter()
+                        .map(|&(px, py)| u32::from(prev[((py * cur_w + px) * 4) as usize + c]))
+                        .sum();
+                    next[dst + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        levels.push((next_w, next_h, next));
+        cur_w = next_w;
+        cur_h = next_h;
+    }
+    levels
 }
 
 fn upload_rgba_srv(
@@ -98,10 +134,11 @@ fn upload_rgba_srv(
     if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
         return None;
     }
+    let levels = build_mip_chain(width, height, &rgba[..(width * height * 4) as usize]);
     let desc = D3D11_TEXTURE2D_DESC {
         Width: width,
         Height: height,
-        MipLevels: 1,
+        MipLevels: levels.len() as u32,
         ArraySize: 1,
         Format: DXGI_FORMAT_R8G8B8A8_UNORM,
         SampleDesc: DXGI_SAMPLE_DESC {
@@ -112,16 +149,19 @@ fn upload_rgba_srv(
         BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
         ..Default::default()
     };
-    let init = D3D11_SUBRESOURCE_DATA {
-        pSysMem: rgba.as_ptr().cast(),
-        SysMemPitch: width * 4,
-        SysMemSlicePitch: 0,
-    };
+    let inits: Vec<D3D11_SUBRESOURCE_DATA> = levels
+        .iter()
+        .map(|(lw, _, data)| D3D11_SUBRESOURCE_DATA {
+            pSysMem: data.as_ptr().cast(),
+            SysMemPitch: lw * 4,
+            SysMemSlicePitch: 0,
+        })
+        .collect();
     let mut tex = None;
-    // SAFETY: Uploading immutable 2D RGBA icon texture and creating SRV.
+    // SAFETY: Uploading immutable mipmapped 2D RGBA icon texture and creating SRV.
     unsafe {
         device
-            .CreateTexture2D(&desc, Some(&init), Some(&mut tex))
+            .CreateTexture2D(&desc, Some(inits.as_ptr()), Some(&mut tex))
             .ok()?;
         let tex = tex?;
         let mut srv = None;
@@ -129,5 +169,20 @@ fn upload_rgba_srv(
             .CreateShaderResourceView(&tex, None, Some(&mut srv))
             .ok()?;
         srv
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_mip_chain;
+
+    #[test]
+    fn builds_full_mipmap_pyramid_down_to_1x1() {
+        let rgba = vec![200_u8; 16 * 16 * 4];
+        let chain = build_mip_chain(16, 16, &rgba);
+        assert_eq!(chain.len(), 5);
+        assert_eq!(chain[0].0, 16);
+        assert_eq!(chain[4].0, 1);
+        assert_eq!(chain[4].2[0], 200);
     }
 }

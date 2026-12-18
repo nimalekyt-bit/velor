@@ -10,6 +10,7 @@ pub const CONTENT_W: f32 = 528.0;
 pub enum ControlAction {
     SelectTheme(String),
     SelectWallpaper(String),
+    PickCustomWallpaper,
     RestoreOriginalWallpaper,
     SliderIconSize,
     SliderMag,
@@ -20,10 +21,13 @@ pub enum ControlAction {
     ToggleReplaceTaskbar,
     ToggleSmartAutoHide,
     ToggleScreenshotFriendly,
+    ToggleUniformIcons,
     ToggleGameGuard,
     ToggleOledCare,
     ToggleMultiMonitorBars,
+    ToggleAllMonitorWindows,
     ImportWindowsPins,
+    ExportDiagnosticBundle,
     SetLocale(String),
 }
 
@@ -255,9 +259,12 @@ pub fn push_segmented<T: Clone, F, M>(
     }
 }
 
-pub fn push_action_button(
+#[allow(clippy::too_many_arguments)]
+pub fn push_half_action_button(
     label: String,
+    x: f32,
     y: f32,
+    w: f32,
     action: ControlAction,
     p: ThemePalette<'_>,
     cmds: &mut Vec<OverlayDrawCmd>,
@@ -266,9 +273,9 @@ pub fn push_action_button(
     let s = p.s;
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
-            x: CONTENT_X * s,
+            x: x * s,
             y: y * s,
-            w: CONTENT_W * s,
+            w: w * s,
             h: 40.0 * s,
             radius: 10.0 * s,
             fill: [p.accent[0], p.accent[1], p.accent[2], 0.24 * p.alpha],
@@ -276,20 +283,20 @@ pub fn push_action_button(
         },
         OverlayDrawCmd::Text {
             text: label,
-            x: CONTENT_X * s,
+            x: x * s,
             y: y * s,
-            w: CONTENT_W * s,
+            w: w * s,
             h: 40.0 * s,
             color: p.fg,
-            size_px: 13.0 * s,
+            size_px: 12.2 * s,
             bold: true,
             align: OverlayTextAlign::Center,
         },
     ]);
     hits.push(ControlRegion {
-        x: CONTENT_X,
+        x,
         y,
-        w: CONTENT_W,
+        w,
         h: 40.0,
         action,
     });

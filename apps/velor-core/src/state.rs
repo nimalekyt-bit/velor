@@ -40,6 +40,7 @@ pub struct VelorAppState {
     pub config_dirty: bool,
     pub open_settings_requested: bool,
     pub backdrop_refresh_requested: bool,
+    pub icon_cache_dirty: bool,
     pub toggle_control_center_requested: bool,
     pub toggle_tray_requested: Option<i32>,
     pub tray_icon_count: usize,
@@ -68,7 +69,8 @@ impl VelorAppState {
             config_dirty = true;
         }
         let monitors = win_platform::display_topology::enumerate_monitors();
-        let running = win_platform::window_tracker::enumerate_real_windows();
+        let filter_bounds = primary_filter_bounds(&config, &monitors);
+        let running = win_platform::window_tracker::enumerate_real_windows_in_bounds(filter_bounds);
         let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
         let recycle_bin_title = i18n.text("tray-recycle-bin");
         let drop_hint_label = i18n.text("dock-drop-add");
@@ -111,6 +113,7 @@ impl VelorAppState {
             config_dirty,
             open_settings_requested: false,
             backdrop_refresh_requested: false,
+            icon_cache_dirty: false,
             toggle_control_center_requested: false,
             toggle_tray_requested: None,
             tray_icon_count: 0,
@@ -132,7 +135,8 @@ impl VelorAppState {
         if self.dragging_index.is_some() {
             return false;
         }
-        let running = win_platform::window_tracker::enumerate_real_windows();
+        let filter_bounds = primary_filter_bounds(&self.config, &self.monitors);
+        let running = win_platform::window_tracker::enumerate_real_windows_in_bounds(filter_bounds);
         let (mut merged, pinned_count) =
             merge_pinned_and_running(&self.config.pinned_apps, running);
         append_recycle_bin(&mut merged, &self.recycle_bin_title, self.recycle_bin_full);
@@ -439,4 +443,18 @@ impl VelorAppState {
     pub fn set_layout(&mut self, layout: LayoutMode) {
         self.config.layout = layout;
     }
+}
+
+fn primary_filter_bounds(
+    cfg: &VelorConfig,
+    monitors: &[MonitorInfo],
+) -> Option<core_types::PhysicalRect> {
+    if cfg.display.show_windows_all_monitors {
+        return None;
+    }
+    monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .or_else(|| monitors.first())
+        .map(|m| m.bounds)
 }

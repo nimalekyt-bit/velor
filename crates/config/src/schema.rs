@@ -127,6 +127,8 @@ pub struct VelorConfig {
     pub active_wallpaper: Option<String>,
     #[serde(default)]
     pub original_wallpaper: Option<String>,
+    #[serde(default)]
+    pub uniform_macos_icons: bool,
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
@@ -162,6 +164,7 @@ impl Default for VelorConfig {
             smart_autohide: true,
             active_wallpaper: None,
             original_wallpaper: None,
+            uniform_macos_icons: false,
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),

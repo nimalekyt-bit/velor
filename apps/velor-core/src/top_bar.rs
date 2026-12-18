@@ -2,7 +2,7 @@ use config::ThemeConfig;
 use core_types::{DockPosition, MaterialKind, MonitorInfo, PhysicalRect};
 use i18n::I18nService;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
-use render_engine::{DCompSurface, OverlayDrawCmd};
+use render_engine::{DCompSurface, GpuDevice, OverlayDrawCmd};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 use tray_widgets::audio_mixer::{AudioEndpointSnapshot, adjust_master_volume, read_master_audio};
@@ -22,7 +22,7 @@ use crate::glass_panel::{
 };
 use crate::state::VelorAppState;
 
-const BAR_HEIGHT_DIP: f32 = 30.0;
+const BAR_HEIGHT_DIP: f32 = 26.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopZone {
@@ -176,17 +176,17 @@ impl TopBarController {
             zones.push((TopZone::Battery, rx - 58.0, rx));
             rx -= 60.0;
         }
-        zones.push((TopZone::ControlCenter, rx - 28.0, rx));
-        rx -= 30.0;
-        zones.push((TopZone::Network, rx - 28.0, rx));
-        rx -= 30.0;
-        zones.push((TopZone::Volume, rx - 58.0, rx));
-        rx -= 60.0;
-        zones.push((TopZone::Keyboard, rx - 34.0, rx));
-        rx -= 36.0;
+        zones.push((TopZone::ControlCenter, rx - 26.0, rx));
+        rx -= 28.0;
+        zones.push((TopZone::Network, rx - 26.0, rx));
+        rx -= 28.0;
+        zones.push((TopZone::Volume, rx - 26.0, rx));
+        rx -= 28.0;
+        zones.push((TopZone::Keyboard, rx - 30.0, rx));
+        rx -= 32.0;
         zones.push((TopZone::Search, rx - 26.0, rx));
         rx -= 28.0;
-        let tray_w = if self.tray_count > 0 { 42.0 } else { 26.0 };
+        let tray_w = if self.tray_count > 0 { 36.0 } else { 24.0 };
         zones.push((TopZone::Tray, rx - tray_w, rx));
         self.zones = zones;
     }
@@ -330,6 +330,16 @@ impl TopBarController {
         }
     }
 
+    pub fn refresh_static_capture(&mut self, gpu: &GpuDevice, guard: &mut VelorAppState) {
+        if let Some(ref mut cap) = self.capture {
+            self.host.set_exclude_from_capture(true);
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            capture_static_roi(self.bounds, cap, gpu, guard);
+            self.host.set_exclude_from_capture(false);
+            self.needs_redraw = true;
+        }
+    }
+
     fn render(
         &self,
         time_sec: f32,
@@ -339,9 +349,9 @@ impl TopBarController {
     ) {
         let dark = theme.tint_color[0] < 0.45;
         let bar_tint = if dark {
-            [0.08, 0.10, 0.15, 0.72]
+            [0.06, 0.08, 0.13, 0.36]
         } else {
-            [0.92, 0.94, 0.98, 0.78]
+            [0.95, 0.96, 0.99, 0.50]
         };
         render_glass_panel(
             GlassPanelParams {
@@ -356,9 +366,9 @@ impl TopBarController {
                 squircle_power: 2.0,
                 refraction_ior: 1.02,
                 chromatic_aberration: 0.0,
-                specular_strength: 0.14,
+                specular_strength: 0.10,
                 tint_color: bar_tint,
-                rim_color: [1.0, 1.0, 1.0, 0.16],
+                rim_color: [1.0, 1.0, 1.0, 0.08],
                 size_k: 1.0,
                 alpha: 1.0,
                 time_sec,

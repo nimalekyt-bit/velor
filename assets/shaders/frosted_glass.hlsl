@@ -43,16 +43,16 @@ float4 main(PSIn i) : SV_TARGET
 
     float3 rawBg = BlurredBg.Sample(LinearClamp, i.uv).rgb;
     float l = luminanceRec709(rawBg);
-    float3 bg = saturate(lerp(float3(l, l, l), rawBg, 1.22));
+    float3 bg = saturate(lerp(float3(l, l, l), rawBg, 1.36));
     float3 frostedLive = lerp(bg, TintColor.rgb, TintColor.a);
     float3 frosted = lerp(TintColor.rgb, frostedLive, hasLiveBg);
-    float grain = (ignNoise(px) - 0.5) * 0.020;
+    float grain = (ignNoise(px) - 0.5) * 0.014;
     frosted = saturate(frosted + grain) * DimFactor;
 
     float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
-    float topLight = saturate(-n2.y * 0.7 + 0.35);
-    float innerRim = smoothstep(-2.2, -0.35, d) * (1.0 - smoothstep(-0.35, 0.95, d));
-    float3 col = lerp(frosted, RimColor.rgb, innerRim * RimColor.a * (0.45 + 0.55 * topLight) * (0.6 + 0.4 * SpecularStrength));
+    float topLight = saturate(-n2.y * 0.78 + 0.25);
+    float innerRim = smoothstep(-1.45, -0.25, d) * (1.0 - smoothstep(-0.25, 0.70, d));
+    float3 col = lerp(frosted, RimColor.rgb, innerRim * RimColor.a * (0.28 + 0.72 * topLight) * (0.55 + 0.45 * SpecularStrength));
     col = saturate(applyDither(col, px));
 
     float bodyAlpha = lerp(saturate(TintColor.a + 0.18 + innerRim * 0.35), 1.0, hasLiveBg);

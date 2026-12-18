@@ -3,11 +3,11 @@ use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 use std::path::Path;
 use win_platform::wallpaper::{
     WALLPAPER_PRESETS, WallpaperPresetInfo, apply_wallpaper_path, generate_and_apply_preset,
-    query_current_wallpaper,
+    pick_custom_wallpaper_file, query_current_wallpaper,
 };
 
 use crate::settings_controls::{
-    CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_action_button,
+    CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_half_action_button,
     push_heading,
 };
 use crate::state::VelorAppState;
@@ -48,9 +48,21 @@ pub fn build_wallpapers_tab(
         });
     }
 
-    push_action_button(
-        i18n.text("wallpaper-restore"),
+    push_half_action_button(
+        i18n.text("wallpaper-pick-custom"),
+        CONTENT_X,
         444.0,
+        258.0,
+        ControlAction::PickCustomWallpaper,
+        p,
+        cmds,
+        hits,
+    );
+    push_half_action_button(
+        i18n.text("wallpaper-restore"),
+        CONTENT_X + 270.0,
+        444.0,
+        258.0,
         ControlAction::RestoreOriginalWallpaper,
         p,
         cmds,
@@ -151,13 +163,27 @@ fn push_wallpaper_thumb(
             border: [1.0, 1.0, 1.0, 0.24 * p.alpha],
         },
         OverlayDrawCmd::Arc {
-            cx: (px + 48.0) * s,
-            cy: (py + 52.0) * s,
-            r: 26.0 * s,
+            cx: (px + 42.0) * s,
+            cy: (py + 58.0) * s,
+            r: 34.0 * s,
             start_deg: -165.0,
-            sweep_deg: 135.0,
-            width: 3.2 * s,
+            sweep_deg: 130.0,
+            width: 3.4 * s,
             color: acc,
+        },
+        OverlayDrawCmd::Arc {
+            cx: (px + 56.0) * s,
+            cy: (py + 72.0) * s,
+            r: 38.0 * s,
+            start_deg: -160.0,
+            sweep_deg: 118.0,
+            width: 2.8 * s,
+            color: [
+                preset.bot_rgb[0],
+                preset.bot_rgb[1],
+                preset.bot_rgb[2],
+                0.78 * p.alpha,
+            ],
         },
         OverlayDrawCmd::Circle {
             cx: (px + 78.0) * s,
@@ -167,7 +193,7 @@ fn push_wallpaper_thumb(
                 preset.mid_rgb[0],
                 preset.mid_rgb[1],
                 preset.mid_rgb[2],
-                0.55 * p.alpha,
+                0.60 * p.alpha,
             ],
         },
     ]);
@@ -194,6 +220,22 @@ pub fn apply_wallpaper_preset(id: &str, guard: &mut VelorAppState) {
         return;
     }
     guard.config.active_wallpaper = Some(id.to_owned());
+    guard.config_dirty = true;
+    guard.backdrop_refresh_requested = true;
+}
+
+pub fn pick_and_apply_custom_wallpaper(guard: &mut VelorAppState) {
+    let Some(path) = pick_custom_wallpaper_file() else {
+        return;
+    };
+    if guard.config.original_wallpaper.is_none() {
+        guard.config.original_wallpaper = query_current_wallpaper();
+    }
+    if let Err(err) = apply_wallpaper_path(&path) {
+        tracing::warn!(%err, "failed to apply custom wallpaper");
+        return;
+    }
+    guard.config.active_wallpaper = Some("custom".to_owned());
     guard.config_dirty = true;
     guard.backdrop_refresh_requested = true;
 }

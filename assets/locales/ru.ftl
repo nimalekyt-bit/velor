@@ -123,4 +123,10 @@ wallpaper-obsidian-glass = Obsidian Стекло
 settings-multi-monitor = Верхняя панель на всех мониторах
 preview-close-window = Закрыть
 preview-minimized = Свёрнуто
+wallpaper-pick-custom = Выбрать свои обои...
+menu-hide-desktop-icons = Скрыть значки рабочего стола
+settings-uniform-icons = Единая форма иконок macOS (Squircle)
+settings-all-monitor-windows = Показывать окна всех мониторов
+settings-export-diagnostics = Экспорт диагностики (.zip)
+
 

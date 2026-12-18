@@ -6,7 +6,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsWindowVisible, SPI_GETWORKAREA, SPI_SETWORKAREA, SPIF_SENDCHANGE,
-    SystemParametersInfoW,
+    SPIF_UPDATEINIFILE, SystemParametersInfoW,
 };
 
 use crate::display_topology::enumerate_monitors;
@@ -106,7 +106,7 @@ pub fn set_primary_work_area(rect: PhysicalRect) -> bool {
             SPI_SETWORKAREA,
             0,
             Some((&raw mut rc).cast()),
-            SPIF_SENDCHANGE,
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
         .is_ok()
     }

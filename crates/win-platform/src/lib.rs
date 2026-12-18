@@ -1,5 +1,6 @@
 pub mod appbar;
 pub mod context_menu;
+pub mod desktop_icons;
 pub mod desktop_snapshot;
 pub mod display_topology;
 pub mod dpi;

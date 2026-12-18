@@ -37,12 +37,31 @@ fn collect_raw_windows() -> Vec<(HWND, String, String, bool)> {
 
 #[must_use]
 pub fn enumerate_real_windows() -> Vec<AppItem> {
+    enumerate_real_windows_in_bounds(None)
+}
+
+#[must_use]
+pub fn enumerate_real_windows_in_bounds(filter_bounds: Option<PhysicalRect>) -> Vec<AppItem> {
     let raw_windows = collect_raw_windows();
 
     let fg = unsafe { GetForegroundWindow() };
     let mut grouped: BTreeMap<String, AppItem> = BTreeMap::new();
 
     for (hwnd, title, exe_path, is_minimized) in raw_windows {
+        if let Some(mon_rect) = filter_bounds {
+            let mut wr = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut wr).is_ok() } {
+                let cx = (wr.left + wr.right) / 2;
+                let cy = (wr.top + wr.bottom) / 2;
+                if cx < mon_rect.left
+                    || cx > mon_rect.right
+                    || cy < mon_rect.top
+                    || cy > mon_rect.bottom
+                {
+                    continue;
+                }
+            }
+        }
         let key = exe_path.to_lowercase();
         let state = if hwnd == fg {
             WindowState::Focused

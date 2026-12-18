@@ -114,6 +114,12 @@ pub fn build_view_popup_items(i18n: &I18nService, guard: &VelorAppState) -> Vec<
     }
     items.push(PopupItem::Separator);
     items.push(act(
+        PopupAction::ToggleDesktopIcons,
+        i18n.text("menu-hide-desktop-icons"),
+        "",
+        !win_platform::desktop_icons::are_desktop_icons_visible(),
+    ));
+    items.push(act(
         PopupAction::OpenSettings,
         i18n.text("menu-settings"),
         "⌘,",
@@ -330,6 +336,9 @@ pub fn apply_popup_action(
             guard.config.layout = layout;
             guard.island_width_spring = physics::Spring::new(0.0);
             guard.config_dirty = true;
+        }
+        PopupAction::ToggleDesktopIcons => {
+            let _ = win_platform::desktop_icons::toggle_desktop_icons();
         }
         PopupAction::ToggleTray => guard.toggle_tray_requested = Some(-1),
         PopupAction::ExitApp => return true,

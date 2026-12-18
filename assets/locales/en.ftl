@@ -122,4 +122,10 @@ wallpaper-obsidian-glass = Obsidian Glass
 settings-multi-monitor = Menu bar on all monitors
 preview-close-window = Close
 preview-minimized = Minimized
+wallpaper-pick-custom = Choose Image...
+menu-hide-desktop-icons = Hide Desktop Icons
+settings-uniform-icons = Uniform macOS icon shape (Squircle)
+settings-all-monitor-windows = Show windows from all monitors
+settings-export-diagnostics = Export Diagnostics (.zip)
+
 

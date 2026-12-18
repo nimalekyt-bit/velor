@@ -6,11 +6,12 @@ use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 use crate::ipc_handler::load_active_theme;
 use crate::settings_controls::{
-    CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_action_button,
+    CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_half_action_button,
     push_heading, push_segmented, push_slider, push_theme_preview_card, push_toggle,
 };
 use crate::settings_wallpapers::{
-    apply_wallpaper_preset, build_wallpapers_tab, restore_original_wallpaper,
+    apply_wallpaper_preset, build_wallpapers_tab, pick_and_apply_custom_wallpaper,
+    restore_original_wallpaper,
 };
 use crate::state::VelorAppState;
 
@@ -56,6 +57,15 @@ fn build_appearance_tab(
             action: ControlAction::SelectTheme((*id).to_owned()),
         });
     }
+    push_toggle(
+        i18n.text("settings-uniform-icons"),
+        guard.config.uniform_macos_icons,
+        452.0,
+        ControlAction::ToggleUniformIcons,
+        p,
+        cmds,
+        hits,
+    );
 }
 
 fn build_dock_tab(
@@ -216,7 +226,7 @@ fn build_system_tab(
     push_toggle(
         i18n.text("cc-game-guard"),
         guard.config.game_guard.enabled,
-        64.0,
+        60.0,
         ControlAction::ToggleGameGuard,
         p,
         cmds,
@@ -225,7 +235,7 @@ fn build_system_tab(
     push_toggle(
         i18n.text("settings-oled-care"),
         guard.config.display.oled_care_enabled,
-        118.0,
+        112.0,
         ControlAction::ToggleOledCare,
         p,
         cmds,
@@ -234,8 +244,17 @@ fn build_system_tab(
     push_toggle(
         i18n.text("settings-multi-monitor"),
         guard.config.display.multi_monitor_bars,
-        172.0,
+        164.0,
         ControlAction::ToggleMultiMonitorBars,
+        p,
+        cmds,
+        hits,
+    );
+    push_toggle(
+        i18n.text("settings-all-monitor-windows"),
+        guard.config.display.show_windows_all_monitors,
+        216.0,
+        ControlAction::ToggleAllMonitorWindows,
         p,
         cmds,
         hits,
@@ -246,7 +265,7 @@ fn build_system_tab(
         ("Auto".to_owned(), "auto".to_owned()),
     ];
     push_segmented(
-        232.0,
+        270.0,
         &langs,
         |l| guard.config.locale == *l,
         ControlAction::SetLocale,
@@ -254,10 +273,22 @@ fn build_system_tab(
         cmds,
         hits,
     );
-    push_action_button(
+    push_half_action_button(
         i18n.text("settings-import-pins"),
-        282.0,
+        CONTENT_X,
+        316.0,
+        258.0,
         ControlAction::ImportWindowsPins,
+        p,
+        cmds,
+        hits,
+    );
+    push_half_action_button(
+        i18n.text("settings-export-diagnostics"),
+        CONTENT_X + 270.0,
+        316.0,
+        258.0,
+        ControlAction::ExportDiagnosticBundle,
         p,
         cmds,
         hits,
@@ -284,9 +315,9 @@ fn push_telemetry_card(
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: CONTENT_X * s,
-            y: 338.0 * s,
+            y: 368.0 * s,
             w: CONTENT_W * s,
-            h: 74.0 * s,
+            h: 72.0 * s,
             radius: 12.0 * s,
             fill: [1.0, 1.0, 1.0, 0.07 * p.alpha],
             border: [1.0, 1.0, 1.0, 0.14 * p.alpha],
@@ -294,7 +325,7 @@ fn push_telemetry_card(
         OverlayDrawCmd::Text {
             text: i18n.text("settings-telemetry"),
             x: (CONTENT_X + 16.0) * s,
-            y: 348.0 * s,
+            y: 378.0 * s,
             w: 320.0 * s,
             h: 20.0 * s,
             color: p.sub,
@@ -305,7 +336,7 @@ fn push_telemetry_card(
         OverlayDrawCmd::Text {
             text: stats_line,
             x: (CONTENT_X + 16.0) * s,
-            y: 376.0 * s,
+            y: 404.0 * s,
             w: (CONTENT_W - 32.0) * s,
             h: 24.0 * s,
             color: p.fg,
@@ -331,6 +362,7 @@ pub fn apply_control_action(
             *theme = load_active_theme(&guard.config, guard.safe_mode);
         }
         ControlAction::SelectWallpaper(id) => apply_wallpaper_preset(id, guard),
+        ControlAction::PickCustomWallpaper => pick_and_apply_custom_wallpaper(guard),
         ControlAction::RestoreOriginalWallpaper => restore_original_wallpaper(guard),
         ControlAction::SliderIconSize => guard.config.icon_size_dip = 36.0 + ratio * 32.0,
         ControlAction::SliderMag => guard.config.magnification_scale = 1.0 + ratio * 0.8,
@@ -359,6 +391,10 @@ pub fn apply_control_action(
         ControlAction::ToggleScreenshotFriendly => {
             guard.config.screenshot_friendly = !guard.config.screenshot_friendly;
         }
+        ControlAction::ToggleUniformIcons => {
+            guard.config.uniform_macos_icons = !guard.config.uniform_macos_icons;
+            guard.icon_cache_dirty = true;
+        }
         ControlAction::ToggleGameGuard => {
             guard.config.game_guard.enabled = !guard.config.game_guard.enabled;
         }
@@ -368,6 +404,12 @@ pub fn apply_control_action(
         ControlAction::ToggleMultiMonitorBars => {
             guard.config.display.multi_monitor_bars = !guard.config.display.multi_monitor_bars;
         }
+        ControlAction::ToggleAllMonitorWindows => {
+            guard.config.display.show_windows_all_monitors =
+                !guard.config.display.show_windows_all_monitors;
+            guard.refresh_apps();
+        }
+        ControlAction::ExportDiagnosticBundle => export_diagnostics_zip(guard),
         ControlAction::ImportWindowsPins => {
             let pins = win_platform::taskbar_pins::read_windows_taskbar_pins();
             for pin in pins {
@@ -393,4 +435,29 @@ pub fn apply_control_action(
         }
     }
     guard.config_dirty = true;
+}
+
+fn export_diagnostics_zip(guard: &VelorAppState) {
+    let paths = config::VelorPaths::discover();
+    let out_zip = paths.data_dir.join("velor_diagnostics.zip");
+    let snap = guard.perf_metrics(0);
+    let report = format!(
+        "Velor v{}\nOS: Windows\nMonitors: {}\nFPS: {:.1}\nRAM MB: {:.1}\nWindows: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        guard.monitors.len(),
+        snap.fps,
+        snap.handles.working_set_mb,
+        guard.apps.len()
+    );
+    if diagnostics::bundle_export::export_diagnostic_bundle(
+        &paths.logs_dir,
+        &paths.config_file(),
+        &guard.flight,
+        &report,
+        &out_zip,
+    )
+    .is_ok()
+    {
+        win_platform::window_tracker::open_file_location(&out_zip.to_string_lossy());
+    }
 }

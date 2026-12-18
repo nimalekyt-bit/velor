@@ -1,5 +1,32 @@
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
+pub fn push_velor_logo(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
+    cmds.extend([
+        OverlayDrawCmd::Line {
+            x1: cx - 5.2 * s,
+            y1: cy - 4.4 * s,
+            x2: cx - 0.4 * s,
+            y2: cy + 4.4 * s,
+            width: 2.15 * s,
+            color: fg,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx + 5.2 * s,
+            y1: cy - 4.4 * s,
+            x2: cx + 0.4 * s,
+            y2: cy + 4.4 * s,
+            width: 2.15 * s,
+            color: fg,
+        },
+        OverlayDrawCmd::Circle {
+            cx,
+            cy: cy - 4.8 * s,
+            r: 1.3 * s,
+            fill: fg,
+        },
+    ]);
+}
+
 pub fn push_wifi_icon(
     cx: f32,
     cy: f32,
@@ -13,31 +40,31 @@ pub fn push_wifi_icon(
     } else {
         [fg[0], fg[1], fg[2], fg[3] * 0.35]
     };
-    let origin_y = cy + 4.5 * s;
-    for r in [9.5_f32, 6.4, 3.3] {
+    let origin_y = cy + 4.2 * s;
+    for r in [8.4_f32, 5.5, 2.7] {
         cmds.push(OverlayDrawCmd::Arc {
             cx,
             cy: origin_y,
             r: r * s,
-            start_deg: -132.0,
-            sweep_deg: 84.0,
-            width: 1.55 * s,
+            start_deg: -134.0,
+            sweep_deg: 88.0,
+            width: 1.45 * s,
             color: col,
         });
     }
     cmds.push(OverlayDrawCmd::Circle {
         cx,
         cy: origin_y,
-        r: 1.35 * s,
+        r: 1.25 * s,
         fill: col,
     });
     if !connected {
         cmds.push(OverlayDrawCmd::Line {
-            x1: cx - 6.0 * s,
-            y1: cy + 5.0 * s,
-            x2: cx + 6.0 * s,
-            y2: cy - 5.0 * s,
-            width: 1.5 * s,
+            x1: cx - 5.5 * s,
+            y1: cy + 4.5 * s,
+            x2: cx + 5.5 * s,
+            y2: cy - 4.5 * s,
+            width: 1.45 * s,
             color: [0.96, 0.34, 0.34, fg[3]],
         });
     }
@@ -52,46 +79,48 @@ pub fn push_speaker_icon(
     fg: [f32; 4],
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
-    cmds.push(OverlayDrawCmd::RoundedPill {
-        x: cx - 6.5 * s,
-        y: cy - 2.6 * s,
-        w: 3.8 * s,
-        h: 5.2 * s,
-        radius: 1.2 * s,
-        fill: fg,
-        border: [0.0; 4],
-    });
-    cmds.push(OverlayDrawCmd::Line {
-        x1: cx - 3.0 * s,
-        y1: cy - 2.0 * s,
-        x2: cx - 0.3 * s,
-        y2: cy - 4.6 * s,
-        width: 2.0 * s,
-        color: fg,
-    });
-    cmds.push(OverlayDrawCmd::Line {
-        x1: cx - 3.0 * s,
-        y1: cy + 2.0 * s,
-        x2: cx - 0.3 * s,
-        y2: cy + 4.6 * s,
-        width: 2.0 * s,
-        color: fg,
-    });
-    cmds.push(OverlayDrawCmd::Line {
-        x1: cx - 0.3 * s,
-        y1: cy - 4.6 * s,
-        x2: cx - 0.3 * s,
-        y2: cy + 4.6 * s,
-        width: 2.0 * s,
-        color: fg,
-    });
+    cmds.extend([
+        OverlayDrawCmd::RoundedPill {
+            x: cx - 6.0 * s,
+            y: cy - 2.2 * s,
+            w: 3.4 * s,
+            h: 4.4 * s,
+            radius: 1.0 * s,
+            fill: fg,
+            border: [0.0; 4],
+        },
+        OverlayDrawCmd::Line {
+            x1: cx - 3.0 * s,
+            y1: cy - 1.8 * s,
+            x2: cx - 0.5 * s,
+            y2: cy - 4.2 * s,
+            width: 1.8 * s,
+            color: fg,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx - 3.0 * s,
+            y1: cy + 1.8 * s,
+            x2: cx - 0.5 * s,
+            y2: cy + 4.2 * s,
+            width: 1.8 * s,
+            color: fg,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx - 0.5 * s,
+            y1: cy - 4.2 * s,
+            x2: cx - 0.5 * s,
+            y2: cy + 4.2 * s,
+            width: 1.8 * s,
+            color: fg,
+        },
+    ]);
     if muted || volume < 0.02 {
         cmds.push(OverlayDrawCmd::Line {
-            x1: cx + 2.5 * s,
-            y1: cy - 3.5 * s,
-            x2: cx + 7.5 * s,
-            y2: cy + 3.5 * s,
-            width: 1.6 * s,
+            x1: cx + 2.2 * s,
+            y1: cy - 3.2 * s,
+            x2: cx + 6.8 * s,
+            y2: cy + 3.2 * s,
+            width: 1.5 * s,
             color: [0.96, 0.36, 0.36, fg[3]],
         });
     } else {
@@ -103,14 +132,14 @@ pub fn push_speaker_icon(
             1
         };
         for i in 0..waves {
-            let r = (3.4 + i as f32 * 2.5) * s;
+            let r = (3.0 + i as f32 * 2.2) * s;
             cmds.push(OverlayDrawCmd::Arc {
-                cx: cx - 0.2 * s,
+                cx: cx - 0.4 * s,
                 cy,
                 r,
                 start_deg: -42.0,
                 sweep_deg: 84.0,
-                width: 1.45 * s,
+                width: 1.35 * s,
                 color: fg,
             });
         }
@@ -140,33 +169,33 @@ pub fn push_search_icon(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<O
 pub fn push_cc_icon(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
-            x: cx - 7.5 * s,
-            y: cy - 5.5 * s,
-            w: 15.0 * s,
-            h: 4.8 * s,
-            radius: 2.4 * s,
+            x: cx - 6.8 * s,
+            y: cy - 4.8 * s,
+            w: 13.6 * s,
+            h: 4.2 * s,
+            radius: 2.1 * s,
             fill: [fg[0], fg[1], fg[2], fg[3] * 0.22],
-            border: [fg[0], fg[1], fg[2], fg[3] * 0.78],
+            border: [fg[0], fg[1], fg[2], fg[3] * 0.72],
         },
         OverlayDrawCmd::Circle {
-            cx: cx - 4.8 * s,
-            cy: cy - 3.1 * s,
-            r: 1.9 * s,
+            cx: cx - 4.4 * s,
+            cy: cy - 2.7 * s,
+            r: 1.65 * s,
             fill: fg,
         },
         OverlayDrawCmd::RoundedPill {
-            x: cx - 7.5 * s,
-            y: cy + 0.9 * s,
-            w: 15.0 * s,
-            h: 4.8 * s,
-            radius: 2.4 * s,
+            x: cx - 6.8 * s,
+            y: cy + 0.8 * s,
+            w: 13.6 * s,
+            h: 4.2 * s,
+            radius: 2.1 * s,
             fill: [fg[0], fg[1], fg[2], fg[3] * 0.22],
-            border: [fg[0], fg[1], fg[2], fg[3] * 0.78],
+            border: [fg[0], fg[1], fg[2], fg[3] * 0.72],
         },
         OverlayDrawCmd::Circle {
-            cx: cx + 4.8 * s,
-            cy: cy + 3.3 * s,
-            r: 1.9 * s,
+            cx: cx + 4.4 * s,
+            cy: cy + 2.9 * s,
+            r: 1.65 * s,
             fill: fg,
         },
     ]);

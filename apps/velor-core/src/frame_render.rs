@@ -8,7 +8,7 @@ use render_engine::{
     D2DOverlayRenderer, DCompSurface, GpuDevice, IndicatorDrawItem, MaterialFrameParams,
     MaterialUniforms, PanelRenderEngine, RenderFrameRequest, RenderScheduler,
 };
-use win_platform::icons::extract_app_icon;
+use win_platform::icons::extract_app_icon_styled;
 
 use crate::state::VelorAppState;
 
@@ -62,6 +62,10 @@ pub fn render_single_frame(
     guard: &mut VelorAppState,
     rctx: &mut RenderContext,
 ) {
+    if guard.icon_cache_dirty {
+        guard.icon_cache_dirty = false;
+        rctx.icon_cache.clear();
+    }
     let scale = mon.scale_factor().factor();
     let slide = compute_slide_px(cur_frame, scale, guard);
     let (draw_icons, indicators, hovered_tip) =
@@ -207,7 +211,7 @@ fn collect_draw_items(
         let Some(app) = guard.apps.get(idx) else {
             continue;
         };
-        ensure_icon_uploaded(&app.exe_path, rctx);
+        ensure_icon_uploaded(&app.exe_path, guard.config.uniform_macos_icons, rctx);
         let (x_dip, y_dip, sz_dip, smooth_axis) =
             compute_icon_geometry(idx, item.rect, item.scale, base, island, guard);
         if guard.dragging_index == Some(idx)
@@ -269,9 +273,9 @@ fn collect_draw_items(
     (draw_icons, indicators, hovered_tip)
 }
 
-fn ensure_icon_uploaded(exe_path: &str, rctx: &mut RenderContext) {
+fn ensure_icon_uploaded(exe_path: &str, uniform_squircle: bool, rctx: &mut RenderContext) {
     if rctx.icon_cache.get(exe_path).is_none()
-        && let Some(extracted) = extract_app_icon(exe_path, 128)
+        && let Some(extracted) = extract_app_icon_styled(exe_path, 128, uniform_squircle)
     {
         let _ = rctx.icon_cache.get_or_upload(
             &rctx.gpu.device,
@@ -294,13 +298,13 @@ fn build_app_indicator(
 ) -> IndicatorDrawItem {
     let focused = app.state == WindowState::Focused;
     let len = if focused {
-        16.0
+        13.0
     } else if app.window_count > 1 {
-        9.0
+        8.5
     } else {
-        5.0
+        4.2
     } * scale;
-    let thick = 3.5 * scale;
+    let thick = 3.2 * scale;
     let rel_axis = (smooth_axis
         - if matches!(pos, DockPosition::Bottom | DockPosition::Top) {
             sb.x
@@ -312,7 +316,7 @@ fn build_app_indicator(
         DockPosition::Bottom => (
             [
                 rel_axis - len * 0.5,
-                (island.y + island.height - 8.5 - sb.y) * scale,
+                (island.y + island.height - 9.2 - sb.y) * scale,
             ],
             [len, thick],
         ),

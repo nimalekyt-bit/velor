@@ -8,6 +8,16 @@ pub fn polish_macos_icon(
     extracted: Option<ExtractedIconRgba>,
     size: u32,
 ) -> Option<ExtractedIconRgba> {
+    polish_macos_icon_styled(exe_path, extracted, size, false)
+}
+
+#[must_use]
+pub fn polish_macos_icon_styled(
+    exe_path: &str,
+    extracted: Option<ExtractedIconRgba>,
+    size: u32,
+    uniform_squircle: bool,
+) -> Option<ExtractedIconRgba> {
     let sz = size.clamp(64, 256);
     if exe_path == "velor:recycle_bin_empty" {
         return Some(render_supersampled(sz, |nx, ny| {
@@ -32,7 +42,14 @@ pub fn polish_macos_icon(
         }
         _ => Some(
             extracted
-                .map(apply_subtle_gloss)
+                .map(|raw| {
+                    let shaped = if uniform_squircle && !has_squircle_corners(&raw) {
+                        wrap_in_macos_squircle(raw, sz)
+                    } else {
+                        raw
+                    };
+                    apply_subtle_gloss(shaped)
+                })
                 .unwrap_or_else(|| render_supersampled(sz, generic_app_sample)),
         ),
     }
@@ -138,36 +155,36 @@ fn finder_sample(nx: f32, ny: f32) -> [f32; 4] {
     }
 
     let t = ((ny + 0.88) / 1.76).clamp(0.0, 1.0);
-    let seam_x = 0.02 + 0.11 * (-((ny - 0.02) / 0.28).powi(2)).exp() - 0.08 * ny;
-    let side = smoothstep(seam_x - 0.014, seam_x + 0.014, nx);
+    let seam_x = 0.01 + 0.095 * (-((ny + 0.02) / 0.30).powi(2)).exp() - 0.065 * ny;
+    let side = smoothstep(seam_x - 0.012, seam_x + 0.012, nx);
 
-    let blue = mix3([0.27, 0.81, 1.00], [0.07, 0.45, 0.96], t);
-    let silver = mix3([0.97, 0.98, 1.00], [0.80, 0.87, 0.96], t);
+    let blue = mix3([0.24, 0.78, 1.00], [0.06, 0.44, 0.96], t);
+    let silver = mix3([0.97, 0.98, 1.00], [0.83, 0.89, 0.97], t);
     let mut rgb = mix3(blue, silver, side);
 
     if nx > seam_x {
-        let crease = (-((nx - seam_x) * 14.0).abs()).exp() * 0.22;
+        let crease = (-((nx - seam_x) * 16.0).abs()).exp() * 0.16;
         rgb = mix3(rgb, [0.06, 0.15, 0.34], crease);
     }
 
-    let eye_l = sd_segment(nx, ny, -0.35, -0.25, -0.35, -0.10) - 0.050;
-    let eye_r = sd_segment(nx, ny, 0.35, -0.25, 0.35, -0.10) - 0.050;
-    let eyes = smoothstep(0.012, -0.012, eye_l.min(eye_r));
+    let eye_l = sd_segment(nx, ny, -0.34, -0.23, -0.34, -0.11) - 0.042;
+    let eye_r = sd_segment(nx, ny, 0.34, -0.23, 0.34, -0.11) - 0.042;
+    let eyes = smoothstep(0.011, -0.011, eye_l.min(eye_r));
 
-    let smile_cy = -0.06_f32;
-    let smile_r = 0.43_f32;
+    let smile_cy = -0.05_f32;
+    let smile_r = 0.41_f32;
     let d_arc = if ny >= 0.12 {
         (((nx * nx + (ny - smile_cy).powi(2)).sqrt()) - smile_r).abs()
     } else {
         let ex = (smile_r * smile_r - (0.12 - smile_cy).powi(2)).sqrt();
         ((nx.abs() - ex).powi(2) + (ny - 0.12).powi(2)).sqrt()
     };
-    let smile = smoothstep(0.044, 0.022, d_arc);
-    rgb = mix3(rgb, [0.09, 0.18, 0.33], eyes.max(smile) * 0.94);
+    let smile = smoothstep(0.036, 0.016, d_arc);
+    rgb = mix3(rgb, [0.10, 0.18, 0.32], eyes.max(smile) * 0.92);
 
-    let sheen = (1.0 - smoothstep(-0.88, -0.10, ny)) * 0.13;
-    let rim = smoothstep(-0.04, 0.0, body_d) * 0.20;
-    rgb = mix3(rgb, [1.0, 1.0, 1.0], (sheen + rim).min(0.32));
+    let sheen = (1.0 - smoothstep(-0.88, -0.15, ny)) * 0.10;
+    let rim = smoothstep(-0.025, 0.0, body_d) * 0.12;
+    rgb = mix3(rgb, [1.0, 1.0, 1.0], (sheen + rim).min(0.22));
     [rgb[0], rgb[1], rgb[2], outer_a]
 }
 
@@ -178,34 +195,29 @@ fn terminal_sample(nx: f32, ny: f32) -> [f32; 4] {
         return [0.0; 4];
     }
 
+    // Sleek dark titanium macOS Terminal bezel without harsh white halo.
     let t = ((ny + 0.88) / 1.76).clamp(0.0, 1.0);
-    let frame_rgb = mix3([0.92, 0.94, 0.97], [0.64, 0.68, 0.74], t);
-    let bezel_edge = smoothstep(-0.035, 0.0, outer_d) * 0.24;
-    let mut rgb = mix3(frame_rgb, [0.36, 0.39, 0.45], bezel_edge);
+    let frame_rgb = mix3([0.34, 0.37, 0.43], [0.16, 0.18, 0.22], t);
+    let top_rim = smoothstep(-0.025, 0.0, outer_d) * ((0.5 - ny * 0.5).clamp(0.0, 1.0)) * 0.18;
+    let mut rgb = mix3(frame_rgb, [0.68, 0.72, 0.80], top_rim);
 
-    let inner_d = squircle_sdf(nx, ny, 0.76);
+    let inner_d = squircle_sdf(nx, ny, 0.79);
     let inner_mask = smoothstep(0.014, -0.014, inner_d);
-    let screen = mix3([0.14, 0.16, 0.20], [0.06, 0.07, 0.09], t);
-    let inner_rim = smoothstep(-0.03, 0.0, inner_d) * 0.35;
+    let screen = mix3([0.11, 0.12, 0.16], [0.05, 0.06, 0.08], t);
+    let inner_rim = smoothstep(-0.025, 0.0, inner_d) * 0.28;
     let screen_shaded = mix3(screen, [0.02, 0.02, 0.03], inner_rim);
     rgb = mix3(rgb, screen_shaded, inner_mask);
 
-    let gloss = ((0.35 - (nx + ny) * 0.45).clamp(0.0, 1.0)) * 0.07 * inner_mask;
+    let gloss = ((0.30 - (nx + ny) * 0.42).clamp(0.0, 1.0)) * 0.05 * inner_mask;
     rgb = mix3(rgb, [1.0, 1.0, 1.0], gloss);
 
-    let d_top = sd_segment(nx, ny, -0.45, -0.27, -0.17, -0.08);
-    let d_bot = sd_segment(nx, ny, -0.17, -0.08, -0.45, 0.11);
-    let d_bar = sd_segment(nx, ny, -0.06, 0.15, 0.24, 0.15);
+    let d_top = sd_segment(nx, ny, -0.43, -0.25, -0.17, -0.07);
+    let d_bot = sd_segment(nx, ny, -0.17, -0.07, -0.43, 0.11);
+    let d_bar = sd_segment(nx, ny, -0.06, 0.15, 0.22, 0.15);
     let d_glyph = d_top.min(d_bot).min(d_bar);
 
-    let shadow_d = sd_segment(nx, ny - 0.03, -0.45, -0.27, -0.17, -0.08)
-        .min(sd_segment(nx, ny - 0.03, -0.17, -0.08, -0.45, 0.11))
-        .min(sd_segment(nx, ny - 0.03, -0.06, 0.15, 0.24, 0.15));
-    let glyph_shadow = smoothstep(0.075, 0.035, shadow_d) * 0.45;
-    let glyph_fill = smoothstep(0.056, 0.036, d_glyph);
-
-    rgb = mix3(rgb, [0.0, 0.0, 0.0], glyph_shadow);
-    rgb = mix3(rgb, [0.95, 0.96, 0.98], glyph_fill);
+    let glyph_fill = smoothstep(0.052, 0.034, d_glyph);
+    rgb = mix3(rgb, [0.94, 0.96, 0.99], glyph_fill);
     [rgb[0], rgb[1], rgb[2], outer_a]
 }
 
@@ -300,6 +312,85 @@ fn recycle_bin_sample(nx: f32, ny: f32, full: bool) -> [f32; 4] {
         alpha = alpha.max(rim_a);
     }
     [rgb[0], rgb[1], rgb[2], alpha]
+}
+
+fn has_squircle_corners(icon: &ExtractedIconRgba) -> bool {
+    let w = icon.width as usize;
+    let h = icon.height as usize;
+    if w < 16 || h < 16 {
+        return false;
+    }
+    let pts = [
+        (w / 5, h / 5),
+        (w * 4 / 5, h / 5),
+        (w / 5, h * 4 / 5),
+        (w * 4 / 5, h * 4 / 5),
+    ];
+    let filled = pts
+        .iter()
+        .filter(|&&(x, y)| icon.pixels_rgba[(y * w + x) * 4 + 3] > 210)
+        .count();
+    filled >= 4
+}
+
+fn sample_icon_bilinear(icon: &ExtractedIconRgba, u: f32, v: f32) -> [f32; 4] {
+    if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+        return [0.0; 4];
+    }
+    let fx = u * (icon.width.saturating_sub(1)) as f32;
+    let fy = v * (icon.height.saturating_sub(1)) as f32;
+    let x0 = fx.floor() as u32;
+    let y0 = fy.floor() as u32;
+    let x1 = (x0 + 1).min(icon.width.saturating_sub(1));
+    let y1 = (y0 + 1).min(icon.height.saturating_sub(1));
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let px = |x: u32, y: u32| -> [f32; 4] {
+        let i = ((y * icon.width + x) * 4) as usize;
+        [
+            icon.pixels_rgba[i] as f32 / 255.0,
+            icon.pixels_rgba[i + 1] as f32 / 255.0,
+            icon.pixels_rgba[i + 2] as f32 / 255.0,
+            icon.pixels_rgba[i + 3] as f32 / 255.0,
+        ]
+    };
+    let (p00, p10, p01, p11) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+    let mut out = [0.0_f32; 4];
+    for c in 0..4 {
+        let top = p00[c] + (p10[c] - p00[c]) * tx;
+        let bot = p01[c] + (p11[c] - p01[c]) * tx;
+        out[c] = top + (bot - top) * ty;
+    }
+    out
+}
+
+fn wrap_in_macos_squircle(raw: ExtractedIconRgba, target_sz: u32) -> ExtractedIconRgba {
+    render_supersampled(target_sz, |nx, ny| {
+        let d = squircle_sdf(nx, ny, 0.88);
+        let tile_a = smoothstep(0.015, -0.015, d);
+        if tile_a <= 0.001 {
+            return [0.0; 4];
+        }
+        let t = ((ny + 0.88) / 1.76).clamp(0.0, 1.0);
+        let mut bg = mix3([0.23, 0.26, 0.34], [0.12, 0.14, 0.19], t);
+        let rim = smoothstep(-0.03, 0.0, d) * ((0.5 - ny * 0.5).clamp(0.0, 1.0)) * 0.20;
+        bg = mix3(bg, [0.92, 0.95, 1.0], rim);
+
+        let u = nx / 1.32 + 0.5;
+        let v = ny / 1.32 + 0.5;
+        let src = sample_icon_bilinear(&raw, u, v);
+        let a = src[3].clamp(0.0, 1.0);
+        let rgb = if a > 0.01 {
+            [
+                (src[0] + bg[0] * (1.0 - a)).clamp(0.0, 1.0),
+                (src[1] + bg[1] * (1.0 - a)).clamp(0.0, 1.0),
+                (src[2] + bg[2] * (1.0 - a)).clamp(0.0, 1.0),
+            ]
+        } else {
+            bg
+        };
+        [rgb[0], rgb[1], rgb[2], tile_a]
+    })
 }
 
 fn apply_subtle_gloss(mut icon: ExtractedIconRgba) -> ExtractedIconRgba {

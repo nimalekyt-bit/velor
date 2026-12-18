@@ -1,6 +1,7 @@
 use config::ThemeConfig;
 use core_types::{LayoutMode, MonitorInfo, PhysicalRect};
 use i18n::I18nService;
+use render_engine::GpuDevice;
 use std::time::Instant;
 
 use crate::frame_render::RenderContext;
@@ -97,7 +98,7 @@ impl MultiMonitorManager {
         self.force_rebuild = false;
         for sec in secondaries {
             if let Ok(bar) = TopBarController::create(&sec, i18n, smoke_test, guard, rctx) {
-                let top_px = (30.0 * sec.scale_factor().factor()).round() as i32;
+                let top_px = (26.0 * sec.scale_factor().factor()).round() as i32;
                 let work = PhysicalRect {
                     left: sec.bounds.left,
                     top: sec.bounds.top + top_px,
@@ -107,6 +108,12 @@ impl MultiMonitorManager {
                 win_platform::window_tracker::clamp_windows_to_work_area(work, sec.bounds);
                 self.secondary_bars.push((sec, bar));
             }
+        }
+    }
+
+    pub fn refresh_backdrops(&mut self, gpu: &GpuDevice, guard: &mut VelorAppState) {
+        for (_, bar) in &mut self.secondary_bars {
+            bar.refresh_static_capture(gpu, guard);
         }
     }
 }

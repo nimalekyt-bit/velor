@@ -10,7 +10,7 @@ use render_engine::{
 use crate::frame_render::RenderContext;
 use crate::macos_icons::{
     push_battery_icon, push_cc_icon, push_search_icon, push_speaker_icon, push_tray_chevron_icon,
-    push_wifi_icon,
+    push_velor_logo, push_wifi_icon,
 };
 use crate::top_bar::TopZone;
 
@@ -138,13 +138,13 @@ pub fn push_top_bar_zone(
         }
         TopZone::Keyboard => cmds.extend([
             OverlayDrawCmd::RoundedPill {
-                x: x + 4.0 * s,
-                y: 6.5 * s,
-                w: w - 8.0 * s,
-                h: h - 13.0 * s,
+                x: x + 3.0 * s,
+                y: 5.5 * s,
+                w: w - 6.0 * s,
+                h: h - 11.0 * s,
                 radius: 4.5 * s,
-                fill: [fg[0], fg[1], fg[2], 0.14],
-                border: [fg[0], fg[1], fg[2], 0.34],
+                fill: [fg[0], fg[1], fg[2], 0.11],
+                border: [0.0; 4],
             },
             OverlayDrawCmd::Text {
                 text: layout_tag.to_owned(),
@@ -153,30 +153,12 @@ pub fn push_top_bar_zone(
                 w,
                 h,
                 color: fg,
-                size_px: 10.8 * s,
+                size_px: 10.5 * s,
                 bold: true,
                 align: OverlayTextAlign::Center,
             },
         ]),
-        TopZone::Volume => {
-            push_speaker_icon(x + 14.0 * s, cy, s, volume, muted, fg, cmds);
-            let txt = if muted {
-                "0%".to_owned()
-            } else {
-                format!("{}%", (volume * 100.0).round() as i32)
-            };
-            cmds.push(OverlayDrawCmd::Text {
-                text: txt,
-                x: x + 22.0 * s,
-                y: 0.0,
-                w: w - 24.0 * s,
-                h,
-                color: fg,
-                size_px: 11.5 * s,
-                bold: false,
-                align: OverlayTextAlign::Center,
-            });
-        }
+        TopZone::Volume => push_speaker_icon(x + w * 0.5, cy, s, volume, muted, fg, cmds),
         TopZone::Network => push_wifi_icon(x + w * 0.5, cy, s, net_connected, fg, cmds),
         TopZone::ControlCenter => push_cc_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::Search => push_search_icon(x + w * 0.5, cy, s, fg, cmds),
@@ -196,24 +178,15 @@ fn push_tray_zone(
 ) {
     let cy = h * 0.5;
     if tray_count > 0 {
-        cmds.push(OverlayDrawCmd::RoundedPill {
-            x: x + 2.0 * s,
-            y: 5.5 * s,
-            w: w - 4.0 * s,
-            h: h - 11.0 * s,
-            radius: 6.0 * s,
-            fill: [fg[0], fg[1], fg[2], 0.12],
-            border: [fg[0], fg[1], fg[2], 0.24],
-        });
-        push_tray_chevron_icon(x + 12.0 * s, cy, s, fg, cmds);
+        push_tray_chevron_icon(x + 10.5 * s, cy, s, fg, cmds);
         cmds.push(OverlayDrawCmd::Text {
             text: tray_count.to_string(),
-            x: x + 19.0 * s,
+            x: x + 16.0 * s,
             y: 0.0,
-            w: w - 22.0 * s,
+            w: w - 18.0 * s,
             h,
-            color: fg,
-            size_px: 11.2 * s,
+            color: [fg[0], fg[1], fg[2], fg[3] * 0.78],
+            size_px: 10.6 * s,
             bold: true,
             align: OverlayTextAlign::Center,
         });
@@ -229,7 +202,7 @@ pub fn push_top_bar_header(
     sh: f32,
     bar_h_dip: f32,
     fg: [f32; 4],
-    accent: [f32; 4],
+    _accent: [f32; 4],
     active_app: &str,
     hovered_bounds: Option<(f32, f32)>,
     menu_labels: &[(f32, f32, &str)],
@@ -238,27 +211,17 @@ pub fn push_top_bar_header(
     if let Some((x1, x2)) = hovered_bounds {
         cmds.push(OverlayDrawCmd::RoundedPill {
             x: x1 * s,
-            y: 3.0 * s,
+            y: 2.5 * s,
             w: (x2 - x1) * s,
-            h: (bar_h_dip - 6.0) * s,
-            radius: 6.0 * s,
-            fill: [1.0, 1.0, 1.0, 0.16],
+            h: (bar_h_dip - 5.0) * s,
+            radius: 5.5 * s,
+            fill: [1.0, 1.0, 1.0, 0.14],
             border: [0.0; 4],
         });
     }
     let app_w = (active_app.chars().take(18).count() as f32 * 7.6 + 18.0).clamp(64.0, 155.0);
+    push_velor_logo(22.0 * s, sh * 0.5, s, fg, cmds);
     cmds.extend([
-        OverlayDrawCmd::Text {
-            text: "◆".to_owned(),
-            x: 8.0 * s,
-            y: 0.0,
-            w: 28.0 * s,
-            h: sh,
-            color: [accent[0], accent[1], accent[2], 1.0],
-            size_px: 15.0 * s,
-            bold: true,
-            align: OverlayTextAlign::Center,
-        },
         OverlayDrawCmd::Text {
             text: active_app.to_owned(),
             x: 42.0 * s,
@@ -266,7 +229,7 @@ pub fn push_top_bar_header(
             w: app_w * s,
             h: sh,
             color: fg,
-            size_px: 13.0 * s,
+            size_px: 12.6 * s,
             bold: true,
             align: OverlayTextAlign::Left,
         },
@@ -276,7 +239,7 @@ pub fn push_top_bar_header(
             x2: sw,
             y2: sh - 0.5,
             width: 1.0,
-            color: [1.0, 1.0, 1.0, 0.16],
+            color: [1.0, 1.0, 1.0, 0.08],
         },
     ]);
     for &(x1, x2, txt) in menu_labels {
@@ -286,8 +249,8 @@ pub fn push_top_bar_header(
             y: 0.0,
             w: (x2 - x1) * s,
             h: sh,
-            color: [fg[0], fg[1], fg[2], 0.88],
-            size_px: 12.6 * s,
+            color: [fg[0], fg[1], fg[2], 0.90],
+            size_px: 12.4 * s,
             bold: false,
             align: OverlayTextAlign::Center,
         });

@@ -137,7 +137,7 @@ pub fn sync_work_area(
         return;
     }
     let top_bar_px = if guard.config.layout == LayoutMode::DualBar && !guard.hidden_by_user {
-        (30.0 * mon.scale_factor().factor()).round() as i32
+        (26.0 * mon.scale_factor().factor()).round() as i32
     } else {
         0
     };
@@ -198,6 +198,15 @@ pub fn step_secondary_surfaces(
         surfaces.top_bar = None;
     }
 
+    if guard.backdrop_refresh_requested {
+        guard.backdrop_refresh_requested = false;
+        if !rctx.use_capture {
+            if let Some(ref mut bar) = surfaces.top_bar {
+                bar.refresh_static_capture(&rctx.gpu, guard);
+            }
+            surfaces.multi_mon.refresh_backdrops(&rctx.gpu, guard);
+        }
+    }
     if let Some(ref mut bar) = surfaces.top_bar {
         let acts = bar.tick(i18n, time_sec, theme, guard, rctx, smoke_test);
         for act in acts {
@@ -369,7 +378,6 @@ pub fn update_bounds_and_capture(
 ) {
     let bounds_changed = next_bounds != *current_bounds;
     let force_bg = guard.backdrop_refresh_requested;
-    guard.backdrop_refresh_requested = false;
     if bounds_changed {
         *current_bounds = next_bounds;
         host.set_bounds(next_bounds);
