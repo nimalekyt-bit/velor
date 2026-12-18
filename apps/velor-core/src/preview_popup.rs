@@ -15,12 +15,12 @@ use crate::glass_panel::{
 };
 use crate::state::VelorAppState;
 
-pub const CARD_W: f32 = 208.0;
-pub const CARD_H: f32 = 148.0;
+pub const CARD_W: f32 = 248.0;
+pub const CARD_H: f32 = 166.0;
 pub const CARD_GAP: f32 = 10.0;
-pub const OUTER_PAD: f32 = 12.0;
+pub const OUTER_PAD: f32 = 8.0;
 const HEADER_H: f32 = 26.0;
-const CLOSE_SZ: f32 = 16.0;
+const CLOSE_SZ: f32 = 15.0;
 
 struct PreviewSlot {
     entry: AppWindowEntry,
@@ -64,6 +64,7 @@ impl WindowPreviewPopup {
         entries: Vec<AppWindowEntry>,
         target_dip: DipRect,
         bounds: PhysicalRect,
+        mon_bounds: PhysicalRect,
         scale: f32,
         prev_morph: Option<PreviewMorphState>,
         guard: &mut VelorAppState,
@@ -81,7 +82,7 @@ impl WindowPreviewPopup {
         if !rctx.use_capture
             && let Some(ref mut cap) = capture
         {
-            capture_static_roi(bounds, cap, &rctx.gpu, guard);
+            capture_static_roi(bounds, mon_bounds, cap, &rctx.gpu, guard);
         }
 
         let mut morph = prev_morph.unwrap_or_else(|| {
@@ -205,15 +206,33 @@ impl WindowPreviewPopup {
             let vp_t = next_top + pad_px + (slot.vp_dip[1] * self.scale).round() as i32;
             let vp_w = (slot.vp_dip[2] * self.scale).round() as i32;
             let vp_h = (slot.vp_dip[3] * self.scale).round() as i32;
-            slot.thumb_host.set_bounds(PhysicalRect {
-                left: vp_l,
-                top: vp_t,
-                right: vp_l + vp_w.max(1),
-                bottom: vp_t + vp_h.max(1),
-            });
             if let Some(ref thumb) = slot.thumb {
-                let dest = fit_aspect_rect(thumb.query_source_size(), vp_w.max(1), vp_h.max(1));
-                let _ = thumb.update(dest, op, alpha > 0.05);
+                let fit = fit_aspect_rect(thumb.query_source_size(), vp_w.max(1), vp_h.max(1));
+                let tw = fit.width().max(1);
+                let th = fit.height().max(1);
+                slot.thumb_host.set_bounds(PhysicalRect {
+                    left: vp_l + fit.left,
+                    top: vp_t + fit.top,
+                    right: vp_l + fit.left + tw,
+                    bottom: vp_t + fit.top + th,
+                });
+                let _ = thumb.update(
+                    PhysicalRect {
+                        left: 0,
+                        top: 0,
+                        right: tw,
+                        bottom: th,
+                    },
+                    op,
+                    alpha > 0.05,
+                );
+            } else {
+                slot.thumb_host.set_bounds(PhysicalRect {
+                    left: vp_l,
+                    top: vp_t,
+                    right: vp_l + vp_w.max(1),
+                    bottom: vp_t + vp_h.max(1),
+                });
             }
         }
     }
@@ -229,9 +248,9 @@ impl WindowPreviewPopup {
     ) {
         let dark = theme.tint_color[0] < 0.45;
         let tint = if dark {
-            [0.09, 0.11, 0.16, 0.72]
+            [0.08, 0.10, 0.15, 0.54]
         } else {
-            [0.95, 0.96, 0.99, 0.82]
+            [0.95, 0.96, 0.99, 0.72]
         };
         render_glass_panel(
             GlassPanelParams {
@@ -246,9 +265,9 @@ impl WindowPreviewPopup {
                 squircle_power: 3.0,
                 refraction_ior: 1.06,
                 chromatic_aberration: 0.0,
-                specular_strength: 0.22,
+                specular_strength: 0.20,
                 tint_color: tint,
-                rim_color: [1.0, 1.0, 1.0, 0.26],
+                rim_color: [1.0, 1.0, 1.0, 0.18],
                 size_k: 0.92 + 0.08 * alpha,
                 alpha,
                 time_sec,
@@ -295,53 +314,42 @@ impl WindowPreviewPopup {
         ctx: (&I18nService, &ThemeConfig, f32, [f32; 4]),
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
-        let (i18n, theme, alpha, fg) = ctx;
+        let (i18n, _theme, alpha, fg) = ctx;
         let s = self.scale;
         let hov = self.hovered_card == Some(idx);
-        let card_bg = if hov {
-            [1.0, 1.0, 1.0, 0.12 * alpha]
-        } else {
-            [1.0, 1.0, 1.0, 0.06 * alpha]
-        };
-        let card_bd = if hov {
-            [
-                theme.accent_color[0],
-                theme.accent_color[1],
-                theme.accent_color[2],
-                0.78 * alpha,
-            ]
-        } else {
-            [1.0, 1.0, 1.0, 0.14 * alpha]
-        };
-        let title = if slot.entry.minimized {
-            format!("{} ({})", slot.entry.title, i18n.text("preview-minimized"))
-        } else {
-            slot.entry.title.clone()
-        };
-        let close_bg = if self.hovered_close == Some(idx) {
-            [0.95, 0.30, 0.28, alpha]
-        } else {
-            [1.0, 1.0, 1.0, 0.14 * alpha]
-        };
-        cmds.extend([
-            OverlayDrawCmd::RoundedPill {
+        let multi = self.slots.len() > 1;
+        if multi && hov {
+            cmds.push(OverlayDrawCmd::RoundedPill {
                 x: slot.card_dip[0] * s,
                 y: slot.card_dip[1] * s,
                 w: slot.card_dip[2] * s,
                 h: slot.card_dip[3] * s,
                 radius: 10.0 * s,
-                fill: card_bg,
-                border: card_bd,
-            },
+                fill: [1.0, 1.0, 1.0, 0.085 * alpha],
+                border: [0.0; 4],
+            });
+        }
+        let title = if slot.entry.minimized {
+            format!("{} ({})", slot.entry.title, i18n.text("preview-minimized"))
+        } else {
+            slot.entry.title.clone()
+        };
+        let close_hov = self.hovered_close == Some(idx);
+        let close_bg = if close_hov {
+            [0.98, 0.36, 0.34, alpha]
+        } else {
+            [1.0, 1.0, 1.0, 0.14 * alpha]
+        };
+        cmds.extend([
             OverlayDrawCmd::Text {
                 text: title,
-                x: (slot.card_dip[0] + 8.0) * s,
-                y: (slot.card_dip[1] + 5.0) * s,
-                w: (slot.card_dip[2] - 32.0) * s,
+                x: (slot.card_dip[0] + 6.0) * s,
+                y: (slot.card_dip[1] + 4.0) * s,
+                w: (slot.card_dip[2] - 28.0) * s,
                 h: 20.0 * s,
                 color: fg,
-                size_px: 11.5 * s,
-                bold: hov,
+                size_px: 12.0 * s,
+                bold: true,
                 align: OverlayTextAlign::Left,
             },
             OverlayDrawCmd::Circle {
@@ -356,8 +364,12 @@ impl WindowPreviewPopup {
                 y: (slot.close_dip[1] - 0.5) * s,
                 w: CLOSE_SZ * s,
                 h: CLOSE_SZ * s,
-                color: fg,
-                size_px: 11.5 * s,
+                color: if close_hov {
+                    [0.12, 0.06, 0.06, alpha]
+                } else {
+                    fg
+                },
+                size_px: 11.0 * s,
                 bold: true,
                 align: OverlayTextAlign::Center,
             },
@@ -372,12 +384,12 @@ fn build_slots(entries: &[AppWindowEntry], bounds: PhysicalRect, scale: f32) -> 
         let cx = OUTER_PAD + i as f32 * (CARD_W + CARD_GAP);
         let cy = OUTER_PAD;
         let card_dip = [cx, cy, CARD_W, CARD_H];
-        let close_dip = [cx + CARD_W - CLOSE_SZ - 6.0, cy + 5.0, CLOSE_SZ, CLOSE_SZ];
+        let close_dip = [cx + CARD_W - CLOSE_SZ - 4.0, cy + 5.0, CLOSE_SZ, CLOSE_SZ];
         let vp_dip = [
-            cx + 8.0,
+            cx + 4.0,
             cy + HEADER_H + 2.0,
-            CARD_W - 16.0,
-            CARD_H - HEADER_H - 10.0,
+            CARD_W - 8.0,
+            CARD_H - HEADER_H - 6.0,
         ];
         let vp_rect = PhysicalRect {
             left: bounds.left + pad_px + (vp_dip[0] * scale).round() as i32,

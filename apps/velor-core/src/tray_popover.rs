@@ -19,12 +19,12 @@ use crate::glass_panel::{
 };
 use crate::state::VelorAppState;
 
-const POP_W: f32 = 208.0;
+const POP_W: f32 = 212.0;
 const COLS: usize = 5;
 const CELL_PITCH: f32 = 36.0;
 const TILE_SZ: f32 = 32.0;
 const ICON_SZ: f32 = 18.0;
-const GRID_X0: f32 = 14.0;
+const GRID_X0: f32 = 16.0;
 const GRID_Y0: f32 = 36.0;
 
 pub struct TrayPopover {
@@ -75,7 +75,7 @@ impl TrayPopover {
         if !rctx.use_capture
             && let Some(ref mut cap) = capture
         {
-            capture_static_roi(bounds, cap, &rctx.gpu, guard);
+            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
         let mut open_spring = Spring::new(0.80);
@@ -168,7 +168,7 @@ impl TrayPopover {
                     self.hovered_idx = None;
                     self.refresh_hovered = false;
                 }
-                HostWindowEvent::LeftClick(px, py) => self.on_click(
+                HostWindowEvent::LeftClick(px, py) => self.dispatch_click(
                     px as f32 / self.scale - FLOATING_SHADOW_PAD,
                     py as f32 / self.scale - FLOATING_SHADOW_PAD,
                     TrayClickKind::LeftClick,
@@ -176,7 +176,7 @@ impl TrayPopover {
                     bridge,
                     rctx,
                 ),
-                HostWindowEvent::MiddleClick(px, py) => self.on_click(
+                HostWindowEvent::MiddleClick(px, py) => self.dispatch_click(
                     px as f32 / self.scale - FLOATING_SHADOW_PAD,
                     py as f32 / self.scale - FLOATING_SHADOW_PAD,
                     TrayClickKind::DoubleClick,
@@ -189,7 +189,7 @@ impl TrayPopover {
                     local_y,
                     screen_x,
                     screen_y,
-                } => self.on_click(
+                } => self.dispatch_click(
                     local_x as f32 / self.scale - FLOATING_SHADOW_PAD,
                     local_y as f32 / self.scale - FLOATING_SHADOW_PAD,
                     TrayClickKind::RightClick,
@@ -203,7 +203,7 @@ impl TrayPopover {
         }
     }
 
-    fn on_click(
+    fn dispatch_click(
         &mut self,
         lx: f32,
         ly: f32,
@@ -285,9 +285,9 @@ impl TrayPopover {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
         let dark = theme.tint_color[0] < 0.45;
         let tint = if dark {
-            [0.09, 0.11, 0.16, 0.78]
+            [0.07, 0.09, 0.14, 0.56]
         } else {
-            [0.94, 0.96, 0.99, 0.86]
+            [0.95, 0.96, 0.99, 0.74]
         };
         upload_tray_icons_local(
             &self.entries,
@@ -329,14 +329,14 @@ impl TrayPopover {
                 background_luma: guard.background_luma,
                 scale: s,
                 shadow_pad_dip: FLOATING_SHADOW_PAD,
-                corner_radius_dip: 14.0,
+                corner_radius_dip: 15.0,
                 squircle_power: 3.0,
                 refraction_ior: 1.06,
                 chromatic_aberration: 0.0,
-                specular_strength: 0.24,
+                specular_strength: 0.22,
                 tint_color: tint,
-                rim_color: [1.0, 1.0, 1.0, 0.26],
-                size_k: 0.90 + 0.10 * alpha,
+                rim_color: [1.0, 1.0, 1.0, 0.18],
+                size_k: 0.91 + 0.09 * alpha,
                 alpha,
                 time_sec,
             },
@@ -368,8 +368,8 @@ impl TrayPopover {
         } else {
             [0.08, 0.10, 0.14, alpha]
         };
-        let sub = [fg[0], fg[1], fg[2], 0.64 * alpha];
-        let mut cmds = build_chrome_cmds(self, s, alpha, fg, sub, theme.accent_color, i18n);
+        let sub = [fg[0], fg[1], fg[2], 0.62 * alpha];
+        let mut cmds = build_chrome_cmds(self, s, alpha, fg, sub, i18n);
         offset_overlay_cmds(&mut cmds, FLOATING_SHADOW_PAD * s, FLOATING_SHADOW_PAD * s);
         overlay.draw_on_surface(&surface, &cmds);
     }
@@ -392,7 +392,7 @@ fn compute_popover_bounds(
     let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
     let inner_left =
         (anchor_x - w_px / 2).clamp(mon.left + 8, (mon.right - w_px - 8).max(mon.left + 8));
-    let inner_top = mon.top + (38.0 * scale).round() as i32;
+    let inner_top = mon.top + (34.0 * scale).round() as i32;
     PhysicalRect {
         left: inner_left - pad_px,
         top: inner_top - pad_px,
@@ -428,74 +428,64 @@ fn build_chrome_cmds(
     alpha: f32,
     fg: [f32; 4],
     sub: [f32; 4],
-    accent: [f32; 4],
     i18n: &I18nService,
 ) -> Vec<OverlayDrawCmd> {
     let title = format!("{} ({})", i18n.text("tray-title"), pop.entries.len());
-    let mut cmds = vec![
-        OverlayDrawCmd::Text {
-            text: title,
-            x: 14.0 * s,
-            y: 9.0 * s,
-            w: 140.0 * s,
-            h: 20.0 * s,
-            color: fg,
-            size_px: 12.0 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: (POP_W - 32.0) * s,
-            y: 9.0 * s,
-            w: 20.0 * s,
-            h: 20.0 * s,
-            radius: 6.0 * s,
-            fill: [
-                1.0,
-                1.0,
-                1.0,
-                if pop.refresh_hovered { 0.24 } else { 0.10 } * alpha,
-            ],
-            border: [1.0, 1.0, 1.0, 0.16 * alpha],
-        },
-        OverlayDrawCmd::Text {
-            text: "↻".to_owned(),
-            x: (POP_W - 32.0) * s,
-            y: 8.5 * s,
-            w: 20.0 * s,
-            h: 20.0 * s,
-            color: fg,
-            size_px: 12.0 * s,
-            bold: true,
-            align: OverlayTextAlign::Center,
-        },
-    ];
-    for idx in 0..pop.entries.len().min(COLS * 5) {
+    let mut cmds = vec![OverlayDrawCmd::Text {
+        text: title,
+        x: 16.0 * s,
+        y: 10.0 * s,
+        w: 140.0 * s,
+        h: 20.0 * s,
+        color: fg,
+        size_px: 12.0 * s,
+        bold: true,
+        align: OverlayTextAlign::Left,
+    }];
+    if pop.refresh_hovered {
+        cmds.push(OverlayDrawCmd::Circle {
+            cx: (POP_W - 22.0) * s,
+            cy: 19.5 * s,
+            r: 10.0 * s,
+            fill: [1.0, 1.0, 1.0, 0.16 * alpha],
+        });
+    }
+    cmds.push(OverlayDrawCmd::Text {
+        text: "↻".to_owned(),
+        x: (POP_W - 32.0) * s,
+        y: 9.0 * s,
+        w: 20.0 * s,
+        h: 20.0 * s,
+        color: if pop.refresh_hovered { fg } else { sub },
+        size_px: 12.0 * s,
+        bold: true,
+        align: OverlayTextAlign::Center,
+    });
+    if let Some(idx) = pop.hovered_idx {
         let (tx, ty) = tile_origin(idx);
-        let hovered = pop.hovered_idx == Some(idx);
         cmds.push(OverlayDrawCmd::RoundedPill {
             x: tx * s,
             y: ty * s,
             w: TILE_SZ * s,
             h: TILE_SZ * s,
-            radius: 8.5 * s,
-            fill: [1.0, 1.0, 1.0, if hovered { 0.20 } else { 0.06 } * alpha],
-            border: if hovered {
-                [accent[0], accent[1], accent[2], 0.78 * alpha]
-            } else {
-                [1.0, 1.0, 1.0, 0.10 * alpha]
-            },
+            radius: 9.0 * s,
+            fill: [1.0, 1.0, 1.0, 0.14 * alpha],
+            border: [0.0; 4],
         });
     }
+    let has_hover_name = pop
+        .hovered_idx
+        .and_then(|i| pop.entries.get(i))
+        .is_some_and(|e| !e.tooltip.is_empty() || !e.process_name.is_empty());
     cmds.push(OverlayDrawCmd::Text {
         text: tray_footer_label(pop, i18n),
-        x: 14.0 * s,
-        y: (pop.inner_h - 24.0) * s,
-        w: (POP_W - 28.0) * s,
+        x: 16.0 * s,
+        y: (pop.inner_h - 23.0) * s,
+        w: (POP_W - 32.0) * s,
         h: 18.0 * s,
-        color: sub,
-        size_px: 10.6 * s,
-        bold: false,
+        color: if has_hover_name { fg } else { sub },
+        size_px: 10.8 * s,
+        bold: has_hover_name,
         align: OverlayTextAlign::Left,
     });
     cmds

@@ -25,11 +25,14 @@ pub struct RenderContext {
 
 pub fn capture_static_roi(
     bounds: PhysicalRect,
+    mon_bounds: PhysicalRect,
     cap: &mut DesktopCaptureRoi,
     gpu: &GpuDevice,
     guard: &mut VelorAppState,
 ) {
-    if let Some(bgra) = win_platform::desktop_snapshot::capture_desktop_roi_bgra(bounds) {
+    let bgra = win_platform::image_decode::sample_wallpaper_roi_bgra(bounds, mon_bounds)
+        .or_else(|| win_platform::desktop_snapshot::capture_desktop_roi_bgra(bounds));
+    if let Some(bgra) = bgra {
         let w = bounds.width().max(1) as u32;
         let h = bounds.height().max(1) as u32;
         if cap.upload_bgra_fallback(&gpu.context, w, h, &bgra) {

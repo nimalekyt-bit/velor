@@ -6,6 +6,7 @@ pub mod display_topology;
 pub mod dpi;
 pub mod drop_target;
 pub mod icons;
+pub mod image_decode;
 pub mod jump_lists;
 pub mod keyboard_hook;
 pub mod os_version;

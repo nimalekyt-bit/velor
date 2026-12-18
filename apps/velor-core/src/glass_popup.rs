@@ -110,7 +110,7 @@ impl GlassPopupMenu {
         if let Some(ref mut cap) = capture
             && !rctx.use_capture
         {
-            capture_static_roi(bounds, cap, &rctx.gpu, guard);
+            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
         let mut open_spring = Spring::new(0.76);

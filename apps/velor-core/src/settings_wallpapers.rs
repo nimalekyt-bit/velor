@@ -1,16 +1,64 @@
 use i18n::I18nService;
+use render_engine::icon_atlas::IconGpuCache;
+use render_engine::materials::IconDrawItem;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 use std::path::Path;
+use win_platform::image_decode::decode_image_scaled_rgba;
 use win_platform::wallpaper::{
     WALLPAPER_PRESETS, WallpaperPresetInfo, apply_wallpaper_path, generate_and_apply_preset,
-    pick_custom_wallpaper_file, query_current_wallpaper,
+    pick_custom_wallpaper_file, query_current_wallpaper, resolve_bundled_wallpaper,
 };
 
+use crate::frame_render::RenderContext;
+use crate::glass_panel::FLOATING_SHADOW_PAD;
 use crate::settings_controls::{
     CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_half_action_button,
     push_heading,
 };
 use crate::state::VelorAppState;
+
+const WP_CARD_W: f32 = 168.0;
+const WP_THUMB_H: f32 = 96.0;
+const WP_GRID_Y0: f32 = 82.0;
+const WP_COL_PITCH: f32 = 180.0;
+const WP_ROW_PITCH: f32 = 132.0;
+
+pub fn collect_wallpaper_icons<'a>(
+    cache: &'a mut IconGpuCache,
+    scale: f32,
+    alpha: f32,
+    rctx: &RenderContext,
+) -> Vec<IconDrawItem<'a>> {
+    let pw = (WP_CARD_W * scale).round().max(168.0) as u32;
+    let ph = (WP_THUMB_H * scale).round().max(96.0) as u32;
+    for preset in WALLPAPER_PRESETS {
+        if cache.get(preset.id).is_none()
+            && let Some(path) = resolve_bundled_wallpaper(preset.id)
+            && let Some(rgba) = decode_image_scaled_rgba(&path, pw, ph)
+        {
+            let _ = cache.get_or_upload(&rctx.gpu.device, preset.id, pw, ph, &rgba);
+        }
+    }
+    let pad_px = FLOATING_SHADOW_PAD * scale;
+    WALLPAPER_PRESETS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, preset)| {
+            let srv = cache.get(preset.id)?;
+            let col = (i % 3) as f32;
+            let row = (i / 3) as f32;
+            let x = CONTENT_X + col * WP_COL_PITCH;
+            let y = WP_GRID_Y0 + row * WP_ROW_PITCH;
+            Some(IconDrawItem {
+                rect_pos: [pad_px + x * scale, pad_px + y * scale],
+                rect_size: [WP_CARD_W * scale, WP_THUMB_H * scale],
+                highlight: 0.0,
+                opacity: alpha,
+                srv,
+            })
+        })
+        .collect()
+}
 
 pub fn build_wallpapers_tab(
     p: ThemePalette<'_>,
@@ -34,16 +82,17 @@ pub fn build_wallpapers_tab(
     });
 
     for (i, preset) in WALLPAPER_PRESETS.iter().enumerate() {
-        let col = (i % 2) as f32;
-        let row = (i / 2) as f32;
-        let (x, y, w, h) = (CONTENT_X + col * 270.0, 82.0 + row * 116.0, 258.0, 102.0);
+        let col = (i % 3) as f32;
+        let row = (i / 3) as f32;
+        let x = CONTENT_X + col * WP_COL_PITCH;
+        let y = WP_GRID_Y0 + row * WP_ROW_PITCH;
         let active = guard.config.active_wallpaper.as_deref() == Some(preset.id);
-        push_wallpaper_card(x, y, w, h, preset, active, i18n, p, cmds);
+        push_wallpaper_card(x, y, preset, active, i18n, p, cmds);
         hits.push(ControlRegion {
             x,
             y,
-            w,
-            h,
+            w: WP_CARD_W,
+            h: WP_THUMB_H + 22.0,
             action: ControlAction::SelectWallpaper(preset.id.to_owned()),
         });
     }
@@ -51,7 +100,7 @@ pub fn build_wallpapers_tab(
     push_half_action_button(
         i18n.text("wallpaper-pick-custom"),
         CONTENT_X,
-        444.0,
+        438.0,
         258.0,
         ControlAction::PickCustomWallpaper,
         p,
@@ -61,7 +110,7 @@ pub fn build_wallpapers_tab(
     push_half_action_button(
         i18n.text("wallpaper-restore"),
         CONTENT_X + 270.0,
-        444.0,
+        438.0,
         258.0,
         ControlAction::RestoreOriginalWallpaper,
         p,
@@ -70,12 +119,9 @@ pub fn build_wallpapers_tab(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_wallpaper_card(
     x: f32,
     y: f32,
-    w: f32,
-    h: f32,
     preset: &WallpaperPresetInfo,
     active: bool,
     i18n: &I18nService,
@@ -83,120 +129,78 @@ fn push_wallpaper_card(
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let s = p.s;
-    let border = if active {
-        [p.accent[0], p.accent[1], p.accent[2], 0.92 * p.alpha]
+    let ring = if active {
+        [p.accent[0], p.accent[1], p.accent[2], p.alpha]
     } else {
-        [1.0, 1.0, 1.0, 0.14 * p.alpha]
+        [1.0, 1.0, 1.0, 0.16 * p.alpha]
     };
-    let fill = [1.0, 1.0, 1.0, if active { 0.14 } else { 0.055 } * p.alpha];
-    cmds.push(OverlayDrawCmd::RoundedPill {
-        x: x * s,
-        y: y * s,
-        w: w * s,
-        h: h * s,
-        radius: 13.0 * s,
-        fill,
-        border,
-    });
-    push_wallpaper_thumb(x + 10.0, y + 12.0, preset, p, cmds);
-    cmds.push(OverlayDrawCmd::Text {
-        text: i18n.text(preset.locale_key),
-        x: (x + 128.0) * s,
-        y: (y + 24.0) * s,
-        w: (w - 138.0) * s,
-        h: 36.0 * s,
-        color: p.fg,
-        size_px: 13.0 * s,
-        bold: active,
-        align: OverlayTextAlign::Left,
-    });
-    if active {
-        cmds.push(OverlayDrawCmd::Text {
-            text: i18n.text("wallpaper-applied"),
-            x: (x + 128.0) * s,
-            y: (y + 60.0) * s,
-            w: (w - 138.0) * s,
-            h: 20.0 * s,
-            color: p.accent,
-            size_px: 11.5 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        });
-    }
-}
-
-fn push_wallpaper_thumb(
-    px: f32,
-    py: f32,
-    preset: &WallpaperPresetInfo,
-    p: ThemePalette<'_>,
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    let s = p.s;
-    let top = [
-        preset.top_rgb[0],
-        preset.top_rgb[1],
-        preset.top_rgb[2],
-        p.alpha,
-    ];
-    let bot = [
-        preset.bot_rgb[0],
-        preset.bot_rgb[1],
-        preset.bot_rgb[2],
-        p.alpha,
-    ];
-    let acc = [
-        preset.accent_rgb[0],
-        preset.accent_rgb[1],
-        preset.accent_rgb[2],
-        0.72 * p.alpha,
-    ];
-    cmds.extend([
-        OverlayDrawCmd::GradientPill {
-            x: px * s,
-            y: py * s,
-            w: 108.0 * s,
-            h: 78.0 * s,
-            radius: 9.0 * s,
-            top,
-            bottom: bot,
-            border: [1.0, 1.0, 1.0, 0.24 * p.alpha],
-        },
-        OverlayDrawCmd::Arc {
-            cx: (px + 42.0) * s,
-            cy: (py + 58.0) * s,
-            r: 34.0 * s,
-            start_deg: -165.0,
-            sweep_deg: 130.0,
-            width: 3.4 * s,
-            color: acc,
-        },
-        OverlayDrawCmd::Arc {
-            cx: (px + 56.0) * s,
-            cy: (py + 72.0) * s,
-            r: 38.0 * s,
-            start_deg: -160.0,
-            sweep_deg: 118.0,
-            width: 2.8 * s,
-            color: [
+    if resolve_bundled_wallpaper(preset.id).is_none() {
+        cmds.push(OverlayDrawCmd::GradientPill {
+            x: x * s,
+            y: y * s,
+            w: WP_CARD_W * s,
+            h: WP_THUMB_H * s,
+            radius: 10.0 * s,
+            top: [
+                preset.top_rgb[0],
+                preset.top_rgb[1],
+                preset.top_rgb[2],
+                p.alpha,
+            ],
+            bottom: [
                 preset.bot_rgb[0],
                 preset.bot_rgb[1],
                 preset.bot_rgb[2],
-                0.78 * p.alpha,
+                p.alpha,
             ],
-        },
-        OverlayDrawCmd::Circle {
-            cx: (px + 78.0) * s,
-            cy: (py + 22.0) * s,
-            r: 10.0 * s,
-            fill: [
-                preset.mid_rgb[0],
-                preset.mid_rgb[1],
-                preset.mid_rgb[2],
-                0.60 * p.alpha,
-            ],
-        },
-    ]);
+            border: ring,
+        });
+    } else {
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x: x * s,
+            y: y * s,
+            w: WP_CARD_W * s,
+            h: WP_THUMB_H * s,
+            radius: 8.0 * s,
+            fill: [0.0; 4],
+            border: ring,
+        });
+    }
+    if active {
+        cmds.extend([
+            OverlayDrawCmd::RoundedPill {
+                x: (x + 6.0) * s,
+                y: (y + 6.0) * s,
+                w: 58.0 * s,
+                h: 18.0 * s,
+                radius: 5.0 * s,
+                fill: [0.06, 0.08, 0.12, 0.72 * p.alpha],
+                border: [p.accent[0], p.accent[1], p.accent[2], 0.85 * p.alpha],
+            },
+            OverlayDrawCmd::Text {
+                text: i18n.text("wallpaper-applied"),
+                x: (x + 6.0) * s,
+                y: (y + 6.0) * s,
+                w: 58.0 * s,
+                h: 18.0 * s,
+                color: [1.0, 1.0, 1.0, p.alpha],
+                size_px: 10.2 * s,
+                bold: true,
+                align: OverlayTextAlign::Center,
+            },
+        ]);
+    }
+    cmds.push(OverlayDrawCmd::Text {
+        text: i18n.text(preset.locale_key),
+        x: x * s,
+        y: (y + WP_THUMB_H + 4.0) * s,
+        w: WP_CARD_W * s,
+        h: 20.0 * s,
+        color: if active { p.fg } else { p.sub },
+        size_px: 11.6 * s,
+        bold: active,
+        align: OverlayTextAlign::Center,
+    });
 }
 
 pub fn apply_wallpaper_preset(id: &str, guard: &mut VelorAppState) {

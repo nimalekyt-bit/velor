@@ -1,5 +1,10 @@
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
+pub use crate::macos_icon_glyphs::{
+    push_desktop_clean_icon, push_dock_bar_icon, push_gear_icon, push_shield_icon,
+    push_sidebar_badge, push_traffic_lights, push_tray_chevron_icon,
+};
+
 pub fn push_velor_logo(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
     cmds.extend([
         OverlayDrawCmd::Line {
@@ -259,162 +264,6 @@ pub fn push_battery_icon(
             radius: 0.9 * s,
             fill: [fg[0], fg[1], fg[2], fg[3] * 0.75],
             border: [0.0; 4],
-        },
-    ]);
-}
-
-pub fn push_sidebar_badge(
-    x: f32,
-    y: f32,
-    s: f32,
-    tab_idx: usize,
-    alpha: f32,
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    let (top, bot, glyph) = match tab_idx {
-        0 => ([0.95, 0.36, 0.68, alpha], [0.58, 0.28, 0.92, alpha], "✦"),
-        1 => ([0.16, 0.72, 0.90, alpha], [0.18, 0.42, 0.94, alpha], "◐"),
-        2 => ([0.22, 0.62, 1.00, alpha], [0.10, 0.38, 0.88, alpha], "▣"),
-        3 => ([1.00, 0.62, 0.20, alpha], [0.92, 0.34, 0.16, alpha], "◈"),
-        _ => ([0.26, 0.78, 0.52, alpha], [0.14, 0.52, 0.38, alpha], "⚙"),
-    };
-    cmds.extend([
-        OverlayDrawCmd::GradientPill {
-            x: x * s,
-            y: y * s,
-            w: 22.0 * s,
-            h: 22.0 * s,
-            radius: 6.0 * s,
-            top,
-            bottom: bot,
-            border: [1.0, 1.0, 1.0, 0.28 * alpha],
-        },
-        OverlayDrawCmd::Text {
-            text: glyph.to_owned(),
-            x: x * s,
-            y: (y - 0.5) * s,
-            w: 22.0 * s,
-            h: 22.0 * s,
-            color: [1.0, 1.0, 1.0, alpha],
-            size_px: 12.5 * s,
-            bold: true,
-            align: OverlayTextAlign::Center,
-        },
-    ]);
-}
-
-pub fn push_traffic_lights(s: f32, alpha: f32, hovered: bool, cmds: &mut Vec<OverlayDrawCmd>) {
-    let specs = [
-        (24.0_f32, [1.00, 0.37, 0.34, alpha], "×"),
-        (44.0, [1.00, 0.74, 0.18, alpha], "−"),
-        (64.0, [0.16, 0.79, 0.25, alpha], "+"),
-    ];
-    for (cx, fill, sym) in specs {
-        cmds.push(OverlayDrawCmd::Circle {
-            cx: cx * s,
-            cy: 23.0 * s,
-            r: 6.3 * s,
-            fill,
-        });
-        if hovered {
-            cmds.push(OverlayDrawCmd::Text {
-                text: sym.to_owned(),
-                x: (cx - 6.0) * s,
-                y: 16.5 * s,
-                w: 12.0 * s,
-                h: 12.0 * s,
-                color: [0.12, 0.08, 0.06, 0.85 * alpha],
-                size_px: 10.5 * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            });
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn push_badge_tile(
-    cmds: &mut Vec<OverlayDrawCmd>,
-    s: f32,
-    r: [f32; 4],
-    active: bool,
-    card: [f32; 4],
-    border: [f32; 4],
-    ac: [f32; 4],
-    fg: [f32; 4],
-    sub: [f32; 4],
-    title: String,
-    subtitle: String,
-) {
-    let badge_fill = if active {
-        ac
-    } else {
-        [1.0, 1.0, 1.0, 0.15 * fg[3]]
-    };
-    cmds.extend([
-        OverlayDrawCmd::RoundedPill {
-            x: r[0] * s,
-            y: r[1] * s,
-            w: r[2] * s,
-            h: r[3] * s,
-            radius: 13.0 * s,
-            fill: card,
-            border,
-        },
-        OverlayDrawCmd::Circle {
-            cx: (r[0] + 18.0) * s,
-            cy: (r[1] + r[3] * 0.5) * s,
-            r: 12.5 * s,
-            fill: badge_fill,
-        },
-        OverlayDrawCmd::Text {
-            text: title,
-            x: (r[0] + 36.0) * s,
-            y: (r[1] + 7.0) * s,
-            w: (r[2] - 42.0) * s,
-            h: 18.0 * s,
-            color: fg,
-            size_px: 12.0 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Text {
-            text: subtitle,
-            x: (r[0] + 36.0) * s,
-            y: (r[1] + 25.0) * s,
-            w: (r[2] - 42.0) * s,
-            h: 16.0 * s,
-            color: sub,
-            size_px: 11.0 * s,
-            bold: false,
-            align: OverlayTextAlign::Left,
-        },
-    ]);
-}
-
-pub fn push_tray_chevron_icon(
-    cx: f32,
-    cy: f32,
-    s: f32,
-    color: [f32; 4],
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    cmds.extend([
-        OverlayDrawCmd::Line {
-            x1: cx - 4.2 * s,
-            y1: cy + 1.8 * s,
-            x2: cx,
-            y2: cy - 2.4 * s,
-            width: 1.7 * s,
-            color,
-        },
-        OverlayDrawCmd::Line {
-            x1: cx,
-            y1: cy - 2.4 * s,
-            x2: cx + 4.2 * s,
-            y2: cy + 1.8 * s,
-            width: 1.7 * s,
-            color,
         },
     ]);
 }

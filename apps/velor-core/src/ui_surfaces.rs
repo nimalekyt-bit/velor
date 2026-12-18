@@ -8,7 +8,6 @@ use render_engine::{
     D2DOverlayRenderer, DCompSurface, GpuDevice, PanelRenderEngine, RenderScheduler,
 };
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use tray_widgets::system_tray_bridge::SystemTrayBridge;
 use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
@@ -372,6 +371,7 @@ pub fn update_bounds_and_capture(
     host: &HostWindow,
     material: MaterialKind,
     next_bounds: PhysicalRect,
+    mon_bounds: PhysicalRect,
     current_bounds: &mut PhysicalRect,
     guard: &mut VelorAppState,
     rctx: &mut RenderContext,
@@ -395,10 +395,7 @@ pub fn update_bounds_and_capture(
         && is_optical(material)
         && let Some(ref mut cap) = rctx.capture
     {
-        host.set_exclude_from_capture(true);
-        std::thread::sleep(Duration::from_millis(20));
-        capture_static_roi(*current_bounds, cap, &rctx.gpu, guard);
-        host.set_exclude_from_capture(false);
+        capture_static_roi(*current_bounds, mon_bounds, cap, &rctx.gpu, guard);
         rctx.scheduler.request_redraw();
     }
     if rctx.use_capture

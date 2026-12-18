@@ -124,11 +124,35 @@ pub fn query_current_wallpaper() -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
+#[must_use]
+pub fn resolve_bundled_wallpaper(preset_id: &str) -> Option<PathBuf> {
+    let rel = format!("assets/wallpapers/{preset_id}.jpg");
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        roots.push(dir.to_path_buf());
+        if let Some(p1) = dir.parent().and_then(|p| p.parent()) {
+            roots.push(p1.to_path_buf());
+        }
+    }
+    for root in roots {
+        let cand = root.join(&rel);
+        if cand.is_file() {
+            return std::fs::canonicalize(cand).ok();
+        }
+    }
+    None
+}
+
 pub fn apply_wallpaper_path(path: &Path) -> Result<(), String> {
     let mut wide: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().collect();
     wide.push(0);
     // SAFETY: Null-terminated UTF-16 path passed to SystemParametersInfoW(SPI_SETDESKWALLPAPER).
-    unsafe {
+    let res = unsafe {
         SystemParametersInfoW(
             SPI_SETDESKWALLPAPER,
             0,
@@ -136,7 +160,11 @@ pub fn apply_wallpaper_path(path: &Path) -> Result<(), String> {
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
         .map_err(|e| format!("SPI_SETDESKWALLPAPER failed: {e}"))
+    };
+    if res.is_ok() {
+        crate::image_decode::invalidate_wallpaper_cache();
     }
+    res
 }
 
 pub fn generate_and_apply_preset(
@@ -147,6 +175,10 @@ pub fn generate_and_apply_preset(
 ) -> Result<PathBuf, String> {
     let preset =
         find_preset(preset_id).ok_or_else(|| format!("unknown wallpaper preset: {preset_id}"))?;
+    if let Some(bundled) = resolve_bundled_wallpaper(preset_id) {
+        apply_wallpaper_path(&bundled)?;
+        return Ok(bundled);
+    }
     let w = width.clamp(1280, 2560);
     let h = height.clamp(720, 1440);
     std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;

@@ -458,7 +458,7 @@ unsafe fn clamp_single_window(hwnd: HWND, ctx: &ClampCtx) {
     let pad_b = (wr.bottom - ext.bottom).max(0);
     let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
 
-    if zoomed && (ext.top < ctx.work.top - 2 || (ext.bottom - ctx.work.bottom).abs() > 8) {
+    if zoomed && (ext.top < ctx.work.top - 1 || (ext.bottom - ctx.work.bottom).abs() > 8) {
         let _ = unsafe {
             SetWindowPos(
                 hwnd,
@@ -471,7 +471,24 @@ unsafe fn clamp_single_window(hwnd: HWND, ctx: &ClampCtx) {
             )
         };
     } else if !zoomed && ext.top < ctx.work.top - 1 {
-        let dy = ctx.work.top - ext.top;
-        let _ = unsafe { SetWindowPos(hwnd, None, wr.left, wr.top + dy, 0, 0, flags | SWP_NOSIZE) };
+        let new_top = ctx.work.top - pad_t;
+        let cur_h = wr.bottom - wr.top;
+        let max_h = ctx.work.height() + pad_t + pad_b;
+        if new_top + cur_h > ctx.work.bottom + pad_b {
+            let new_h = cur_h.min(max_h).max(160);
+            let _ = unsafe {
+                SetWindowPos(
+                    hwnd,
+                    None,
+                    wr.left,
+                    new_top,
+                    wr.right - wr.left,
+                    new_h,
+                    flags,
+                )
+            };
+        } else {
+            let _ = unsafe { SetWindowPos(hwnd, None, wr.left, new_top, 0, 0, flags | SWP_NOSIZE) };
+        }
     }
 }

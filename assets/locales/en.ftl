@@ -65,6 +65,7 @@ top-desktop = Desktop
 cc-title = Control Center
 cc-network = Network
 cc-online = Connected
+cc-clean-desktop = Clean Desktop
 cc-offline = Offline
 cc-game-guard = Game Guard
 cc-replace-taskbar = Replace Taskbar

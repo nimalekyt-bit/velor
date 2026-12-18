@@ -54,6 +54,7 @@ pub struct TopBarController {
     capture: Option<DesktopCaptureRoi>,
     _appbar: Option<AppBarRegistration>,
     bounds: PhysicalRect,
+    mon_bounds: PhysicalRect,
     scale: f32,
     visible: bool,
     active_app: String,
@@ -102,7 +103,7 @@ impl TopBarController {
         if !rctx.use_capture
             && let Some(ref mut cap) = capture
         {
-            capture_static_roi(bounds, cap, &rctx.gpu, guard);
+            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         let appbar = (!smoke_test)
             .then(|| AppBarRegistration::register(host.hwnd(), DockPosition::Top, bounds));
@@ -116,6 +117,7 @@ impl TopBarController {
             capture,
             _appbar: appbar,
             bounds,
+            mon_bounds: mon.bounds,
             scale,
             visible: !smoke_test,
             active_app: i18n.text("top-desktop"),
@@ -332,10 +334,7 @@ impl TopBarController {
 
     pub fn refresh_static_capture(&mut self, gpu: &GpuDevice, guard: &mut VelorAppState) {
         if let Some(ref mut cap) = self.capture {
-            self.host.set_exclude_from_capture(true);
-            std::thread::sleep(std::time::Duration::from_millis(16));
-            capture_static_roi(self.bounds, cap, gpu, guard);
-            self.host.set_exclude_from_capture(false);
+            capture_static_roi(self.bounds, self.mon_bounds, cap, gpu, guard);
             self.needs_redraw = true;
         }
     }

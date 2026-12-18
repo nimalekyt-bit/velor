@@ -110,7 +110,8 @@ impl PreviewManager {
                     let bounds = dip_to_padded_bounds(target_dip, scale);
                     let prev_morph = self.active.as_ref().map(|p| p.morph());
                     if let Ok(pop) = WindowPreviewPopup::open(
-                        &exe_path, entries, target_dip, bounds, scale, prev_morph, guard, rctx,
+                        &exe_path, entries, target_dip, bounds, mon.bounds, scale, prev_morph,
+                        guard, rctx,
                     ) {
                         self.active = Some(pop);
                     }
@@ -158,7 +159,7 @@ fn compute_anchor_rect(
     };
     let min_x = mon.bounds.left as f32 + margin;
     let max_x = (mon.bounds.right as f32 - w_px - margin).max(min_x);
-    let min_y = mon.bounds.top as f32 + 34.0 * scale;
+    let min_y = mon.bounds.top as f32 + 30.0 * scale;
     let max_y = (mon.bounds.bottom as f32 - h_px - margin).max(min_y);
     x = x.clamp(min_x, max_x);
     y = y.clamp(min_y, max_y);

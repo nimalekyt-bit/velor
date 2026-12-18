@@ -3,6 +3,7 @@ use core_types::{DockPosition, LayoutMode, MaterialKind, MonitorInfo, PhysicalRe
 use i18n::I18nService;
 use physics::Spring;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
+use render_engine::icon_atlas::IconGpuCache;
 use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
 use std::path::Path;
 use std::sync::mpsc::Receiver;
@@ -10,7 +11,7 @@ use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
-    FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel,
+    FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel_with_icons,
 };
 use crate::macos_icons::{push_sidebar_badge, push_traffic_lights};
 use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
@@ -27,6 +28,7 @@ pub struct SettingsWindow {
     capture: Option<DesktopCaptureRoi>,
     bounds: PhysicalRect,
     scale: f32,
+    thumb_cache: IconGpuCache,
     active_tab: usize,
     tab_pill_y: Spring,
     open_spring: Spring,
@@ -67,7 +69,7 @@ impl SettingsWindow {
         if !rctx.use_capture
             && let Some(ref mut cap) = capture
         {
-            capture_static_roi(bounds, cap, &rctx.gpu, guard);
+            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
         let mut open_spring = Spring::new(0.84);
@@ -79,6 +81,7 @@ impl SettingsWindow {
             capture,
             bounds,
             scale,
+            thumb_cache: IconGpuCache::new(16),
             active_tab: 0,
             tab_pill_y: Spring::new(72.0),
             open_spring,
@@ -247,11 +250,21 @@ impl SettingsWindow {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
         let dark = theme.tint_color[0] < 0.45;
         let tint = if dark {
-            [0.09, 0.11, 0.15, 0.68]
+            [0.08, 0.10, 0.15, 0.60]
         } else {
-            [0.94, 0.96, 0.99, 0.78]
+            [0.95, 0.96, 0.99, 0.78]
         };
-        render_glass_panel(
+        let icons = if self.active_tab == 1 {
+            crate::settings_wallpapers::collect_wallpaper_icons(
+                &mut self.thumb_cache,
+                self.scale,
+                alpha,
+                rctx,
+            )
+        } else {
+            Vec::new()
+        };
+        render_glass_panel_with_icons(
             GlassPanelParams {
                 dcomp: &self.dcomp,
                 capture: self.capture.as_ref(),
@@ -264,14 +277,16 @@ impl SettingsWindow {
                 squircle_power: 3.0,
                 refraction_ior: 1.06,
                 chromatic_aberration: 0.0,
-                specular_strength: 0.24,
+                specular_strength: 0.22,
                 tint_color: tint,
-                rim_color: [1.0, 1.0, 1.0, 0.24],
+                rim_color: [1.0, 1.0, 1.0, 0.18],
                 size_k: 0.90 + 0.10 * alpha,
                 alpha,
                 time_sec,
             },
-            rctx,
+            &icons,
+            &rctx.gpu,
+            &mut rctx.render_engine,
         );
         self.draw_overlay(alpha, i18n, guard, theme, rctx);
         let _ = self.dcomp.present();
@@ -339,7 +354,7 @@ impl SettingsWindow {
         dark: bool,
         fg: [f32; 4],
         sub: [f32; 4],
-        accent: [f32; 4],
+        _accent: [f32; 4],
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
         let side_fill = if dark {
@@ -387,8 +402,8 @@ impl SettingsWindow {
                 w: 176.0 * s,
                 h: 36.0 * s,
                 radius: 9.0 * s,
-                fill: [accent[0], accent[1], accent[2], 0.30 * alpha],
-                border: [accent[0], accent[1], accent[2], 0.58 * alpha],
+                fill: [1.0, 1.0, 1.0, 0.13 * alpha],
+                border: [0.0; 4],
             },
         ]);
         push_traffic_lights(s, alpha, self.lights_hovered, cmds);

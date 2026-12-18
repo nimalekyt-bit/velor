@@ -66,6 +66,7 @@ top-desktop = Рабочий стол
 cc-title = Пункт управления
 cc-network = Сеть
 cc-online = Подключено
+cc-clean-desktop = Чистый стол
 cc-offline = Нет сети
 cc-game-guard = Game Guard
 cc-replace-taskbar = Заменить панель Windows

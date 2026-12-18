@@ -132,7 +132,7 @@ fn prepare_startup(
     {
         let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, bounds);
         if !cap.has_valid_frame {
-            capture_static_roi(bounds, cap, &rctx.gpu, &mut guard);
+            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, &mut guard);
         }
     }
     if guard.config.layout == LayoutMode::DualBar {
@@ -336,6 +336,7 @@ fn step_frame_and_surfaces(
         host,
         theme.material,
         next_bounds,
+        mon.bounds,
         current_bounds,
         guard,
         rctx,
