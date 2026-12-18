@@ -59,6 +59,10 @@ pub struct DisplaySettings {
     pub oled_idle_dim: f32,
     pub oled_pixel_shift_px: f32,
     pub fps_cap: Option<u32>,
+    #[serde(default = "default_true")]
+    pub multi_monitor_bars: bool,
+    #[serde(default = "default_true")]
+    pub show_windows_all_monitors: bool,
 }
 
 impl Default for DisplaySettings {
@@ -69,6 +73,8 @@ impl Default for DisplaySettings {
             oled_idle_dim: 0.85,
             oled_pixel_shift_px: 1.5,
             fps_cap: None,
+            multi_monitor_bars: true,
+            show_windows_all_monitors: true,
         }
     }
 }
@@ -117,6 +123,10 @@ pub struct VelorConfig {
     pub pins_imported: bool,
     #[serde(default = "default_true")]
     pub smart_autohide: bool,
+    #[serde(default)]
+    pub active_wallpaper: Option<String>,
+    #[serde(default)]
+    pub original_wallpaper: Option<String>,
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
@@ -150,6 +160,8 @@ impl Default for VelorConfig {
             onboarding_completed: false,
             pins_imported: false,
             smart_autohide: true,
+            active_wallpaper: None,
+            original_wallpaper: None,
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),

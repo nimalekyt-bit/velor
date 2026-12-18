@@ -9,6 +9,9 @@ use crate::settings_controls::{
     CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_action_button,
     push_heading, push_segmented, push_slider, push_theme_preview_card, push_toggle,
 };
+use crate::settings_wallpapers::{
+    apply_wallpaper_preset, build_wallpapers_tab, restore_original_wallpaper,
+};
 use crate::state::VelorAppState;
 
 pub fn build_tab_ui(
@@ -21,8 +24,9 @@ pub fn build_tab_ui(
 ) {
     match tab {
         0 => build_appearance_tab(p, i18n, guard, cmds, hits),
-        1 => build_dock_tab(p, i18n, guard, cmds, hits),
-        2 => build_animations_tab(p, i18n, guard, cmds, hits),
+        1 => build_wallpapers_tab(p, i18n, guard, cmds, hits),
+        2 => build_dock_tab(p, i18n, guard, cmds, hits),
+        3 => build_animations_tab(p, i18n, guard, cmds, hits),
         _ => build_system_tab(p, i18n, guard, cmds, hits),
     }
 }
@@ -212,7 +216,7 @@ fn build_system_tab(
     push_toggle(
         i18n.text("cc-game-guard"),
         guard.config.game_guard.enabled,
-        68.0,
+        64.0,
         ControlAction::ToggleGameGuard,
         p,
         cmds,
@@ -221,8 +225,17 @@ fn build_system_tab(
     push_toggle(
         i18n.text("settings-oled-care"),
         guard.config.display.oled_care_enabled,
-        126.0,
+        118.0,
         ControlAction::ToggleOledCare,
+        p,
+        cmds,
+        hits,
+    );
+    push_toggle(
+        i18n.text("settings-multi-monitor"),
+        guard.config.display.multi_monitor_bars,
+        172.0,
+        ControlAction::ToggleMultiMonitorBars,
         p,
         cmds,
         hits,
@@ -233,7 +246,7 @@ fn build_system_tab(
         ("Auto".to_owned(), "auto".to_owned()),
     ];
     push_segmented(
-        190.0,
+        232.0,
         &langs,
         |l| guard.config.locale == *l,
         ControlAction::SetLocale,
@@ -243,23 +256,35 @@ fn build_system_tab(
     );
     push_action_button(
         i18n.text("settings-import-pins"),
-        244.0,
+        282.0,
         ControlAction::ImportWindowsPins,
         p,
         cmds,
         hits,
     );
+    push_telemetry_card(p, i18n, guard, cmds);
+}
 
+fn push_telemetry_card(
+    p: ThemePalette<'_>,
+    i18n: &I18nService,
+    guard: &VelorAppState,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
     let s = p.s;
     let snap = guard.snapshot(p.theme.material);
     let stats_line = format!(
-        "{:.0} FPS  |  GPU {:.2} ms  |  RAM {:.1} MB  |  {} windows",
-        snap.fps_estimate, snap.gpu_frame_ms, snap.working_set_mb, snap.window_count
+        "{:.0} FPS | GPU {:.1} ms | RAM {:.0} MB | {} win | {} disp",
+        snap.fps_estimate,
+        snap.gpu_frame_ms,
+        snap.working_set_mb,
+        snap.window_count,
+        guard.monitors.len().max(1)
     );
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: CONTENT_X * s,
-            y: 304.0 * s,
+            y: 338.0 * s,
             w: CONTENT_W * s,
             h: 74.0 * s,
             radius: 12.0 * s,
@@ -269,7 +294,7 @@ fn build_system_tab(
         OverlayDrawCmd::Text {
             text: i18n.text("settings-telemetry"),
             x: (CONTENT_X + 16.0) * s,
-            y: 314.0 * s,
+            y: 348.0 * s,
             w: 320.0 * s,
             h: 20.0 * s,
             color: p.sub,
@@ -280,11 +305,11 @@ fn build_system_tab(
         OverlayDrawCmd::Text {
             text: stats_line,
             x: (CONTENT_X + 16.0) * s,
-            y: 342.0 * s,
+            y: 376.0 * s,
             w: (CONTENT_W - 32.0) * s,
             h: 24.0 * s,
             color: p.fg,
-            size_px: 13.2 * s,
+            size_px: 13.0 * s,
             bold: false,
             align: OverlayTextAlign::Left,
         },
@@ -305,6 +330,8 @@ pub fn apply_control_action(
             guard.config.active_theme = id.clone();
             *theme = load_active_theme(&guard.config, guard.safe_mode);
         }
+        ControlAction::SelectWallpaper(id) => apply_wallpaper_preset(id, guard),
+        ControlAction::RestoreOriginalWallpaper => restore_original_wallpaper(guard),
         ControlAction::SliderIconSize => guard.config.icon_size_dip = 36.0 + ratio * 32.0,
         ControlAction::SliderMag => guard.config.magnification_scale = 1.0 + ratio * 0.8,
         ControlAction::SliderSpacing => guard.config.icon_spacing_dip = 2.0 + ratio * 14.0,
@@ -337,6 +364,9 @@ pub fn apply_control_action(
         }
         ControlAction::ToggleOledCare => {
             guard.config.display.oled_care_enabled = !guard.config.display.oled_care_enabled;
+        }
+        ControlAction::ToggleMultiMonitorBars => {
+            guard.config.display.multi_monitor_bars = !guard.config.display.multi_monitor_bars;
         }
         ControlAction::ImportWindowsPins => {
             let pins = win_platform::taskbar_pins::read_windows_taskbar_pins();

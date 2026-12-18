@@ -1,7 +1,7 @@
 use config::profiles::resolve_render_profile;
 use config::watcher::ConfigWatcher;
 use config::{ThemeConfig, VelorConfig, VelorPaths};
-use core_types::{LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
 use diagnostics::SafeModeTracker;
 use game_guard::{ProcessRules, detect_fullscreen_signal};
 use i18n::I18nService;
@@ -24,7 +24,7 @@ use crate::state::VelorAppState;
 use crate::top_bar::TopBarController;
 use crate::ui_surfaces::{
     UiSurfaces, cleanup_runtime_files, ensure_watchdog_spawned, init_render_context,
-    log_startup_info, step_secondary_surfaces, sync_work_area,
+    log_startup_info, step_secondary_surfaces, sync_work_area, update_bounds_and_capture,
 };
 
 pub fn run(
@@ -332,7 +332,7 @@ fn step_frame_and_surfaces(
     let icon_spring_active = guard.sync_icon_springs(latest_frame, dt);
     let next_bounds = frame_to_abs_rect(mon, latest_frame);
     update_bounds_and_capture(
-        args,
+        args.smoke_test,
         host,
         theme.material,
         next_bounds,
@@ -456,44 +456,4 @@ fn sync_game_guard_visibility(
         rctx.scheduler.request_redraw();
     }
     false
-}
-
-fn update_bounds_and_capture(
-    args: &CliArgs,
-    host: &HostWindow,
-    material: MaterialKind,
-    next_bounds: PhysicalRect,
-    current_bounds: &mut PhysicalRect,
-    guard: &mut VelorAppState,
-    rctx: &mut RenderContext,
-) {
-    if next_bounds != *current_bounds {
-        *current_bounds = next_bounds;
-        host.set_bounds(next_bounds);
-        let w = next_bounds.width().max(1) as u32;
-        let h = next_bounds.height().max(1) as u32;
-        let _ = rctx.dcomp.resize(&rctx.gpu.device, w, h);
-        if let Some(ref mut cap) = rctx.capture {
-            let _ = cap.resize(&rctx.gpu.device, w, h);
-        }
-        rctx.scheduler.request_redraw();
-        if !rctx.use_capture
-            && !args.smoke_test
-            && is_optical(material)
-            && let Some(ref mut cap) = rctx.capture
-        {
-            host.set_exclude_from_capture(true);
-            std::thread::sleep(Duration::from_millis(20));
-            capture_static_roi(*current_bounds, cap, &rctx.gpu, guard);
-            host.set_exclude_from_capture(false);
-        }
-    }
-
-    if rctx.use_capture
-        && !guard.game_guard_paused
-        && let Some(ref mut cap) = rctx.capture
-        && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, *current_bounds)
-    {
-        rctx.scheduler.request_redraw();
-    }
 }

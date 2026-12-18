@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
 use plugins_api::UiNode;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
@@ -8,6 +8,7 @@ use render_engine::{
     D2DOverlayRenderer, DCompSurface, GpuDevice, PanelRenderEngine, RenderScheduler,
 };
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tray_widgets::system_tray_bridge::SystemTrayBridge;
 use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
@@ -19,9 +20,12 @@ use crate::context_menus::{
     build_view_popup_items, build_windows_popup_items,
 };
 use crate::control_center::ControlCenterPopup;
-use crate::frame_render::RenderContext;
+use crate::event_dispatch::is_optical;
+use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_popup::GlassPopupMenu;
+use crate::multi_monitor::MultiMonitorManager;
 use crate::onboarding::should_show_onboarding;
+use crate::preview_manager::PreviewManager;
 use crate::settings_window::SettingsWindow;
 use crate::state::VelorAppState;
 use crate::top_bar::{TopBarAction, TopBarController, TopZone};
@@ -29,6 +33,9 @@ use crate::tray_popover::TrayPopover;
 
 pub struct UiSurfaces {
     pub top_bar: Option<TopBarController>,
+    pub multi_mon: MultiMonitorManager,
+    pub previews: PreviewManager,
+    pub popup_monitor: Option<MonitorInfo>,
     pub popup: Option<GlassPopupMenu>,
     pub control_center: Option<ControlCenterPopup>,
     pub settings: Option<SettingsWindow>,
@@ -42,6 +49,9 @@ impl UiSurfaces {
     pub fn new(smoke_test: bool) -> Self {
         Self {
             top_bar: None,
+            multi_mon: MultiMonitorManager::new(),
+            previews: PreviewManager::new(),
+            popup_monitor: None,
             popup: None,
             control_center: None,
             settings: None,
@@ -189,35 +199,23 @@ pub fn step_secondary_surfaces(
     }
 
     if let Some(ref mut bar) = surfaces.top_bar {
-        for act in bar.tick(i18n, time_sec, theme, guard, rctx, smoke_test) {
-            match act {
-                TopBarAction::OpenMenu(zone, sx, sy) => {
-                    let items = match zone {
-                        TopZone::File => build_file_popup_items(i18n),
-                        TopZone::View => build_view_popup_items(i18n, guard),
-                        TopZone::Windows => build_windows_popup_items(i18n, guard),
-                        _ => build_system_popup_items(i18n, guard),
-                    };
-                    surfaces.popup =
-                        GlassPopupMenu::open(mon, sx, sy, items, theme, guard, rctx).ok();
-                }
-                TopBarAction::OpenDockMenu(sx, sy) => {
-                    let items = build_dock_items(i18n, guard);
-                    surfaces.popup =
-                        GlassPopupMenu::open(mon, sx, sy, items, theme, guard, rctx).ok();
-                }
-                TopBarAction::ToggleControlCenter => {
-                    guard.toggle_control_center_requested = true;
-                }
-                TopBarAction::ToggleTray(anchor_x) => {
-                    guard.toggle_tray_requested = Some(anchor_x);
-                }
-            }
+        let acts = bar.tick(i18n, time_sec, theme, guard, rctx, smoke_test);
+        for act in acts {
+            dispatch_top_bar_action(mon, act, i18n, guard, theme, rctx, surfaces);
         }
+    }
+    let sec_acts = surfaces
+        .multi_mon
+        .sync_and_tick(smoke_test, i18n, time_sec, guard, theme, rctx);
+    for (sec_mon, act) in sec_acts {
+        dispatch_top_bar_action(&sec_mon, act, i18n, guard, theme, rctx, surfaces);
     }
 
     handle_open_requests(mon, guard, theme, rctx, surfaces);
-    step_open_popups(
+    let preview_active = surfaces
+        .previews
+        .tick(smoke_test, dt, time_sec, mon, i18n, guard, theme, rctx);
+    let (popups_active, exit_req) = step_open_popups(
         dt,
         time_sec,
         locales_dir,
@@ -226,7 +224,41 @@ pub fn step_secondary_surfaces(
         theme,
         rctx,
         surfaces,
-    )
+    );
+    (preview_active || popups_active, exit_req)
+}
+
+fn dispatch_top_bar_action(
+    mon: &MonitorInfo,
+    act: TopBarAction,
+    i18n: &I18nService,
+    guard: &mut VelorAppState,
+    theme: &ThemeConfig,
+    rctx: &mut RenderContext,
+    surfaces: &mut UiSurfaces,
+) {
+    surfaces.popup_monitor = Some(mon.clone());
+    match act {
+        TopBarAction::OpenMenu(zone, sx, sy) => {
+            let items = match zone {
+                TopZone::File => build_file_popup_items(i18n),
+                TopZone::View => build_view_popup_items(i18n, guard),
+                TopZone::Windows => build_windows_popup_items(i18n, guard),
+                _ => build_system_popup_items(i18n, guard),
+            };
+            surfaces.popup = GlassPopupMenu::open(mon, sx, sy, items, theme, guard, rctx).ok();
+        }
+        TopBarAction::OpenDockMenu(sx, sy) => {
+            let items = build_dock_items(i18n, guard);
+            surfaces.popup = GlassPopupMenu::open(mon, sx, sy, items, theme, guard, rctx).ok();
+        }
+        TopBarAction::ToggleControlCenter => {
+            guard.toggle_control_center_requested = true;
+        }
+        TopBarAction::ToggleTray(anchor_x) => {
+            guard.toggle_tray_requested = Some(anchor_x);
+        }
+    }
 }
 
 fn handle_open_requests(
@@ -236,13 +268,18 @@ fn handle_open_requests(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
+    let target_mon = surfaces
+        .popup_monitor
+        .clone()
+        .unwrap_or_else(|| mon.clone());
     if guard.toggle_control_center_requested {
         guard.toggle_control_center_requested = false;
         surfaces.tray_popover = None;
         if surfaces.control_center.is_some() {
             surfaces.control_center = None;
         } else {
-            surfaces.control_center = ControlCenterPopup::open(mon, theme, guard, rctx).ok();
+            surfaces.control_center =
+                ControlCenterPopup::open(&target_mon, theme, guard, rctx).ok();
         }
     }
     if let Some(anchor_raw) = guard.toggle_tray_requested.take() {
@@ -251,12 +288,12 @@ fn handle_open_requests(
             surfaces.tray_popover = None;
         } else {
             let anchor_x = if anchor_raw < 0 {
-                mon.bounds.right - (180.0 * mon.scale_factor().factor()) as i32
+                target_mon.bounds.right - (180.0 * target_mon.scale_factor().factor()) as i32
             } else {
                 anchor_raw
             };
             surfaces.tray_popover =
-                TrayPopover::open(mon, anchor_x, &surfaces.tray_bridge, guard, rctx).ok();
+                TrayPopover::open(&target_mon, anchor_x, &surfaces.tray_bridge, guard, rctx).ok();
         }
     }
     if guard.open_settings_requested {
@@ -318,4 +355,49 @@ fn step_open_popups(
         || surfaces.settings.is_some()
         || surfaces.tray_popover.is_some();
     (any, exit_req)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_bounds_and_capture(
+    smoke_test: bool,
+    host: &HostWindow,
+    material: MaterialKind,
+    next_bounds: PhysicalRect,
+    current_bounds: &mut PhysicalRect,
+    guard: &mut VelorAppState,
+    rctx: &mut RenderContext,
+) {
+    let bounds_changed = next_bounds != *current_bounds;
+    let force_bg = guard.backdrop_refresh_requested;
+    guard.backdrop_refresh_requested = false;
+    if bounds_changed {
+        *current_bounds = next_bounds;
+        host.set_bounds(next_bounds);
+        let w = next_bounds.width().max(1) as u32;
+        let h = next_bounds.height().max(1) as u32;
+        let _ = rctx.dcomp.resize(&rctx.gpu.device, w, h);
+        if let Some(ref mut cap) = rctx.capture {
+            let _ = cap.resize(&rctx.gpu.device, w, h);
+        }
+        rctx.scheduler.request_redraw();
+    }
+    if (bounds_changed || force_bg)
+        && !rctx.use_capture
+        && !smoke_test
+        && is_optical(material)
+        && let Some(ref mut cap) = rctx.capture
+    {
+        host.set_exclude_from_capture(true);
+        std::thread::sleep(Duration::from_millis(20));
+        capture_static_roi(*current_bounds, cap, &rctx.gpu, guard);
+        host.set_exclude_from_capture(false);
+        rctx.scheduler.request_redraw();
+    }
+    if rctx.use_capture
+        && !guard.game_guard_paused
+        && let Some(ref mut cap) = rctx.capture
+        && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, *current_bounds)
+    {
+        rctx.scheduler.request_redraw();
+    }
 }

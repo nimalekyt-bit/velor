@@ -112,7 +112,15 @@ pub fn render_single_frame(
         icons: &srv_items,
         indicators: &indicators,
     });
-    crate::dock_drop_ui::draw_dock_tooltip(hovered_tip, theme, scale, guard, rctx);
+    guard.hovered_anchor_screen = hovered_tip.as_ref().map(|(_, pos)| {
+        (
+            mon.bounds.left + (cur_frame.surface_bounds.x * scale) as i32 + pos[0] as i32,
+            mon.bounds.top + (cur_frame.surface_bounds.y * scale) as i32 + pos[1] as i32,
+        )
+    });
+    if !guard.preview_open {
+        crate::dock_drop_ui::draw_dock_tooltip(hovered_tip, theme, scale, guard, rctx);
+    }
     crate::dock_drop_ui::draw_external_drop_overlay(cur_frame, theme, scale, guard, rctx);
     let _ = rctx.dcomp.present();
     guard.fps_estimate = 1.0 / dt;

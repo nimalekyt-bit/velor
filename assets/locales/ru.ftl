@@ -110,3 +110,17 @@ tray-title = Трей
 tray-empty = Нет значков — ↻
 tray-hint = ЛКМ • ПКМ • 2×ЛКМ
 menu-system-tray = Системный трей...
+settings-tab-wallpapers = Обои
+wallpaper-section-desc = Обои высокого разрешения в стиле macOS
+wallpaper-restore = Восстановить оригинальные обои Windows
+wallpaper-applied = Активны
+wallpaper-sequoia-sunrise = Sequoia Рассвет
+wallpaper-sequoia-midnight = Sequoia Полночь
+wallpaper-sonoma-horizon = Sonoma Горизонт
+wallpaper-ventura-wave = Ventura Волна
+wallpaper-monterey-prism = Monterey Призма
+wallpaper-obsidian-glass = Obsidian Стекло
+settings-multi-monitor = Верхняя панель на всех мониторах
+preview-close-window = Закрыть
+preview-minimized = Свёрнуто
+

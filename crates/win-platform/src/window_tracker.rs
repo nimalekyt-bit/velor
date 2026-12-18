@@ -18,14 +18,26 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::uipi_access::query_process_image_path;
 
-#[must_use]
-pub fn enumerate_real_windows() -> Vec<AppItem> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppWindowEntry {
+    pub id: WindowId,
+    pub title: String,
+    pub minimized: bool,
+}
+
+fn collect_raw_windows() -> Vec<(HWND, String, String, bool)> {
     let mut raw_windows: Vec<(HWND, String, String, bool)> = Vec::new();
     let ptr = (&raw mut raw_windows).cast::<std::ffi::c_void>();
     // SAFETY: EnumWindows calls enum_proc synchronously with valid pointer to raw_windows.
     unsafe {
         let _ = EnumWindows(Some(enum_proc), LPARAM(ptr as isize));
     }
+    raw_windows
+}
+
+#[must_use]
+pub fn enumerate_real_windows() -> Vec<AppItem> {
+    let raw_windows = collect_raw_windows();
 
     let fg = unsafe { GetForegroundWindow() };
     let mut grouped: BTreeMap<String, AppItem> = BTreeMap::new();
@@ -78,6 +90,32 @@ pub fn activate_or_toggle_window(window_id: WindowId) {
             let _ = SetForegroundWindow(hwnd);
         }
     }
+}
+
+pub fn activate_window(window_id: WindowId) {
+    let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
+    // SAFETY: Restoring (if minimized) and focusing a previously enumerated top-level HWND.
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+#[must_use]
+pub fn enumerate_windows_for_exe(exe_path: &str) -> Vec<AppWindowEntry> {
+    let target = exe_path.to_lowercase();
+    collect_raw_windows()
+        .into_iter()
+        .filter(|(_, _, exe, _)| exe.to_lowercase() == target)
+        .take(4)
+        .map(|(hwnd, title, _, minimized)| AppWindowEntry {
+            id: WindowId(hwnd.0 as isize),
+            title,
+            minimized,
+        })
+        .collect()
 }
 
 pub fn launch_app(exe_path: &str) -> bool {

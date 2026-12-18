@@ -109,3 +109,17 @@ tray-title = Tray
 tray-empty = No tray icons — ↻
 tray-hint = LMB • RMB • 2×LMB
 menu-system-tray = System Tray...
+settings-tab-wallpapers = Wallpapers
+wallpaper-section-desc = macOS-style high-resolution desktop wallpapers
+wallpaper-restore = Restore Original Windows Wallpaper
+wallpaper-applied = Active
+wallpaper-sequoia-sunrise = Sequoia Sunrise
+wallpaper-sequoia-midnight = Sequoia Midnight
+wallpaper-sonoma-horizon = Sonoma Horizon
+wallpaper-ventura-wave = Ventura Wave
+wallpaper-monterey-prism = Monterey Prism
+wallpaper-obsidian-glass = Obsidian Glass
+settings-multi-monitor = Menu bar on all monitors
+preview-close-window = Close
+preview-minimized = Minimized
+

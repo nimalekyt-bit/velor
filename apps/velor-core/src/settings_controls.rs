@@ -9,6 +9,8 @@ pub const CONTENT_W: f32 = 528.0;
 #[derive(Debug, Clone)]
 pub enum ControlAction {
     SelectTheme(String),
+    SelectWallpaper(String),
+    RestoreOriginalWallpaper,
     SliderIconSize,
     SliderMag,
     SliderSpacing,
@@ -20,6 +22,7 @@ pub enum ControlAction {
     ToggleScreenshotFriendly,
     ToggleGameGuard,
     ToggleOledCare,
+    ToggleMultiMonitorBars,
     ImportWindowsPins,
     SetLocale(String),
 }

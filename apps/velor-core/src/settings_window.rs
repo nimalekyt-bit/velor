@@ -219,7 +219,7 @@ impl SettingsWindow {
             }
         }
         if (12.0..=186.0).contains(&lx) {
-            for t in 0..4 {
+            for t in 0..5 {
                 let ty = 72.0 + t as f32 * 44.0;
                 if ly >= ty && ly < ty + 36.0 {
                     self.active_tab = t;
@@ -394,6 +394,7 @@ impl SettingsWindow {
         push_traffic_lights(s, alpha, self.lights_hovered, cmds);
         let tab_keys = [
             "settings-tab-appearance",
+            "settings-tab-wallpapers",
             "settings-tab-dock",
             "settings-tab-animations",
             "settings-tab-system",
