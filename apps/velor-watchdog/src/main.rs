@@ -25,4 +25,5 @@ fn main() {
         }
     }
     let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+    win_platform::appbar::restore_default_work_area();
 }

@@ -24,7 +24,7 @@ use crate::state::VelorAppState;
 use crate::top_bar::TopBarController;
 use crate::ui_surfaces::{
     UiSurfaces, cleanup_runtime_files, ensure_watchdog_spawned, init_render_context,
-    log_startup_info, step_secondary_surfaces,
+    log_startup_info, step_secondary_surfaces, sync_work_area,
 };
 
 pub fn run(
@@ -143,6 +143,7 @@ fn prepare_startup(
         let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
         ensure_watchdog_spawned(&mut surfaces.watchdog_spawned);
     }
+    sync_work_area(args.smoke_test, mon, &guard, surfaces);
     log_startup_info(args, mon, &guard, theme, i18n);
 }
 
@@ -310,6 +311,7 @@ fn step_frame_and_surfaces(
         now,
         last_win_poll,
         win_events,
+        mon,
         guard,
         rctx,
         surfaces,
@@ -391,6 +393,7 @@ fn poll_runtime_signals(
     now: Instant,
     last_win_poll: &mut Instant,
     win_events: &WinEventWatcher,
+    mon: &MonitorInfo,
     guard: &mut VelorAppState,
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
@@ -402,10 +405,19 @@ fn poll_runtime_signals(
     {
         cap.release_for_game_mode();
     }
+    sync_work_area(smoke_test, mon, guard, surfaces);
     guard.tray_icon_count = surfaces.tray_bridge.active_count();
+    let events_dirty = win_events.take_dirty();
     let fallback_due = now.duration_since(*last_win_poll).as_millis() >= 2000;
-    if (win_events.take_dirty() || fallback_due) && guard.refresh_apps() {
+    if (events_dirty || fallback_due) && guard.refresh_apps() {
         rctx.scheduler.request_redraw();
+    }
+    if (events_dirty || fallback_due)
+        && !smoke_test
+        && !guard.game_guard_paused
+        && let Some(work) = surfaces.work_area.active_rect()
+    {
+        win_platform::window_tracker::clamp_windows_to_work_area(work, mon.bounds);
     }
     if fallback_due {
         *last_win_poll = now;

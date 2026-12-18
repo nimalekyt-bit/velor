@@ -9,6 +9,7 @@ use render_engine::{
 };
 use std::path::{Path, PathBuf};
 use tray_widgets::system_tray_bridge::SystemTrayBridge;
+use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
 
 use crate::autostart::build_autostart_command;
@@ -33,6 +34,7 @@ pub struct UiSurfaces {
     pub settings: Option<SettingsWindow>,
     pub tray_popover: Option<TrayPopover>,
     pub tray_bridge: SystemTrayBridge,
+    pub work_area: WorkAreaReservation,
     pub watchdog_spawned: bool,
 }
 
@@ -45,6 +47,7 @@ impl UiSurfaces {
             settings: None,
             tray_popover: None,
             tray_bridge: SystemTrayBridge::start(!smoke_test),
+            work_area: WorkAreaReservation::default(),
             watchdog_spawned: false,
         }
     }
@@ -114,11 +117,34 @@ pub fn log_startup_info(
     }
 }
 
+pub fn sync_work_area(
+    smoke_test: bool,
+    mon: &MonitorInfo,
+    guard: &VelorAppState,
+    surfaces: &mut UiSurfaces,
+) {
+    if smoke_test || guard.game_guard_paused {
+        return;
+    }
+    let top_bar_px = if guard.config.layout == LayoutMode::DualBar && !guard.hidden_by_user {
+        (30.0 * mon.scale_factor().factor()).round() as i32
+    } else {
+        0
+    };
+    let replace = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
+    if surfaces.work_area.sync(mon.bounds, top_bar_px, replace)
+        && let Some(work) = surfaces.work_area.active_rect()
+    {
+        win_platform::window_tracker::clamp_windows_to_work_area(work, mon.bounds);
+    }
+}
+
 pub fn cleanup_runtime_files(endpoint_file: &Path, replace_taskbar: bool) {
     let _ = std::fs::remove_file(endpoint_file);
     if replace_taskbar {
         let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
     }
+    win_platform::appbar::restore_default_work_area();
 }
 
 pub fn ensure_watchdog_spawned(spawned: &mut bool) {
