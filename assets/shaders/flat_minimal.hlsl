@@ -34,14 +34,25 @@ float4 main(PSIn i) : SV_TARGET
     float dShadow = sdSquircleBox(local - float2(0.0, 6.0), PanelHalfSize, CornerRadius, SquirclePower);
 
     float aa = 1.0 - smoothstep(-0.85, 0.85, d);
-    float shadow = exp(-max(dShadow, 0.0) * 0.11) * 0.40 * step(0.0, d);
+    float shadowFalloff = exp(-max(dShadow, 0.0) * 0.12) * (1.0 - smoothstep(5.0, 19.0, d));
+    float shadow = shadowFalloff * 0.42 * step(0.0, d) * DimFactor;
 
     float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
-    float topLight = saturate(-n2.y * 0.7 + 0.35);
-    float3 baseCol = applyDither(TintColor.rgb * DimFactor, px);
-    float rimMask = smoothstep(-1.9, -0.2, d) * (1.0 - smoothstep(-0.2, 1.1, d));
-    float3 col = lerp(baseCol, RimColor.rgb, rimMask * RimColor.a * (0.5 + 0.5 * topLight));
+    float topLight = saturate(-n2.y * 0.78 + 0.28);
+    float innerSheen = saturate(0.5 - local.y / max(PanelHalfSize.y * 2.0, 1.0));
 
-    float alpha = saturate(max(TintColor.a * aa, shadow));
-    return float4(col * aa, alpha);
+    float2 toCursor = CursorPos - px;
+    float cursorGlow = exp(-dot(toCursor, toCursor) / 14000.0);
+
+    float3 baseCol = TintColor.rgb + RimColor.rgb * (innerSheen * 0.055 * (0.4 + SpecularStrength));
+    baseCol += AccentColor.rgb * (cursorGlow * 0.055 * (0.35 + SpecularStrength));
+
+    float rimMask = smoothstep(-1.6, -0.25, d) * (1.0 - smoothstep(-0.25, 0.75, d));
+    float rimIntensity = RimColor.a * (0.35 + 0.65 * topLight + 0.35 * cursorGlow);
+    float3 col = lerp(baseCol, RimColor.rgb, saturate(rimMask * rimIntensity));
+    col = saturate(applyDither(col * DimFactor, px));
+
+    float bodyAlpha = TintColor.a;
+    float alpha = saturate(max(aa * bodyAlpha, shadow));
+    return float4(col * aa * bodyAlpha, alpha);
 }

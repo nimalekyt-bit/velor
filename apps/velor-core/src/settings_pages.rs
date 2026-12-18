@@ -374,6 +374,7 @@ pub fn apply_control_action(
         ControlAction::SelectTheme(id) => {
             guard.config.active_theme = id.clone();
             *theme = load_active_theme(&guard.config, guard.safe_mode);
+            guard.backdrop_refresh_requested = true;
         }
         ControlAction::SelectWallpaper(id) => apply_wallpaper_preset(id, guard),
         ControlAction::PickCustomWallpaper => pick_and_apply_custom_wallpaper(guard),

@@ -202,7 +202,7 @@ pub fn push_top_bar_header(
     sh: f32,
     bar_h_dip: f32,
     fg: [f32; 4],
-    _accent: [f32; 4],
+    rim: [f32; 4],
     active_app: &str,
     hovered_bounds: Option<(f32, f32)>,
     menu_labels: &[(f32, f32, &str)],
@@ -215,7 +215,7 @@ pub fn push_top_bar_header(
             w: (x2 - x1) * s,
             h: (bar_h_dip - 5.0) * s,
             radius: 5.5 * s,
-            fill: [1.0, 1.0, 1.0, 0.14],
+            fill: [fg[0], fg[1], fg[2], 0.15],
             border: [0.0; 4],
         });
     }
@@ -239,7 +239,7 @@ pub fn push_top_bar_header(
             x2: sw,
             y2: sh - 0.5,
             width: 1.0,
-            color: [1.0, 1.0, 1.0, 0.08],
+            color: [rim[0], rim[1], rim[2], (rim[3] * 0.45).clamp(0.08, 0.32)],
         },
     ]);
     for &(x1, x2, txt) in menu_labels {

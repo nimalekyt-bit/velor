@@ -8,6 +8,7 @@ use render_engine::{
     D2DOverlayRenderer, DCompSurface, GpuDevice, PanelRenderEngine, RenderScheduler,
 };
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tray_widgets::system_tray_bridge::SystemTrayBridge;
 use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
@@ -41,11 +42,14 @@ pub struct UiSurfaces {
     pub tray_popover: Option<TrayPopover>,
     pub tray_bridge: SystemTrayBridge,
     pub work_area: WorkAreaReservation,
+    pub last_work_area_sync: Instant,
+    pub last_location_clamp: Instant,
     pub watchdog_spawned: bool,
 }
 
 impl UiSurfaces {
     pub fn new(smoke_test: bool) -> Self {
+        let now = Instant::now();
         Self {
             top_bar: None,
             multi_mon: MultiMonitorManager::new(),
@@ -57,6 +61,8 @@ impl UiSurfaces {
             tray_popover: None,
             tray_bridge: SystemTrayBridge::start(!smoke_test),
             work_area: WorkAreaReservation::default(),
+            last_work_area_sync: now,
+            last_location_clamp: now,
             watchdog_spawned: false,
         }
     }
@@ -126,25 +132,24 @@ pub fn log_startup_info(
     }
 }
 
-pub fn sync_work_area(
-    smoke_test: bool,
-    mon: &MonitorInfo,
-    guard: &VelorAppState,
-    surfaces: &mut UiSurfaces,
-) {
+pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut UiSurfaces) {
     if smoke_test || guard.game_guard_paused {
         return;
     }
-    let top_bar_px = if guard.config.layout == LayoutMode::DualBar && !guard.hidden_by_user {
-        (26.0 * mon.scale_factor().factor()).round() as i32
-    } else {
-        0
-    };
+    let top_bar_enabled = guard.config.layout == LayoutMode::DualBar && !guard.hidden_by_user;
     let replace = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
-    if surfaces.work_area.sync(mon.bounds, top_bar_px, replace)
-        && let Some(work) = surfaces.work_area.active_rect()
-    {
-        win_platform::window_tracker::clamp_windows_to_work_area(work, mon.bounds);
+    if surfaces.work_area.sync_monitors(
+        top_bar_enabled,
+        guard.config.display.multi_monitor_bars,
+        replace,
+    ) {
+        clamp_all_active_monitors(&surfaces.work_area);
+    }
+}
+
+pub fn clamp_all_active_monitors(work_area: &WorkAreaReservation) {
+    for &(work, mon_bounds) in work_area.active_regions() {
+        win_platform::window_tracker::clamp_windows_to_work_area(work, mon_bounds);
     }
 }
 

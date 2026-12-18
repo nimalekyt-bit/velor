@@ -213,7 +213,10 @@ impl PanelRenderEngine {
 
         let needs_blur = matches!(
             req.frame.theme.material,
-            MaterialKind::LiquidGlass | MaterialKind::FrostedGlass | MaterialKind::AuraGlow
+            MaterialKind::LiquidGlass
+                | MaterialKind::FrostedGlass
+                | MaterialKind::NativeBackdrop
+                | MaterialKind::AuraGlow
         );
         let blurred_srv = if needs_blur && let Some(src) = req.bg_srv {
             self.blur_pass
@@ -260,8 +263,8 @@ impl PanelRenderEngine {
             update_cb(context, &self.material_cb, &frame.uniforms);
             context.VSSetShader(&self.fullscreen_vs, None);
             let ps = match frame.theme.material {
-                MaterialKind::FlatMinimal | MaterialKind::NativeBackdrop => &self.flat_ps,
-                MaterialKind::FrostedGlass => &self.frosted_ps,
+                MaterialKind::FlatMinimal => &self.flat_ps,
+                MaterialKind::FrostedGlass | MaterialKind::NativeBackdrop => &self.frosted_ps,
                 MaterialKind::LiquidGlass => &self.liquid_ps,
                 MaterialKind::AuraGlow => &self.aura_ps,
                 MaterialKind::CustomHlsl => self.custom_ps.as_ref().unwrap_or(&self.liquid_ps),

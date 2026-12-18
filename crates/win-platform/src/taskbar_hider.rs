@@ -1,6 +1,6 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, SW_HIDE, SW_SHOW, ShowWindow,
+    FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOW, ShowWindow,
 };
 use windows::core::w;
 
@@ -45,16 +45,20 @@ fn for_each_secondary_taskbar<F: FnMut(HWND)>(mut f: F) {
 pub fn hide_explorer_taskbar() -> bool {
     let mut any = false;
     if let Some(hwnd) = find_explorer_taskbar() {
-        // SAFETY: Hiding primary Shell_TrayWnd when replacement mode is active.
+        // SAFETY: Hiding primary Shell_TrayWnd only when currently visible.
         unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+            if IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
         }
         any = true;
     }
     for_each_secondary_taskbar(|hwnd| {
-        // SAFETY: Hiding secondary monitor taskbar when replacement mode is active.
+        // SAFETY: Hiding secondary monitor taskbar only when currently visible.
         unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+            if IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
         }
         any = true;
     });

@@ -23,7 +23,10 @@ use crate::state::VelorAppState;
 pub const fn is_optical(material: MaterialKind) -> bool {
     matches!(
         material,
-        MaterialKind::LiquidGlass | MaterialKind::FrostedGlass | MaterialKind::AuraGlow
+        MaterialKind::LiquidGlass
+            | MaterialKind::FrostedGlass
+            | MaterialKind::NativeBackdrop
+            | MaterialKind::AuraGlow
     )
 }
 

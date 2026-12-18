@@ -1,0 +1,14 @@
+schema_version = 1
+id = "sunset_amber"
+name = "Sunset Amber"
+material = "liquid_glass"
+corner_radius = 18.0
+squircle_power = 3.0
+blur_radius = 24.0
+refraction_ior = 1.46
+chromatic_aberration = 0.008
+specular_strength = 0.78
+tint_color = [0.22, 0.11, 0.06, 0.44]
+rim_color = [1.00, 0.80, 0.52, 0.68]
+accent_color = [1.00, 0.60, 0.20, 1.00]
+adaptive_contrast = true

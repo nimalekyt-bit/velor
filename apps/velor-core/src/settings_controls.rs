@@ -324,11 +324,13 @@ pub fn push_half_action_button(
 fn preview_wallpaper(id: &str, alpha: f32) -> ([f32; 4], [f32; 4]) {
     let (top, bot) = match id {
         "liquid_glass_light" => ([0.38, 0.72, 1.00], [0.82, 0.92, 1.00]),
-        "frosted_glass" => ([0.24, 0.42, 0.64], [0.09, 0.16, 0.28]),
-        "mica_clean" => ([0.14, 0.36, 0.72], [0.06, 0.12, 0.26]),
+        "macos_frosted" => ([0.24, 0.42, 0.64], [0.09, 0.16, 0.28]),
+        "windows_mica_clean" => ([0.14, 0.36, 0.72], [0.06, 0.12, 0.26]),
         "hypr_minimal" => ([0.18, 0.20, 0.25], [0.07, 0.08, 0.11]),
         "oled_stealth" => ([0.06, 0.06, 0.09], [0.01, 0.01, 0.02]),
         "aura_glow" => ([0.48, 0.16, 0.74], [0.08, 0.10, 0.28]),
+        "sunset_amber" => ([0.78, 0.36, 0.14], [0.18, 0.07, 0.06]),
+        "emerald_aurora" => ([0.08, 0.56, 0.48], [0.03, 0.12, 0.16]),
         _ => ([0.10, 0.44, 0.90], [0.04, 0.11, 0.24]),
     };
     (
@@ -390,17 +392,25 @@ fn push_mini_desktop_chrome(
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let s = p.s;
-    let light_ui = t.tint_color[0] >= 0.45;
+    let luma = 0.2126 * t.tint_color[0] + 0.7152 * t.tint_color[1] + 0.0722 * t.tint_color[2];
+    let light_ui = luma >= 0.46;
     let win_bg = if light_ui {
         [0.95, 0.96, 0.99, 0.88 * p.alpha]
     } else {
         [0.10, 0.12, 0.17, 0.88 * p.alpha]
     };
-    let bar_bg = if light_ui {
-        [0.96, 0.97, 0.99, 0.60 * p.alpha]
-    } else {
-        [0.08, 0.10, 0.15, 0.50 * p.alpha]
-    };
+    let bar_bg = [
+        t.tint_color[0],
+        t.tint_color[1],
+        t.tint_color[2],
+        0.72 * p.alpha,
+    ];
+    let rim_border = [
+        t.rim_color[0],
+        t.rim_color[1],
+        t.rim_color[2],
+        0.45 * p.alpha,
+    ];
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: (x + 2.0) * s,
@@ -409,7 +419,7 @@ fn push_mini_desktop_chrome(
             h: 6.5 * s,
             radius: 3.0 * s,
             fill: bar_bg,
-            border: [0.0; 4],
+            border: rim_border,
         },
         OverlayDrawCmd::RoundedPill {
             x: (x + 22.0) * s,

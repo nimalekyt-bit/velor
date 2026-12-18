@@ -1,0 +1,14 @@
+schema_version = 1
+id = "emerald_aurora"
+name = "Emerald Aurora"
+material = "aura_glow"
+corner_radius = 18.0
+squircle_power = 3.0
+blur_radius = 24.0
+refraction_ior = 1.15
+chromatic_aberration = 0.004
+specular_strength = 0.65
+tint_color = [0.04, 0.16, 0.14, 0.46]
+rim_color = [0.32, 0.96, 0.78, 0.72]
+accent_color = [0.16, 0.84, 0.94, 1.00]
+adaptive_contrast = true

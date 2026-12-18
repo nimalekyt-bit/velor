@@ -52,6 +52,8 @@ impl ThemeConfig {
             "hypr_minimal" => include_str!("../../../assets/themes/hypr_minimal.toml"),
             "oled_stealth" => include_str!("../../../assets/themes/oled_stealth.toml"),
             "aura_glow" => include_str!("../../../assets/themes/aura_glow.toml"),
+            "sunset_amber" => include_str!("../../../assets/themes/sunset_amber.toml"),
+            "emerald_aurora" => include_str!("../../../assets/themes/emerald_aurora.toml"),
             _ => return Err(ThemeError::UnknownBuiltin(id.to_owned())),
         };
         Ok(toml::from_str(raw)?)
@@ -72,6 +74,8 @@ impl ThemeConfig {
             "hypr_minimal",
             "oled_stealth",
             "aura_glow",
+            "sunset_amber",
+            "emerald_aurora",
         ]
     }
 }

@@ -1,4 +1,5 @@
 use core_types::{DockPosition, PhysicalRect};
+use std::collections::HashMap;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
@@ -93,6 +94,25 @@ pub fn get_primary_work_area() -> Option<PhysicalRect> {
     })
 }
 
+pub fn set_monitor_work_area(rect: PhysicalRect) -> bool {
+    let mut rc = RECT {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    };
+    // SAFETY: Standard SystemParametersInfoW(SPI_SETWORKAREA) for the monitor containing `rc`.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            Some((&raw mut rc).cast()),
+            SPIF_SENDCHANGE,
+        )
+        .is_ok()
+    }
+}
+
 pub fn set_primary_work_area(rect: PhysicalRect) -> bool {
     let mut rc = RECT {
         left: rect.left,
@@ -114,20 +134,16 @@ pub fn set_primary_work_area(rect: PhysicalRect) -> bool {
 
 pub fn restore_default_work_area() {
     let monitors = enumerate_monitors();
-    let Some(mon) = monitors
-        .iter()
-        .find(|m| m.is_primary)
-        .or_else(|| monitors.first())
-    else {
-        return;
-    };
-    let mut work = mon.bounds;
-    if let Some(tray) = find_explorer_taskbar() {
-        let mut tr = RECT::default();
+    let tray = find_explorer_taskbar();
+    let mut tr = RECT::default();
+    let tray_visible = tray.is_some_and(|hwnd| {
         // SAFETY: Querying restored Explorer taskbar visibility and bounds.
-        let visible =
-            unsafe { IsWindowVisible(tray).as_bool() && GetWindowRect(tray, &mut tr).is_ok() };
-        if visible {
+        unsafe { IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut tr).is_ok() }
+    });
+
+    for mon in &monitors {
+        let mut work = mon.bounds;
+        if mon.is_primary && tray_visible {
             let cy = (tr.top + tr.bottom) / 2;
             let mid_y = (mon.bounds.top + mon.bounds.bottom) / 2;
             if cy >= mid_y {
@@ -136,66 +152,81 @@ pub fn restore_default_work_area() {
                 work.top = tr.bottom.max(mon.bounds.top);
             }
         }
+        let _ = set_primary_work_area(work);
     }
-    let _ = set_primary_work_area(work);
 }
 
 #[derive(Debug, Default)]
 pub struct WorkAreaReservation {
-    original: Option<PhysicalRect>,
-    active: Option<PhysicalRect>,
+    originals: HashMap<u64, PhysicalRect>,
+    active: Vec<(PhysicalRect, PhysicalRect)>,
 }
 
 impl WorkAreaReservation {
-    pub fn sync(
+    pub fn sync_monitors(
         &mut self,
-        mon_bounds: PhysicalRect,
-        top_bar_px: i32,
+        top_bar_enabled: bool,
+        multi_monitor_bars: bool,
         replace_taskbar: bool,
     ) -> bool {
-        if self.original.is_none() {
-            self.original = get_primary_work_area();
-        }
-        let orig = self.original.unwrap_or(mon_bounds);
-        if top_bar_px <= 0 && !replace_taskbar {
-            if self.active.is_some() {
-                self.restore();
-                return true;
-            }
+        let monitors = enumerate_monitors();
+        if monitors.is_empty() {
             return false;
         }
-        let target = PhysicalRect {
-            left: mon_bounds.left,
-            top: mon_bounds.top + top_bar_px.max(0),
-            right: mon_bounds.right,
-            bottom: if replace_taskbar {
-                mon_bounds.bottom
+        let mut changed = false;
+        let mut next_active = Vec::with_capacity(monitors.len());
+
+        for mon in monitors {
+            let orig = *self.originals.entry(mon.id.0).or_insert(mon.work_area);
+            let has_bar = top_bar_enabled && (mon.is_primary || multi_monitor_bars);
+            let top_bar_px = if has_bar {
+                (26.0 * mon.scale_factor().factor()).round() as i32
             } else {
-                orig.bottom.min(mon_bounds.bottom)
-            },
-        };
-        if self.active == Some(target) {
-            return false;
+                0
+            };
+            if top_bar_px <= 0 && !replace_taskbar {
+                if mon.work_area != orig && set_monitor_work_area(orig) {
+                    changed = true;
+                }
+                continue;
+            }
+            let target = PhysicalRect {
+                left: mon.bounds.left,
+                top: mon.bounds.top + top_bar_px.max(0),
+                right: mon.bounds.right,
+                bottom: if replace_taskbar {
+                    mon.bounds.bottom
+                } else {
+                    orig.bottom.min(mon.bounds.bottom)
+                },
+            };
+            if mon.work_area != target && set_monitor_work_area(target) {
+                changed = true;
+            }
+            next_active.push((target, mon.bounds));
         }
-        if set_primary_work_area(target) {
-            self.active = Some(target);
-            return true;
-        }
-        false
+
+        self.active = next_active;
+        changed
     }
 
     #[must_use]
-    pub fn active_rect(&self) -> Option<PhysicalRect> {
-        self.active
+    pub fn active_regions(&self) -> &[(PhysicalRect, PhysicalRect)] {
+        &self.active
     }
 
     pub fn restore(&mut self) {
-        if self.active.take().is_some() {
-            if let Some(orig) = self.original {
+        if self.active.is_empty() && self.originals.is_empty() {
+            return;
+        }
+        self.active.clear();
+        if !self.originals.is_empty() {
+            for orig in self.originals.values().copied() {
                 let _ = set_primary_work_area(orig);
-            } else {
-                restore_default_work_area();
             }
+            self.originals.clear();
+        } else {
+            restore_default_work_area();
         }
     }
 }

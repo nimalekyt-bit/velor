@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{DockPosition, MaterialKind, MonitorInfo, PhysicalRect};
+use core_types::{MaterialKind, MonitorInfo, PhysicalRect};
 use i18n::I18nService;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::{DCompSurface, GpuDevice, OverlayDrawCmd};
@@ -10,7 +10,6 @@ use tray_widgets::battery::read_battery_widget;
 use tray_widgets::clock::read_local_clock;
 use tray_widgets::keyboard_layout::{cycle_keyboard_layout, read_keyboard_layout};
 use tray_widgets::network::read_network_status;
-use win_platform::appbar::AppBarRegistration;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 use win_platform::window_tracker::{
     active_foreground_app_name, open_notification_center, open_windows_search,
@@ -52,7 +51,6 @@ pub struct TopBarController {
     ev_rx: Receiver<HostWindowEvent>,
     dcomp: DCompSurface,
     capture: Option<DesktopCaptureRoi>,
-    _appbar: Option<AppBarRegistration>,
     bounds: PhysicalRect,
     mon_bounds: PhysicalRect,
     scale: f32,
@@ -105,8 +103,6 @@ impl TopBarController {
         {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
-        let appbar = (!smoke_test)
-            .then(|| AppBarRegistration::register(host.hwnd(), DockPosition::Top, bounds));
         if !smoke_test {
             host.show();
         }
@@ -115,7 +111,6 @@ impl TopBarController {
             ev_rx,
             dcomp,
             capture,
-            _appbar: appbar,
             bounds,
             mon_bounds: mon.bounds,
             scale,
@@ -225,6 +220,9 @@ impl TopBarController {
             self.last_theme_id = guard.config.active_theme.clone();
             self.last_locale = i18n.active_locale().to_owned();
             self.tray_count = guard.tray_icon_count;
+            if !rctx.use_capture && self.capture.as_ref().is_some_and(|c| !c.has_valid_frame) {
+                self.refresh_static_capture(&rctx.gpu, guard);
+            }
             self.poll_widgets(i18n);
         } else if self.tray_count != guard.tray_icon_count {
             self.tray_count = guard.tray_icon_count;
@@ -346,28 +344,32 @@ impl TopBarController {
         guard: &VelorAppState,
         rctx: &mut RenderContext,
     ) {
-        let dark = theme.tint_color[0] < 0.45;
-        let bar_tint = if dark {
-            [0.06, 0.08, 0.13, 0.36]
-        } else {
-            [0.95, 0.96, 0.99, 0.50]
+        let alpha = match theme.material {
+            MaterialKind::FlatMinimal => theme.tint_color[3].clamp(0.86, 0.96),
+            _ => theme.tint_color[3].clamp(0.32, 0.66),
         };
+        let bar_tint = [
+            theme.tint_color[0],
+            theme.tint_color[1],
+            theme.tint_color[2],
+            alpha,
+        ];
         render_glass_panel(
             GlassPanelParams {
                 dcomp: &self.dcomp,
                 capture: self.capture.as_ref(),
                 theme,
-                material_override: Some(MaterialKind::FrostedGlass),
+                material_override: None,
                 background_luma: guard.background_luma,
                 scale: self.scale,
                 shadow_pad_dip: 0.0,
                 corner_radius_dip: 0.0,
                 squircle_power: 2.0,
-                refraction_ior: 1.02,
-                chromatic_aberration: 0.0,
-                specular_strength: 0.10,
+                refraction_ior: 1.0 + (theme.refraction_ior - 1.0) * 0.45,
+                chromatic_aberration: theme.chromatic_aberration * 0.45,
+                specular_strength: theme.specular_strength,
                 tint_color: bar_tint,
-                rim_color: [1.0, 1.0, 1.0, 0.08],
+                rim_color: theme.rim_color,
                 size_k: 1.0,
                 alpha: 1.0,
                 time_sec,
@@ -387,9 +389,8 @@ impl TopBarController {
         };
         let s = self.scale;
         let (sw, sh) = self.dcomp.size();
-        let dark = theme.tint_color[0] < 0.45;
-        let fg = if dark {
-            [0.95, 0.97, 1.0, 0.96]
+        let fg = if is_dark_tint(theme.tint_color) {
+            [0.96, 0.97, 1.0, 0.96]
         } else {
             [0.08, 0.10, 0.14, 0.96]
         };
@@ -447,7 +448,7 @@ impl TopBarController {
             sh,
             BAR_HEIGHT_DIP,
             fg,
-            theme.accent_color,
+            theme.rim_color,
             &self.active_app,
             hovered_bounds,
             &labels,
@@ -455,4 +456,8 @@ impl TopBarController {
         );
         cmds
     }
+}
+
+fn is_dark_tint(tint: [f32; 4]) -> bool {
+    0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
 }

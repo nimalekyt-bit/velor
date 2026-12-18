@@ -188,6 +188,7 @@ impl ControlCenterPopup {
                     .unwrap_or(0);
                 guard.config.active_theme = ids[(cur + 1) % ids.len()].to_owned();
                 *theme = load_active_theme(&guard.config, guard.safe_mode);
+                guard.backdrop_refresh_requested = true;
                 guard.config_dirty = true;
             } else if (90.0..=158.0).contains(&ly)
                 && win_platform::desktop_icons::toggle_desktop_icons()
