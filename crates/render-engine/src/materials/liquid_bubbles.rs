@@ -19,7 +19,7 @@ pub struct LiquidBubblesUniforms {
     pub rim_color: [f32; 4],
     pub time_sec: f32,
     pub has_live_bg: f32,
-    pub _pad: [f32; 2],
+    pub cursor_px: [f32; 2],
     pub rects: [[f32; 4]; MAX_GLASS_BUBBLES],
     pub radii_flags: [[f32; 4]; MAX_GLASS_BUBBLES],
 }

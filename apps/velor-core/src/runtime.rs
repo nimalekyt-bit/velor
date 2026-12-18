@@ -88,6 +88,7 @@ pub fn run(
 
     if !args.smoke_test {
         host.show();
+        host.register_global_hotkeys();
     }
     run_event_loop(
         &args,
@@ -319,10 +320,7 @@ fn step_frame_and_surfaces(
         surfaces,
     );
     if !args.smoke_test {
-        let overlay_open = surfaces.popup.is_some()
-            || surfaces.control_center.is_some()
-            || surfaces.settings.is_some()
-            || surfaces.tray_popover.is_some();
+        let overlay_open = surfaces.has_open_overlay();
         let velor_hwnds = [host.hwnd().0 as isize];
         if intellihide.update(now, mon, latest_frame, guard, &velor_hwnds, overlay_open) {
             rctx.scheduler.request_redraw();
@@ -362,13 +360,15 @@ fn step_frame_and_surfaces(
 
     let paused_frozen = sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
-    let active = is_frame_active(
-        args.smoke_test,
-        spring_active || icon_spring_active || overlay_anim,
-        guard,
-        theme,
-    );
-
+    let active = !args.smoke_test
+        && !guard.game_guard_paused
+        && (spring_active
+            || icon_spring_active
+            || overlay_anim
+            || guard.cursor_local_dip.is_some()
+            || (!guard.hidden_by_user
+                && !guard.auto_hidden
+                && crate::glow_style::is_animated_glow(&guard.config, theme)));
     if paused_frozen {
         std::thread::sleep(Duration::from_millis(50));
     } else if args.smoke_test
@@ -383,7 +383,6 @@ fn step_frame_and_surfaces(
     } else {
         std::thread::sleep(Duration::from_millis(12));
     }
-
     *frame_counter += 1;
     if args.smoke_test && *frame_counter >= 3 {
         let summary = guard.perf_metrics(dirty).format_summary();
@@ -391,20 +390,6 @@ fn step_frame_and_surfaces(
         return true;
     }
     false
-}
-
-fn is_frame_active(
-    smoke_test: bool,
-    springs_or_overlays: bool,
-    guard: &VelorAppState,
-    theme: &ThemeConfig,
-) -> bool {
-    let ambient_flow = !smoke_test
-        && !guard.game_guard_paused
-        && !guard.hidden_by_user
-        && !guard.auto_hidden
-        && crate::glow_style::is_animated_glow(&guard.config, theme);
-    springs_or_overlays || guard.cursor_local_dip.is_some() || ambient_flow
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -420,6 +405,12 @@ fn poll_runtime_signals(
 ) {
     guard.game_guard_paused =
         guard.config.game_guard.enabled && detect_fullscreen_signal(rules).active;
+    if guard.display_changed {
+        guard.display_changed = false;
+        guard.monitors = win_platform::display_topology::enumerate_monitors();
+        guard.backdrop_refresh_requested = true;
+        sync_work_area(smoke_test, guard, surfaces);
+    }
     if guard.game_guard_paused
         && let Some(ref mut cap) = rctx.capture
     {
@@ -471,7 +462,8 @@ fn sync_game_guard_visibility(
     if smoke_test {
         return false;
     }
-    if guard.game_guard_paused || guard.hidden_by_user || guard.auto_hidden {
+    if guard.game_guard_paused || guard.session_locked || guard.hidden_by_user || guard.auto_hidden
+    {
         if guard.hide_spring.value <= 0.008 && guard.host_visible {
             host.hide();
             guard.host_visible = false;

@@ -2,9 +2,11 @@
 
 mod actions;
 mod autostart;
+mod calendar_popover;
 mod cli;
 mod context_menus;
 mod control_center;
+mod control_center_media;
 mod control_center_ui;
 mod dock_drop_ui;
 mod dock_model;
@@ -31,6 +33,8 @@ mod settings_theme_cards;
 mod settings_wallpapers;
 mod settings_window;
 mod single_instance;
+mod spotlight;
+mod spotlight_catalog;
 mod state;
 mod top_bar;
 mod tray_popover;

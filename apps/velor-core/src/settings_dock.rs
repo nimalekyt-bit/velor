@@ -218,6 +218,15 @@ fn push_half_slider(
         },
         OverlayDrawCmd::RoundedPill {
             x: (thumb_cx - 9.0) * s,
+            y: (y + 21.2) * s,
+            w: 18.0 * s,
+            h: 12.5 * s,
+            radius: 6.25 * s,
+            fill: [0.0, 0.0, 0.0, 0.22 * p.alpha],
+            border: [0.0; 4],
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: (thumb_cx - 9.0) * s,
             y: (y + 20.0) * s,
             w: 18.0 * s,
             h: 12.5 * s,
@@ -225,8 +234,31 @@ fn push_half_slider(
             fill: [1.0, 1.0, 1.0, p.alpha],
             border: [0.0, 0.0, 0.0, 0.16 * p.alpha],
         },
+    ]);
+    push_slider_ticks(x, y, w, &left_cap, &right_cap, p, cmds);
+    hits.push(ControlRegion {
+        x,
+        y: y + 12.0,
+        w,
+        h: 34.0,
+        action,
+    });
+}
+
+fn push_slider_ticks(
+    x: f32,
+    y: f32,
+    w: f32,
+    left_cap: &str,
+    right_cap: &str,
+    p: ThemePalette<'_>,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let s = p.s;
+    let tick_col = [p.sub[0], p.sub[1], p.sub[2], 0.28 * p.alpha];
+    cmds.extend([
         OverlayDrawCmd::Text {
-            text: left_cap,
+            text: left_cap.to_owned(),
             x: x * s,
             y: (y + 37.0) * s,
             w: (w * 0.5) * s,
@@ -237,7 +269,7 @@ fn push_half_slider(
             align: OverlayTextAlign::Left,
         },
         OverlayDrawCmd::Text {
-            text: right_cap,
+            text: right_cap.to_owned(),
             x: (x + w * 0.5) * s,
             y: (y + 37.0) * s,
             w: (w * 0.5) * s,
@@ -248,13 +280,17 @@ fn push_half_slider(
             align: OverlayTextAlign::Right,
         },
     ]);
-    hits.push(ControlRegion {
-        x,
-        y: y + 12.0,
-        w,
-        h: 34.0,
-        action,
-    });
+    for step in 0..=4 {
+        let tx = (x + 9.0 + (w - 18.0) * (step as f32 / 4.0)) * s;
+        cmds.push(OverlayDrawCmd::Line {
+            x1: tx,
+            y1: (y + 30.0) * s,
+            x2: tx,
+            y2: (y + 33.5) * s,
+            width: 1.0,
+            color: tick_col,
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -306,16 +342,37 @@ fn push_popup_row(
             fill: chev_bg,
             border: [0.0; 4],
         },
-        OverlayDrawCmd::Text {
-            text: "↕".to_owned(),
-            x: (CONTENT_X + CONTENT_W - 32.0) * s,
-            y: (y + (row_h - 18.0) * 0.5) * s,
-            w: 16.0 * s,
-            h: 18.0 * s,
+        OverlayDrawCmd::Line {
+            x1: (CONTENT_X + CONTENT_W - 27.0) * s,
+            y1: (y + row_h * 0.5 - 2.0) * s,
+            x2: (CONTENT_X + CONTENT_W - 24.0) * s,
+            y2: (y + row_h * 0.5 - 5.0) * s,
+            width: 1.45 * s,
             color: p.fg,
-            size_px: 10.5 * s,
-            bold: true,
-            align: OverlayTextAlign::Center,
+        },
+        OverlayDrawCmd::Line {
+            x1: (CONTENT_X + CONTENT_W - 24.0) * s,
+            y1: (y + row_h * 0.5 - 5.0) * s,
+            x2: (CONTENT_X + CONTENT_W - 21.0) * s,
+            y2: (y + row_h * 0.5 - 2.0) * s,
+            width: 1.45 * s,
+            color: p.fg,
+        },
+        OverlayDrawCmd::Line {
+            x1: (CONTENT_X + CONTENT_W - 27.0) * s,
+            y1: (y + row_h * 0.5 + 2.0) * s,
+            x2: (CONTENT_X + CONTENT_W - 24.0) * s,
+            y2: (y + row_h * 0.5 + 5.0) * s,
+            width: 1.45 * s,
+            color: p.fg,
+        },
+        OverlayDrawCmd::Line {
+            x1: (CONTENT_X + CONTENT_W - 24.0) * s,
+            y1: (y + row_h * 0.5 + 5.0) * s,
+            x2: (CONTENT_X + CONTENT_W - 21.0) * s,
+            y2: (y + row_h * 0.5 + 2.0) * s,
+            width: 1.45 * s,
+            color: p.fg,
         },
     ]);
     hits.push(ControlRegion {

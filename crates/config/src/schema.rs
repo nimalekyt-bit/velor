@@ -164,6 +164,10 @@ pub struct VelorConfig {
     pub window_previews_enabled: bool,
     #[serde(default)]
     pub top_bar_transparent: bool,
+    #[serde(default)]
+    pub virtual_desktop_filter: bool,
+    #[serde(default)]
+    pub perf_hud_enabled: bool,
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
@@ -215,6 +219,8 @@ impl Default for VelorConfig {
             glow_idle_flow: true,
             window_previews_enabled: true,
             top_bar_transparent: false,
+            virtual_desktop_filter: false,
+            perf_hud_enabled: false,
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),

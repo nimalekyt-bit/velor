@@ -32,6 +32,8 @@ pub enum ControlAction {
     ToggleOledCare,
     ToggleMultiMonitorBars,
     ToggleAllMonitorWindows,
+    TogglePerfHud,
+    ToggleVirtualDesktopFilter,
     ImportWindowsPins,
     ExportDiagnosticBundle,
     SetLocale(String),
@@ -168,6 +170,7 @@ pub fn push_group_toggle(
     } else {
         [0.0, 0.0, 0.0, 0.14 * p.alpha]
     };
+    let thumb_cx = if on { sw_x + 27.5 } else { sw_x + 10.5 };
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: sw_x * s,
@@ -176,10 +179,16 @@ pub fn push_group_toggle(
             h: 21.0 * s,
             radius: 10.5 * s,
             fill: track,
-            border: [0.0; 4],
+            border: [1.0, 1.0, 1.0, 0.08 * p.alpha],
         },
         OverlayDrawCmd::Circle {
-            cx: (if on { sw_x + 27.5 } else { sw_x + 10.5 }) * s,
+            cx: thumb_cx * s,
+            cy: (sw_y + 11.7) * s,
+            r: 8.8 * s,
+            fill: [0.0, 0.0, 0.0, 0.24 * p.alpha],
+        },
+        OverlayDrawCmd::Circle {
+            cx: thumb_cx * s,
             cy: (sw_y + 10.5) * s,
             r: 8.5 * s,
             fill: [1.0, 1.0, 1.0, p.alpha],
@@ -257,6 +266,15 @@ pub fn push_slider(
             h: 4.5 * s,
             radius: 2.25 * s,
             fill: [0.04, 0.48, 1.00, p.alpha],
+            border: [0.0; 4],
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: (thumb_cx - 9.0) * s,
+            y: (y + 23.2) * s,
+            w: 18.0 * s,
+            h: 12.5 * s,
+            radius: 6.25 * s,
+            fill: [0.0, 0.0, 0.0, 0.22 * p.alpha],
             border: [0.0; 4],
         },
         OverlayDrawCmd::RoundedPill {

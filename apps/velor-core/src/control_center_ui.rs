@@ -1,14 +1,17 @@
 use config::ThemeConfig;
-use config::schema::GlowEffect;
 use core_types::TaskbarMode;
 use i18n::I18nService;
 use render_engine::materials::MAX_GLASS_BUBBLES;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
+use tray_widgets::audio_mixer::AppAudioSession;
+use tray_widgets::media_smtc::MediaNowPlaying;
+
+use crate::control_center_media::{push_mixer_panel, push_theme_studio_content};
 use crate::macos_icons::{
     push_autohide_icon, push_desktop_clean_icon, push_dock_bar_icon, push_gear_icon,
-    push_media_arrows, push_shield_icon, push_sparkle_icon, push_speaker_icon, push_sun_icon,
-    push_terminal_icon, push_tray_chevron_icon, push_wifi_icon, push_windows_preview_icon,
+    push_shield_icon, push_speaker_icon, push_sun_icon, push_terminal_icon, push_tray_chevron_icon,
+    push_wifi_icon, push_windows_preview_icon,
 };
 use crate::state::VelorAppState;
 
@@ -18,18 +21,49 @@ pub const CC_H_DIP: f32 = 478.0;
 pub struct CcDrawCtx<'a> {
     pub s: f32,
     pub alpha: f32,
+    pub time_sec: f32,
     pub fg: [f32; 4],
     pub sub: [f32; 4],
     pub net_online: bool,
     pub desktop_hidden: bool,
     pub volume: f32,
     pub muted: bool,
+    pub mixer_open: bool,
+    pub sessions: &'a [AppAudioSession],
+    pub now_playing: Option<&'a MediaNowPlaying>,
     pub i18n: &'a I18nService,
     pub guard: &'a VelorAppState,
     pub theme: &'a ThemeConfig,
 }
 
+const BASE_SPECS: [(f32, f32, f32, f32, f32); 13] = [
+    (12.0, 12.0, 164.0, 64.0, 32.0),   // 0: Wi-Fi capsule
+    (12.0, 88.0, 74.0, 74.0, 37.0),    // 1: Game Guard circle
+    (102.0, 88.0, 74.0, 74.0, 37.0),   // 2: Replace Taskbar circle
+    (188.0, 12.0, 158.0, 150.0, 28.0), // 3: Media / Studio card
+    (12.0, 174.0, 164.0, 64.0, 32.0),  // 4: Clean Desktop capsule
+    (188.0, 170.0, 72.0, 72.0, 36.0),  // 5: Smart Auto-Hide circle
+    (274.0, 170.0, 72.0, 72.0, 36.0),  // 6: Window Previews circle
+    (12.0, 252.0, 334.0, 64.0, 32.0),  // 7: Glow / Sound top slider
+    (12.0, 326.0, 334.0, 64.0, 32.0),  // 8: Sound / Mixer bottom card
+    (16.0, 400.0, 66.0, 66.0, 33.0),   // 9: Settings circle
+    (101.0, 400.0, 66.0, 66.0, 33.0),  // 10: System Tray circle
+    (191.0, 400.0, 66.0, 66.0, 33.0),  // 11: Terminal circle
+    (276.0, 400.0, 66.0, 66.0, 33.0),  // 12: Show Desktop circle
+];
+
 #[must_use]
+pub fn hit_cc_bubble(lx: f32, ly: f32, mixer_open: bool) -> Option<usize> {
+    if mixer_open && (12.0..=346.0).contains(&lx) && (252.0..=466.0).contains(&ly) {
+        return Some(7);
+    }
+    BASE_SPECS
+        .iter()
+        .position(|&(x, y, w, h, _)| lx >= x && lx <= x + w && ly >= y && ly <= y + h)
+}
+
+#[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn build_cc_bubble_layout(
     scale: f32,
     pad_px: f32,
@@ -37,48 +71,55 @@ pub fn build_cc_bubble_layout(
     rep_on: bool,
     ah_on: bool,
     pv_on: bool,
+    hover_bubble: Option<usize>,
+    mixer_open: bool,
 ) -> (
     [[f32; 4]; MAX_GLASS_BUBBLES],
     [[f32; 4]; MAX_GLASS_BUBBLES],
     usize,
 ) {
-    let specs: [(f32, f32, f32, f32, f32, bool); 13] = [
-        (12.0, 12.0, 164.0, 64.0, 32.0, false),   // 0: Wi-Fi capsule
-        (12.0, 88.0, 74.0, 74.0, 37.0, gg_on),    // 1: Game Guard circle
-        (102.0, 88.0, 74.0, 74.0, 37.0, rep_on),  // 2: Replace Taskbar circle
-        (188.0, 12.0, 158.0, 150.0, 28.0, false), // 3: Theme & Glow Studio
-        (12.0, 174.0, 164.0, 64.0, 32.0, false),  // 4: Clean Desktop capsule
-        (188.0, 170.0, 72.0, 72.0, 36.0, ah_on),  // 5: Smart Auto-Hide circle
-        (274.0, 170.0, 72.0, 72.0, 36.0, pv_on),  // 6: Window Previews circle
-        (12.0, 252.0, 334.0, 64.0, 32.0, false),  // 7: Glow Brightness slider
-        (12.0, 326.0, 334.0, 64.0, 32.0, false),  // 8: Sound Volume slider
-        (16.0, 400.0, 66.0, 66.0, 33.0, false),   // 9: Settings circle
-        (101.0, 400.0, 66.0, 66.0, 33.0, false),  // 10: System Tray circle
-        (191.0, 400.0, 66.0, 66.0, 33.0, false),  // 11: Terminal circle
-        (276.0, 400.0, 66.0, 66.0, 33.0, false),  // 12: Show Desktop circle
-    ];
     let mut rects = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
     let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
-    for (i, &(x, y, w, h, r, active_white)) in specs.iter().enumerate() {
+    let count = if mixer_open { 8 } else { BASE_SPECS.len() };
+    for i in 0..count {
+        let (x, y, w, h, r, white) = if mixer_open && i == 7 {
+            (12.0, 252.0, 334.0, 214.0, 26.0, false)
+        } else {
+            let (bx, by, bw, bh, br) = BASE_SPECS[i];
+            let aw = matches!(i, 1 | 2 | 5 | 6)
+                && match i {
+                    1 => gg_on,
+                    2 => rep_on,
+                    5 => ah_on,
+                    6 => pv_on,
+                    _ => false,
+                };
+            (bx, by, bw, bh, br, aw)
+        };
         rects[i] = [
             pad_px + (x + w * 0.5) * scale,
             pad_px + (y + h * 0.5) * scale,
             w * 0.5 * scale,
             h * 0.5 * scale,
         ];
-        flags[i] = [r * scale, if active_white { 1.0 } else { 0.0 }, 0.0, 0.0];
+        let hov = if hover_bubble == Some(i) { 1.0 } else { 0.0 };
+        flags[i] = [r * scale, if white { 1.0 } else { 0.0 }, hov, 0.0];
     }
-    (rects, flags, specs.len())
+    (rects, flags, count)
 }
 
 pub fn build_control_center_cmds(ctx: &CcDrawCtx<'_>) -> Vec<OverlayDrawCmd> {
-    let mut cmds = Vec::with_capacity(64);
+    let mut cmds = Vec::with_capacity(80);
     push_top_row(ctx, &mut cmds);
     push_theme_studio_content(ctx, &mut cmds);
     push_middle_row(ctx, &mut cmds);
-    push_glow_slider(ctx, &mut cmds);
-    push_sound_slider(ctx, &mut cmds);
-    push_bottom_circles(ctx, &mut cmds);
+    if ctx.mixer_open {
+        push_mixer_panel(ctx, &mut cmds);
+    } else {
+        push_glow_slider(ctx, &mut cmds);
+        push_sound_slider(ctx, &mut cmds);
+        push_bottom_circles(ctx, &mut cmds);
+    }
     cmds
 }
 
@@ -140,67 +181,6 @@ fn push_top_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     };
     push_shield_icon(49.0 * s, 125.0 * s, s * 1.55, gg_col, cmds);
     push_dock_bar_icon(139.0 * s, 125.0 * s, s * 1.55, rep_col, cmds);
-}
-
-fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
-    let s = ctx.s;
-    let glow_key = match ctx.guard.config.glow_effect {
-        GlowEffect::Auto => "glow-auto",
-        GlowEffect::SoftBloom => "glow-bloom",
-        GlowEffect::LiquidFlow => "glow-flow",
-        GlowEffect::NeonRing => "glow-neon",
-        GlowEffect::AuroraPrism => "glow-prism",
-        GlowEffect::Off => "glow-off",
-    };
-    let orb_top = [
-        ctx.theme.accent_color[0],
-        ctx.theme.accent_color[1],
-        ctx.theme.accent_color[2],
-        0.96 * ctx.alpha,
-    ];
-    let orb_bot = [
-        ctx.theme.tint_color[0].max(0.10),
-        ctx.theme.tint_color[1].max(0.12),
-        ctx.theme.tint_color[2].max(0.18),
-        0.96 * ctx.alpha,
-    ];
-    cmds.extend([
-        OverlayDrawCmd::GradientPill {
-            x: 204.0 * s,
-            y: 26.0 * s,
-            w: 44.0 * s,
-            h: 44.0 * s,
-            radius: 13.0 * s,
-            top: orb_top,
-            bottom: orb_bot,
-            border: [1.0, 1.0, 1.0, 0.45 * ctx.alpha],
-        },
-        OverlayDrawCmd::Text {
-            text: ctx.theme.name.clone(),
-            x: 204.0 * s,
-            y: 78.0 * s,
-            w: 128.0 * s,
-            h: 19.0 * s,
-            color: ctx.fg,
-            size_px: 13.0 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Text {
-            text: ctx.i18n.text(glow_key),
-            x: 204.0 * s,
-            y: 98.0 * s,
-            w: 128.0 * s,
-            h: 16.0 * s,
-            color: ctx.sub,
-            size_px: 11.4 * s,
-            bold: false,
-            align: OverlayTextAlign::Left,
-        },
-    ]);
-    push_media_arrows(220.0 * s, 134.0 * s, s * 1.10, false, ctx.fg, cmds);
-    push_sparkle_icon(267.0 * s, 134.0 * s, s * 1.25, ctx.fg, cmds);
-    push_media_arrows(314.0 * s, 134.0 * s, s * 1.10, true, ctx.fg, cmds);
 }
 
 fn push_middle_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {

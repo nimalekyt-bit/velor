@@ -11,13 +11,12 @@ use tray_widgets::clock::read_local_clock;
 use tray_widgets::keyboard_layout::{cycle_keyboard_layout, read_keyboard_layout};
 use tray_widgets::network::read_network_status;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
-use win_platform::window_tracker::{
-    active_foreground_app_name, open_notification_center, open_windows_search,
-};
+use win_platform::window_tracker::active_foreground_app_name;
 
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
-    GlassPanelParams, push_top_bar_header, push_top_bar_zone, render_glass_panel,
+    GlassPanelParams, push_perf_hud_pill, push_top_bar_header, push_top_bar_zone,
+    render_glass_panel,
 };
 use crate::state::VelorAppState;
 
@@ -43,6 +42,8 @@ pub enum TopBarAction {
     OpenMenu(TopZone, i32, i32),
     OpenDockMenu(i32, i32),
     ToggleControlCenter,
+    ToggleSpotlight,
+    ToggleCalendar,
     ToggleTray(i32),
 }
 
@@ -238,7 +239,7 @@ impl TopBarController {
             self.handle_event(ev, &mut actions, i18n);
         }
 
-        if self.last_poll.elapsed().as_millis() >= 900 {
+        if self.last_poll.elapsed().as_millis() >= 900 || guard.config.perf_hud_enabled {
             self.last_poll = Instant::now();
             self.poll_widgets(i18n);
         }
@@ -322,7 +323,7 @@ impl TopBarController {
                 let cx = self.bounds.left + ((x1_dip + x2_dip) * 0.5 * self.scale) as i32;
                 actions.push(TopBarAction::ToggleTray(cx));
             }
-            TopZone::Search => open_windows_search(),
+            TopZone::Search => actions.push(TopBarAction::ToggleSpotlight),
             TopZone::Keyboard => {
                 cycle_keyboard_layout();
                 self.poll_widgets(i18n);
@@ -330,7 +331,7 @@ impl TopBarController {
             TopZone::Volume | TopZone::ControlCenter | TopZone::Network | TopZone::Battery => {
                 actions.push(TopBarAction::ToggleControlCenter);
             }
-            TopZone::Clock => open_notification_center(),
+            TopZone::Clock => actions.push(TopBarAction::ToggleCalendar),
         }
     }
 
@@ -434,6 +435,21 @@ impl TopBarController {
                 self.battery_pct,
                 self.net_connected,
                 self.tray_count,
+                &mut cmds,
+            );
+        }
+        if guard.config.perf_hud_enabled
+            && let Some(&(_, tx1, _)) = self.zones.iter().find(|&&(z, _, _)| z == TopZone::Tray)
+        {
+            let snap = guard.snapshot(theme.material);
+            push_perf_hud_pill(
+                tx1,
+                sh as f32,
+                s,
+                fg,
+                snap.fps_estimate,
+                snap.gpu_frame_ms,
+                snap.working_set_mb,
                 &mut cmds,
             );
         }

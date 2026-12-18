@@ -7,12 +7,19 @@ use render_engine::DCompSurface;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::materials::{LiquidBubblesRequest, LiquidBubblesUniforms};
 use std::sync::mpsc::Receiver;
-use tray_widgets::audio_mixer::{read_master_audio, set_master_volume};
+use std::time::Instant;
+use tray_widgets::audio_mixer::{
+    AppAudioSession, adjust_master_volume, list_audio_sessions, read_master_audio,
+    set_master_volume, set_session_volume, toggle_master_mute,
+};
+use tray_widgets::media_smtc::{
+    MediaNowPlaying, read_now_playing, send_media_next, send_media_play_pause, send_media_prev,
+};
 use tray_widgets::network::read_network_status;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::control_center_ui::{
-    CC_H_DIP, CC_W_DIP, CcDrawCtx, build_cc_bubble_layout, build_control_center_cmds,
+    CC_H_DIP, CC_W_DIP, CcDrawCtx, build_cc_bubble_layout, build_control_center_cmds, hit_cc_bubble,
 };
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
@@ -23,6 +30,7 @@ use crate::state::VelorAppState;
 enum SliderTarget {
     Glow,
     Sound,
+    Mixer(usize),
 }
 
 pub struct ControlCenterPopup {
@@ -35,10 +43,16 @@ pub struct ControlCenterPopup {
     open_spring: Spring,
     closing: bool,
     dragging_slider: Option<SliderTarget>,
+    cursor_local: Option<(f32, f32)>,
+    hover_bubble: Option<usize>,
     volume: f32,
     muted: bool,
     net_online: bool,
     desktop_hidden: bool,
+    mixer_open: bool,
+    sessions: Vec<AppAudioSession>,
+    now_playing: Option<MediaNowPlaying>,
+    last_media_poll: Instant,
 }
 
 impl ControlCenterPopup {
@@ -82,6 +96,7 @@ impl ControlCenterPopup {
         let muted = audio.is_some_and(|a| a.muted);
         let net_online = read_network_status().connected;
         let desktop_hidden = !win_platform::desktop_icons::are_desktop_icons_visible();
+        let now_playing = read_now_playing();
         Ok(Self {
             host,
             ev_rx,
@@ -92,10 +107,16 @@ impl ControlCenterPopup {
             open_spring,
             closing: false,
             dragging_slider: None,
+            cursor_local: None,
+            hover_bubble: None,
             volume,
             muted,
             net_online,
             desktop_hidden,
+            mixer_open: false,
+            sessions: Vec::new(),
+            now_playing,
+            last_media_poll: Instant::now(),
         })
     }
 
@@ -108,39 +129,15 @@ impl ControlCenterPopup {
         theme: &mut ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
-        while let Ok(ev) = self.ev_rx.try_recv() {
-            match ev {
-                HostWindowEvent::LeftDown(px, py) => {
-                    let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
-                    let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
-                    if (254.0..=312.0).contains(&ly) && (44.0..=312.0).contains(&lx) {
-                        self.dragging_slider = Some(SliderTarget::Glow);
-                        self.update_slider(SliderTarget::Glow, lx, guard);
-                    } else if (328.0..=386.0).contains(&ly) && (44.0..=284.0).contains(&lx) {
-                        self.dragging_slider = Some(SliderTarget::Sound);
-                        self.update_slider(SliderTarget::Sound, lx, guard);
-                    }
-                }
-                HostWindowEvent::CursorMoved(px, _) => {
-                    if let Some(target) = self.dragging_slider {
-                        let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
-                        self.update_slider(target, lx, guard);
-                    }
-                }
-                HostWindowEvent::LeftClick(px, py) => {
-                    let was_slider = self.dragging_slider.take().is_some();
-                    if !was_slider {
-                        self.handle_click(
-                            px as f32 / self.scale - FLOATING_SHADOW_PAD,
-                            py as f32 / self.scale - FLOATING_SHADOW_PAD,
-                            guard,
-                            theme,
-                        );
-                    }
-                }
-                HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.closing = true,
-                _ => {}
+        if self.last_media_poll.elapsed().as_millis() >= 1200 {
+            self.last_media_poll = Instant::now();
+            self.now_playing = read_now_playing();
+            if self.mixer_open {
+                self.sessions = list_audio_sessions();
             }
+        }
+        while let Ok(ev) = self.ev_rx.try_recv() {
+            self.handle_event(ev, guard, theme);
         }
         let target = if self.closing { 0.0 } else { 1.0 };
         self.open_spring.set_target(target);
@@ -157,6 +154,75 @@ impl ControlCenterPopup {
         }
         self.render(time_sec, i18n, guard, theme, rctx);
         false
+    }
+
+    fn handle_event(
+        &mut self,
+        ev: HostWindowEvent,
+        guard: &mut VelorAppState,
+        theme: &mut ThemeConfig,
+    ) {
+        match ev {
+            HostWindowEvent::LeftDown(px, py) => {
+                let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
+                if self.mixer_open {
+                    for idx in 0..self.sessions.len().min(4) {
+                        let ry = 296.0 + idx as f32 * 40.0;
+                        if (ry..=ry + 36.0).contains(&ly) && (26.0..=332.0).contains(&lx) {
+                            self.dragging_slider = Some(SliderTarget::Mixer(idx));
+                            self.update_slider(SliderTarget::Mixer(idx), lx, guard);
+                            break;
+                        }
+                    }
+                } else if (254.0..=312.0).contains(&ly) && (44.0..=312.0).contains(&lx) {
+                    self.dragging_slider = Some(SliderTarget::Glow);
+                    self.update_slider(SliderTarget::Glow, lx, guard);
+                } else if (328.0..=386.0).contains(&ly) && (44.0..=284.0).contains(&lx) {
+                    self.dragging_slider = Some(SliderTarget::Sound);
+                    self.update_slider(SliderTarget::Sound, lx, guard);
+                }
+            }
+            HostWindowEvent::CursorMoved(px, py) => {
+                let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
+                self.cursor_local = Some((lx, ly));
+                self.hover_bubble = hit_cc_bubble(lx, ly, self.mixer_open);
+                if let Some(target) = self.dragging_slider {
+                    self.update_slider(target, lx, guard);
+                }
+            }
+            HostWindowEvent::CursorLeft => {
+                self.cursor_local = None;
+                self.hover_bubble = None;
+            }
+            HostWindowEvent::LeftClick(px, py) => {
+                let was_slider = self.dragging_slider.take().is_some();
+                if !was_slider {
+                    self.handle_click(
+                        px as f32 / self.scale - FLOATING_SHADOW_PAD,
+                        py as f32 / self.scale - FLOATING_SHADOW_PAD,
+                        guard,
+                        theme,
+                    );
+                }
+            }
+            HostWindowEvent::RightClick { .. } => {
+                if let Some(a) = toggle_master_mute() {
+                    self.volume = a.volume_scalar;
+                    self.muted = a.muted;
+                }
+            }
+            HostWindowEvent::MouseWheel { delta, .. } => {
+                let step = if delta >= 0 { 0.05 } else { -0.05 };
+                if let Some(a) = adjust_master_volume(step) {
+                    self.volume = a.volume_scalar;
+                    self.muted = a.muted;
+                }
+            }
+            HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.closing = true,
+            _ => {}
+        }
     }
 
     fn update_slider(&mut self, target: SliderTarget, lx: f32, guard: &mut VelorAppState) {
@@ -176,6 +242,14 @@ impl ControlCenterPopup {
                     self.muted = false;
                 }
             }
+            SliderTarget::Mixer(idx) => {
+                let ratio = ((lx - 30.0) / 298.0).clamp(0.0, 1.0);
+                if let Some(sess) = self.sessions.get_mut(idx) {
+                    let _ = set_session_volume(sess.pid, ratio);
+                    sess.volume = ratio;
+                    sess.muted = ratio <= 0.005;
+                }
+            }
         }
     }
 
@@ -192,7 +266,8 @@ impl ControlCenterPopup {
         } else if hit_circle(lx, ly, 139.0, 125.0, 37.0) {
             toggle_replace_taskbar(guard);
         } else if (188.0..=346.0).contains(&lx) && (12.0..=162.0).contains(&ly) {
-            handle_studio_click(lx, ly, guard, theme);
+            handle_studio_click(lx, ly, self.now_playing.is_some(), guard, theme);
+            self.now_playing = read_now_playing();
         } else if (12.0..=176.0).contains(&lx)
             && (174.0..=238.0).contains(&ly)
             && win_platform::desktop_icons::toggle_desktop_icons()
@@ -204,20 +279,13 @@ impl ControlCenterPopup {
         } else if hit_circle(lx, ly, 310.0, 206.0, 36.0) {
             guard.config.window_previews_enabled = !guard.config.window_previews_enabled;
             guard.config_dirty = true;
-        } else if hit_circle(lx, ly, 316.0, 360.0, 20.0) {
-            let next_vol = if self.muted {
-                self.volume.max(0.25)
-            } else {
-                0.0
-            };
-            if let Some(a) = set_master_volume(next_vol) {
-                self.muted = next_vol == 0.0;
-                if !self.muted {
-                    self.volume = a.volume_scalar;
-                }
-            } else {
-                self.muted = !self.muted;
+        } else if self.mixer_open {
+            if hit_circle(lx, ly, 320.0, 275.0, 16.0) {
+                self.mixer_open = false;
             }
+        } else if hit_circle(lx, ly, 316.0, 360.0, 20.0) {
+            self.mixer_open = true;
+            self.sessions = list_audio_sessions();
         } else if (400.0..=466.0).contains(&ly) {
             self.handle_bottom_click(lx, guard);
         }
@@ -250,28 +318,31 @@ impl ControlCenterPopup {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
         let dark = is_dark_tint(theme.tint_color);
         let tint = if dark {
-            [
-                theme.tint_color[0].max(0.08),
-                theme.tint_color[1].max(0.14),
-                theme.tint_color[2].max(0.24),
-                0.30,
-            ]
+            [0.08, 0.11, 0.16, 0.18]
         } else {
-            [0.88, 0.94, 1.00, 0.36]
+            [0.92, 0.96, 1.00, 0.26]
         };
         let (sw, sh) = self.dcomp.size();
         let has_bg = self.capture.as_ref().is_some_and(|c| c.has_valid_frame);
         let bg_srv = has_bg
             .then(|| self.capture.as_ref().map(|c| c.srv()))
             .flatten();
+        let pad_px = FLOATING_SHADOW_PAD * self.scale;
         let (rects, radii_flags, count) = build_cc_bubble_layout(
             self.scale,
-            FLOATING_SHADOW_PAD * self.scale,
+            pad_px,
             guard.config.game_guard.enabled,
             guard.config.taskbar_mode == TaskbarMode::ReplaceWindows,
             guard.config.smart_autohide,
             guard.config.window_previews_enabled,
+            self.hover_bubble,
+            self.mixer_open,
         );
+        let cursor_px = self
+            .cursor_local
+            .map_or([sw as f32 * 0.5, sh as f32 * 0.5], |(cx, cy)| {
+                [pad_px + cx * self.scale, pad_px + cy * self.scale]
+            });
         rctx.render_engine.render_liquid_bubbles(
             &rctx.gpu.device,
             &rctx.gpu.context,
@@ -285,23 +356,25 @@ impl ControlCenterPopup {
                     count: count as f32,
                     alpha,
                     tint_color: tint,
-                    rim_color: [1.0, 1.0, 1.0, 0.62],
+                    rim_color: [1.0, 1.0, 1.0, 0.78],
                     time_sec,
                     has_live_bg: if has_bg { 1.0 } else { 0.0 },
-                    _pad: [0.0; 2],
+                    cursor_px,
                     rects,
                     radii_flags,
                 },
             },
         );
-        self.draw_overlay(alpha, dark, i18n, guard, theme, rctx);
+        self.draw_overlay(alpha, dark, time_sec, i18n, guard, theme, rctx);
         let _ = self.dcomp.present();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_overlay(
         &self,
         alpha: f32,
         dark: bool,
+        time_sec: f32,
         i18n: &I18nService,
         guard: &VelorAppState,
         theme: &ThemeConfig,
@@ -321,12 +394,16 @@ impl ControlCenterPopup {
         let mut cmds = build_control_center_cmds(&CcDrawCtx {
             s: self.scale,
             alpha,
+            time_sec,
             fg,
             sub: [fg[0], fg[1], fg[2], 0.76 * alpha],
             net_online: self.net_online,
             desktop_hidden: self.desktop_hidden,
             volume: self.volume,
             muted: self.muted,
+            mixer_open: self.mixer_open,
+            sessions: &self.sessions,
+            now_playing: self.now_playing.as_ref(),
             i18n,
             guard,
             theme,
@@ -358,7 +435,23 @@ fn toggle_replace_taskbar(guard: &mut VelorAppState) {
     guard.config_dirty = true;
 }
 
-fn handle_studio_click(lx: f32, ly: f32, guard: &mut VelorAppState, theme: &mut ThemeConfig) {
+fn handle_studio_click(
+    lx: f32,
+    ly: f32,
+    has_media: bool,
+    guard: &mut VelorAppState,
+    theme: &mut ThemeConfig,
+) {
+    if has_media && ly >= 114.0 {
+        if lx < 242.0 {
+            send_media_prev();
+        } else if lx < 292.0 {
+            send_media_play_pause();
+        } else {
+            send_media_next();
+        }
+        return;
+    }
     if ly < 114.0 {
         shift_theme(1, guard, theme);
         return;

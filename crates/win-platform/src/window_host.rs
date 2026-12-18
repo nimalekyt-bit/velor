@@ -1,11 +1,14 @@
 use core_types::PhysicalRect;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetCapture,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_DOWN, VK_ESCAPE,
+    VK_F12, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -14,9 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE,
-    WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WNDCLASSEXW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_CHAR, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_HOTKEY,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONUP, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
 
@@ -48,12 +52,18 @@ pub enum HostWindowEvent {
         y: i32,
     },
     DpiChanged(u32),
+    KeyChar(char),
+    KeyDown(u16),
+    Hotkey(i32),
+    DisplayChanged,
+    SessionLocked(bool),
     Closed,
 }
 
 pub struct HostWindow {
     hwnd: HWND,
     has_ole_drop: bool,
+    has_hotkeys: AtomicBool,
 }
 
 impl HostWindow {
@@ -138,7 +148,11 @@ impl HostWindow {
             } else {
                 false
             };
-            let host = Self { hwnd, has_ole_drop };
+            let host = Self {
+                hwnd,
+                has_ole_drop,
+                has_hotkeys: AtomicBool::new(false),
+            };
             host.set_exclude_from_capture(exclude_from_capture);
             Ok(host)
         }
@@ -224,6 +238,21 @@ impl HostWindow {
         }
     }
 
+    pub fn register_global_hotkeys(&self) {
+        // SAFETY: Registering Alt+Space, Ctrl+Shift+F12 hotkeys and session lock notifications.
+        unsafe {
+            let _ = RegisterHotKey(self.hwnd, 1, MOD_ALT | MOD_NOREPEAT, u32::from(VK_SPACE.0));
+            let _ = RegisterHotKey(
+                self.hwnd,
+                2,
+                MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                u32::from(VK_F12.0),
+            );
+        }
+        let _ = crate::session_watcher::register_session_notifications(self.hwnd);
+        self.has_hotkeys.store(true, Ordering::Relaxed);
+    }
+
     pub fn pump_messages(&self) -> bool {
         let mut msg = MSG::default();
         // SAFETY: Standard non-blocking Win32 message pump for current thread.
@@ -242,6 +271,14 @@ impl HostWindow {
 
 impl Drop for HostWindow {
     fn drop(&mut self) {
+        if self.has_hotkeys.load(Ordering::Relaxed) {
+            // SAFETY: Unregistering global hotkeys and WTS session notification for owned HWND.
+            unsafe {
+                let _ = UnregisterHotKey(self.hwnd, 1);
+                let _ = UnregisterHotKey(self.hwnd, 2);
+            }
+            crate::session_watcher::unregister_session_notifications(self.hwnd);
+        }
         if self.has_ole_drop {
             crate::drop_target::revoke_drop_target(self.hwnd);
         }
@@ -363,9 +400,48 @@ unsafe fn dispatch_wnd_msg(
             unsafe { PostQuitMessage(0) };
             return Some(LRESULT(0));
         }
-        _ => {}
+        _ => dispatch_key_or_sys_msg(msg, wparam, tx),
     }
     None
+}
+
+fn dispatch_key_or_sys_msg(msg: u32, wparam: WPARAM, tx: &Sender<HostWindowEvent>) {
+    match msg {
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam.0 as u32)
+                && !ch.is_control()
+            {
+                let _ = tx.send(HostWindowEvent::KeyChar(ch));
+            }
+        }
+        WM_KEYDOWN => {
+            let vk = wparam.0 as u16;
+            if matches!(
+                vk,
+                x if x == VK_BACK.0
+                    || x == VK_RETURN.0
+                    || x == VK_UP.0
+                    || x == VK_DOWN.0
+                    || x == VK_TAB.0
+            ) {
+                let _ = tx.send(HostWindowEvent::KeyDown(vk));
+            }
+        }
+        WM_HOTKEY => {
+            let _ = tx.send(HostWindowEvent::Hotkey(wparam.0 as i32));
+        }
+        WM_DISPLAYCHANGE => {
+            let _ = tx.send(HostWindowEvent::DisplayChanged);
+        }
+        WM_WTSSESSION_CHANGE => {
+            if wparam.0 == 7 {
+                let _ = tx.send(HostWindowEvent::SessionLocked(true));
+            } else if wparam.0 == 8 {
+                let _ = tx.send(HostWindowEvent::SessionLocked(false));
+            }
+        }
+        _ => {}
+    }
 }
 
 unsafe fn collect_dropped_paths(hdrop: HDROP) -> Vec<String> {

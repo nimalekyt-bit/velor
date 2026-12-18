@@ -8,12 +8,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_D,
     VK_LWIN, VK_N, VK_S,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
     GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, PostMessageW, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
-    WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    IsWindowVisible, PostMessageW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow,
+    ShowWindow, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
+use windows::core::{HSTRING, w};
 
 use crate::uipi_access::query_process_image_path;
 pub use crate::window_clamp::clamp_windows_to_work_area;
@@ -42,12 +44,25 @@ pub fn enumerate_real_windows() -> Vec<AppItem> {
 
 #[must_use]
 pub fn enumerate_real_windows_in_bounds(filter_bounds: Option<PhysicalRect>) -> Vec<AppItem> {
+    enumerate_real_windows_filtered(filter_bounds, false)
+}
+
+#[must_use]
+pub fn enumerate_real_windows_filtered(
+    filter_bounds: Option<PhysicalRect>,
+    current_desktop_only: bool,
+) -> Vec<AppItem> {
     let raw_windows = collect_raw_windows();
 
     let fg = unsafe { GetForegroundWindow() };
     let mut grouped: BTreeMap<String, AppItem> = BTreeMap::new();
 
     for (hwnd, title, exe_path, is_minimized) in raw_windows {
+        if current_desktop_only
+            && crate::virtual_desktop::is_window_on_current_desktop(hwnd) == Some(false)
+        {
+            continue;
+        }
         if let Some(mon_rect) = filter_bounds {
             let mut wr = RECT::default();
             if unsafe { GetWindowRect(hwnd, &mut wr).is_ok() } {
@@ -138,7 +153,19 @@ pub fn enumerate_windows_for_exe(exe_path: &str) -> Vec<AppWindowEntry> {
 }
 
 pub fn launch_app(exe_path: &str) -> bool {
-    std::process::Command::new(exe_path).spawn().is_ok()
+    let lower = exe_path.to_lowercase();
+    if lower.ends_with(".exe") {
+        std::process::Command::new(exe_path).spawn().is_ok()
+    } else {
+        launch_path(exe_path)
+    }
+}
+
+pub fn launch_path(path: &str) -> bool {
+    let target = HSTRING::from(path);
+    // SAFETY: Invoking ShellExecuteW open verb on user-selected file, shortcut, or folder.
+    let res = unsafe { ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL) };
+    (res.0 as isize) > 32
 }
 
 pub fn open_file_location(exe_path: &str) {

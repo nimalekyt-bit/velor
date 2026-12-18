@@ -40,6 +40,10 @@ pub struct VelorAppState {
     pub backdrop_refresh_requested: bool,
     pub icon_cache_dirty: bool,
     pub toggle_control_center_requested: bool,
+    pub toggle_spotlight_requested: bool,
+    pub toggle_calendar_requested: bool,
+    pub session_locked: bool,
+    pub display_changed: bool,
     pub toggle_tray_requested: Option<i32>,
     pub tray_icon_count: usize,
     pub hide_spring: Spring,
@@ -73,19 +77,18 @@ impl VelorAppState {
         }
         let monitors = win_platform::display_topology::enumerate_monitors();
         let filter_bounds = primary_filter_bounds(&config, &monitors);
-        let running = win_platform::window_tracker::enumerate_real_windows_in_bounds(filter_bounds);
+        let running = win_platform::window_tracker::enumerate_real_windows_filtered(
+            filter_bounds,
+            config.virtual_desktop_filter,
+        );
         let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
         let recycle_bin_title = i18n.text("tray-recycle-bin");
-        let drop_hint_label = i18n.text("dock-drop-add");
         let (mut apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
         append_recycle_bin(&mut apps, &recycle_bin_title, recycle_bin_full);
         let mut hide_spring = Spring::new(0.0);
         hide_spring.set_target(1.0);
         let icon_ids = apps.iter().map(|a| a.id.clone()).collect();
-        let icon_scales = vec![Spring::new(1.0); apps.len()];
-        let icon_x_offsets = vec![Spring::new(0.0); apps.len()];
-        let icon_bounce_y = vec![Spring::new(0.0); apps.len()];
-        let icon_glows = vec![Spring::new(0.0); apps.len()];
+        let n_apps = apps.len();
         Self {
             config,
             monitors,
@@ -104,7 +107,7 @@ impl VelorAppState {
             external_drag_slot: None,
             external_drag_gap: Spring::new(0.0),
             external_drag_axis_dip: Spring::new(0.0),
-            drop_hint_label,
+            drop_hint_label: i18n.text("dock-drop-add"),
             recycle_bin_full,
             recycle_bin_title,
             hidden_by_user: false,
@@ -119,6 +122,10 @@ impl VelorAppState {
             backdrop_refresh_requested: false,
             icon_cache_dirty: false,
             toggle_control_center_requested: false,
+            toggle_spotlight_requested: false,
+            toggle_calendar_requested: false,
+            session_locked: false,
+            display_changed: false,
             toggle_tray_requested: None,
             tray_icon_count: 0,
             hide_spring,
@@ -129,10 +136,10 @@ impl VelorAppState {
             cursor_tracker_init: false,
             island_width_spring: Spring::new(0.0),
             icon_ids,
-            icon_scales,
-            icon_x_offsets,
-            icon_bounce_y,
-            icon_glows,
+            icon_scales: vec![Spring::new(1.0); n_apps],
+            icon_x_offsets: vec![Spring::new(0.0); n_apps],
+            icon_bounce_y: vec![Spring::new(0.0); n_apps],
+            icon_glows: vec![Spring::new(0.0); n_apps],
             background_luma: 0.25,
             flight: FlightRecorder::new(256),
             fps_estimate: 0.0,
@@ -145,7 +152,10 @@ impl VelorAppState {
             return false;
         }
         let filter_bounds = primary_filter_bounds(&self.config, &self.monitors);
-        let running = win_platform::window_tracker::enumerate_real_windows_in_bounds(filter_bounds);
+        let running = win_platform::window_tracker::enumerate_real_windows_filtered(
+            filter_bounds,
+            self.config.virtual_desktop_filter,
+        );
         let (mut merged, pinned_count) =
             merge_pinned_and_running(&self.config.pinned_apps, running);
         append_recycle_bin(&mut merged, &self.recycle_bin_title, self.recycle_bin_full);

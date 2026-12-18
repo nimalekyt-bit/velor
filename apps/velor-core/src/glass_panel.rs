@@ -257,6 +257,41 @@ pub fn push_top_bar_header(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn push_perf_hud_pill(
+    tray_x1_dip: f32,
+    sh: f32,
+    s: f32,
+    fg: [f32; 4],
+    fps: f32,
+    gpu_ms: f32,
+    ram_mb: f32,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let pw = 166.0 * s;
+    let px = (tray_x1_dip - 174.0) * s;
+    cmds.push(OverlayDrawCmd::RoundedPill {
+        x: px,
+        y: 3.5 * s,
+        w: pw,
+        h: (26.0 - 7.0) * s,
+        radius: 6.0 * s,
+        fill: [fg[0], fg[1], fg[2], 0.12],
+        border: [0.0; 4],
+    });
+    cmds.push(OverlayDrawCmd::Text {
+        text: format!("{fps:.0} FPS · {gpu_ms:.1}ms · {ram_mb:.0}MB"),
+        x: px,
+        y: 0.0,
+        w: pw,
+        h: sh,
+        color: [fg[0], fg[1], fg[2], 0.88],
+        size_px: 10.2 * s,
+        bold: true,
+        align: OverlayTextAlign::Center,
+    });
+}
+
 pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
     if dx == 0.0 && dy == 0.0 {
         return;

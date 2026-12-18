@@ -80,50 +80,47 @@ fn build_system_tab(
     hits: &mut Vec<ControlRegion>,
 ) {
     push_heading(i18n.text("settings-tab-system"), 12.0, p, cmds);
-    push_grouped_card(66.0, 176.0, p, cmds);
-    push_group_toggle(
-        i18n.text("cc-game-guard"),
-        guard.config.game_guard.enabled,
-        66.0,
-        44.0,
-        ControlAction::ToggleGameGuard,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(110.0, p, cmds);
-    push_group_toggle(
-        i18n.text("settings-oled-care"),
-        guard.config.display.oled_care_enabled,
-        110.0,
-        44.0,
-        ControlAction::ToggleOledCare,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(154.0, p, cmds);
-    push_group_toggle(
-        i18n.text("settings-multi-monitor"),
-        guard.config.display.multi_monitor_bars,
-        154.0,
-        44.0,
-        ControlAction::ToggleMultiMonitorBars,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(198.0, p, cmds);
-    push_group_toggle(
-        i18n.text("settings-all-monitor-windows"),
-        guard.config.display.show_windows_all_monitors,
-        198.0,
-        44.0,
-        ControlAction::ToggleAllMonitorWindows,
-        p,
-        cmds,
-        hits,
-    );
+    let rows = [
+        (
+            "cc-game-guard",
+            guard.config.game_guard.enabled,
+            ControlAction::ToggleGameGuard,
+        ),
+        (
+            "settings-oled-care",
+            guard.config.display.oled_care_enabled,
+            ControlAction::ToggleOledCare,
+        ),
+        (
+            "settings-multi-monitor",
+            guard.config.display.multi_monitor_bars,
+            ControlAction::ToggleMultiMonitorBars,
+        ),
+        (
+            "settings-all-monitor-windows",
+            guard.config.display.show_windows_all_monitors,
+            ControlAction::ToggleAllMonitorWindows,
+        ),
+        (
+            "settings-virtual-desktops",
+            guard.config.virtual_desktop_filter,
+            ControlAction::ToggleVirtualDesktopFilter,
+        ),
+        (
+            "settings-perf-hud",
+            guard.config.perf_hud_enabled,
+            ControlAction::TogglePerfHud,
+        ),
+    ];
+    let row_h = 36.0;
+    push_grouped_card(62.0, row_h * rows.len() as f32, p, cmds);
+    for (i, (key, on, action)) in rows.into_iter().enumerate() {
+        let y = 62.0 + i as f32 * row_h;
+        if i > 0 {
+            push_row_divider(y, p, cmds);
+        }
+        push_group_toggle(i18n.text(key), on, y, row_h, action, p, cmds, hits);
+    }
 
     let langs = [
         ("Русский".to_owned(), "ru".to_owned()),
@@ -131,7 +128,7 @@ fn build_system_tab(
         ("Auto".to_owned(), "auto".to_owned()),
     ];
     push_segmented(
-        258.0,
+        290.0,
         &langs,
         |l| guard.config.locale == *l,
         ControlAction::SetLocale,
@@ -142,7 +139,7 @@ fn build_system_tab(
     push_half_action_button(
         i18n.text("settings-import-pins"),
         CONTENT_X,
-        306.0,
+        336.0,
         258.0,
         ControlAction::ImportWindowsPins,
         p,
@@ -152,7 +149,7 @@ fn build_system_tab(
     push_half_action_button(
         i18n.text("settings-export-diagnostics"),
         CONTENT_X + 270.0,
-        306.0,
+        336.0,
         258.0,
         ControlAction::ExportDiagnosticBundle,
         p,
@@ -178,12 +175,12 @@ fn push_telemetry_card(
         snap.window_count,
         guard.monitors.len().max(1)
     );
-    push_grouped_card(358.0, 68.0, p, cmds);
+    push_grouped_card(384.0, 68.0, p, cmds);
     cmds.extend([
         OverlayDrawCmd::Text {
             text: i18n.text("settings-telemetry"),
             x: (CONTENT_X + 16.0) * s,
-            y: 367.0 * s,
+            y: 393.0 * s,
             w: 320.0 * s,
             h: 20.0 * s,
             color: p.sub,
@@ -194,7 +191,7 @@ fn push_telemetry_card(
         OverlayDrawCmd::Text {
             text: stats_line,
             x: (CONTENT_X + 16.0) * s,
-            y: 393.0 * s,
+            y: 419.0 * s,
             w: (CONTENT_W - 32.0) * s,
             h: 24.0 * s,
             color: p.fg,
@@ -317,6 +314,13 @@ fn apply_toggle_action(action: &ControlAction, guard: &mut VelorAppState) {
                 !guard.config.display.show_windows_all_monitors;
             guard.refresh_apps();
         }
+        ControlAction::ToggleVirtualDesktopFilter => {
+            guard.config.virtual_desktop_filter = !guard.config.virtual_desktop_filter;
+            guard.refresh_apps();
+        }
+        ControlAction::TogglePerfHud => {
+            guard.config.perf_hud_enabled = !guard.config.perf_hud_enabled;
+        }
         _ => {}
     }
 }
@@ -339,7 +343,10 @@ fn import_windows_pins(guard: &mut VelorAppState) {
 
 fn export_diagnostics_zip(guard: &VelorAppState) {
     let paths = config::VelorPaths::discover();
-    let out_zip = paths.data_dir.join("velor_diagnostics.zip");
+    let out_zip = paths
+        .data_dir
+        .join("diagnostics")
+        .join("velor-diagnostics.zip");
     let snap = guard.perf_metrics(0);
     let report = format!(
         "Velor v{}\nOS: Windows\nMonitors: {}\nFPS: {:.1}\nRAM MB: {:.1}\nWindows: {}\n",

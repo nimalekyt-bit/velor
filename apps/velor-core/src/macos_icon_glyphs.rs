@@ -23,7 +23,7 @@ pub fn push_sidebar_badge(
         radius: 6.0 * s,
         top,
         bottom: bot,
-        border: [1.0, 1.0, 1.0, 0.28 * alpha],
+        border: [1.0, 1.0, 1.0, 0.40 * alpha],
     });
     let cx = (x + 11.0) * s;
     let cy = (y + 11.0) * s;

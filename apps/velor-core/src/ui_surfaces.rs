@@ -13,6 +13,7 @@ use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
 
 use crate::autostart::build_autostart_command;
+use crate::calendar_popover::CalendarPopover;
 use crate::cli::CliArgs;
 use crate::context_menus::{
     apply_popup_action, build_dock_items, build_file_popup_items, build_system_popup_items,
@@ -26,6 +27,7 @@ use crate::multi_monitor::MultiMonitorManager;
 use crate::onboarding::should_show_onboarding;
 use crate::preview_manager::PreviewManager;
 use crate::settings_window::SettingsWindow;
+use crate::spotlight::SpotlightPopup;
 use crate::state::VelorAppState;
 use crate::top_bar::{TopBarAction, TopBarController, TopZone};
 use crate::tray_popover::TrayPopover;
@@ -37,6 +39,8 @@ pub struct UiSurfaces {
     pub popup_monitor: Option<MonitorInfo>,
     pub popup: Option<GlassPopupMenu>,
     pub control_center: Option<ControlCenterPopup>,
+    pub spotlight: Option<SpotlightPopup>,
+    pub calendar: Option<CalendarPopover>,
     pub settings: Option<SettingsWindow>,
     pub tray_popover: Option<TrayPopover>,
     pub tray_bridge: SystemTrayBridge,
@@ -46,6 +50,15 @@ pub struct UiSurfaces {
 }
 
 impl UiSurfaces {
+    pub fn has_open_overlay(&self) -> bool {
+        self.popup.is_some()
+            || self.control_center.is_some()
+            || self.spotlight.is_some()
+            || self.calendar.is_some()
+            || self.settings.is_some()
+            || self.tray_popover.is_some()
+    }
+
     pub fn new(smoke_test: bool) -> Self {
         Self {
             top_bar: None,
@@ -54,6 +67,8 @@ impl UiSurfaces {
             popup_monitor: None,
             popup: None,
             control_center: None,
+            spotlight: None,
+            calendar: None,
             settings: None,
             tray_popover: None,
             tray_bridge: SystemTrayBridge::start(!smoke_test),
@@ -245,7 +260,7 @@ pub fn step_secondary_surfaces(
         dispatch_top_bar_action(&sec_mon, act, i18n, guard, theme, rctx, surfaces);
     }
 
-    handle_open_requests(mon, guard, theme, rctx, surfaces);
+    handle_open_requests(mon, i18n, guard, theme, rctx, surfaces);
     let preview_active = surfaces
         .previews
         .tick(smoke_test, dt, time_sec, mon, i18n, guard, theme, rctx);
@@ -289,14 +304,28 @@ fn dispatch_top_bar_action(
         TopBarAction::ToggleControlCenter => {
             guard.toggle_control_center_requested = true;
         }
+        TopBarAction::ToggleSpotlight => {
+            guard.toggle_spotlight_requested = true;
+        }
+        TopBarAction::ToggleCalendar => {
+            guard.toggle_calendar_requested = true;
+        }
         TopBarAction::ToggleTray(anchor_x) => {
             guard.toggle_tray_requested = Some(anchor_x);
         }
     }
 }
 
+fn close_transient_popups(surfaces: &mut UiSurfaces) {
+    surfaces.control_center = None;
+    surfaces.spotlight = None;
+    surfaces.calendar = None;
+    surfaces.tray_popover = None;
+}
+
 fn handle_open_requests(
     mon: &MonitorInfo,
+    i18n: &I18nService,
     guard: &mut VelorAppState,
     theme: &ThemeConfig,
     rctx: &mut RenderContext,
@@ -308,19 +337,33 @@ fn handle_open_requests(
         .unwrap_or_else(|| mon.clone());
     if guard.toggle_control_center_requested {
         guard.toggle_control_center_requested = false;
-        surfaces.tray_popover = None;
-        if surfaces.control_center.is_some() {
-            surfaces.control_center = None;
-        } else {
+        let was = surfaces.control_center.is_some();
+        close_transient_popups(surfaces);
+        if !was {
             surfaces.control_center =
                 ControlCenterPopup::open(&target_mon, theme, guard, rctx).ok();
         }
     }
+    if guard.toggle_spotlight_requested {
+        guard.toggle_spotlight_requested = false;
+        let was = surfaces.spotlight.is_some();
+        close_transient_popups(surfaces);
+        if !was {
+            surfaces.spotlight = SpotlightPopup::open(&target_mon, guard, rctx, i18n).ok();
+        }
+    }
+    if guard.toggle_calendar_requested {
+        guard.toggle_calendar_requested = false;
+        let was = surfaces.calendar.is_some();
+        close_transient_popups(surfaces);
+        if !was {
+            surfaces.calendar = CalendarPopover::open(&target_mon, guard, rctx).ok();
+        }
+    }
     if let Some(anchor_raw) = guard.toggle_tray_requested.take() {
-        surfaces.control_center = None;
-        if surfaces.tray_popover.is_some() {
-            surfaces.tray_popover = None;
-        } else {
+        let was = surfaces.tray_popover.is_some();
+        close_transient_popups(surfaces);
+        if !was {
             let anchor_x = if anchor_raw < 0 {
                 target_mon.bounds.right - (180.0 * target_mon.scale_factor().factor()) as i32
             } else {
@@ -366,6 +409,16 @@ fn step_open_popups(
     {
         surfaces.control_center = None;
     }
+    if let Some(ref mut sp) = surfaces.spotlight
+        && sp.update_and_render(dt, time_sec, i18n, guard, theme, rctx)
+    {
+        surfaces.spotlight = None;
+    }
+    if let Some(ref mut cal) = surfaces.calendar
+        && cal.update_and_render(dt, time_sec, i18n, guard, theme, rctx)
+    {
+        surfaces.calendar = None;
+    }
     if let Some(ref mut win) = surfaces.settings
         && win.update_and_render(dt, time_sec, locales_dir, i18n, guard, theme, rctx)
     {
@@ -386,6 +439,8 @@ fn step_open_popups(
     }
     let any = surfaces.popup.is_some()
         || surfaces.control_center.is_some()
+        || surfaces.spotlight.is_some()
+        || surfaces.calendar.is_some()
         || surfaces.settings.is_some()
         || surfaces.tray_popover.is_some();
     (any, exit_req)

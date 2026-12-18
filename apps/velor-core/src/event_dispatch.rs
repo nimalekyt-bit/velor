@@ -156,12 +156,35 @@ pub fn drain_host_events(
                 on_external_drop(&mut guard, current_frame, &paths, lx, ly, rctx);
             }
             HostWindowEvent::FilesDropped(paths) => on_files_dropped(&mut guard, &paths, rctx),
-            HostWindowEvent::DpiChanged(_) => rctx.scheduler.request_redraw(),
             HostWindowEvent::Closed => return true,
-            _ => {}
+            other => handle_sys_host_event(other, &mut guard, rctx),
         }
     }
     false
+}
+
+fn handle_sys_host_event(ev: HostWindowEvent, guard: &mut VelorAppState, rctx: &mut RenderContext) {
+    match ev {
+        HostWindowEvent::DpiChanged(_) | HostWindowEvent::DisplayChanged => {
+            guard.display_changed = true;
+            rctx.scheduler.request_redraw();
+        }
+        HostWindowEvent::Hotkey(1) => guard.toggle_spotlight_requested = true,
+        HostWindowEvent::Hotkey(2) => {
+            guard.config.perf_hud_enabled = !guard.config.perf_hud_enabled;
+            guard.config_dirty = true;
+        }
+        HostWindowEvent::SessionLocked(locked) => {
+            guard.session_locked = locked;
+            if locked && let Some(ref mut cap) = rctx.capture {
+                cap.release_for_game_mode();
+            } else if !locked {
+                guard.backdrop_refresh_requested = true;
+                rctx.scheduler.request_redraw();
+            }
+        }
+        _ => {}
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

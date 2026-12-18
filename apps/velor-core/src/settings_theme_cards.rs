@@ -16,6 +16,7 @@ pub fn push_settings_chrome(
     fg: [f32; 4],
     sub: [f32; 4],
     active_tab: usize,
+    hovered_tab: Option<usize>,
     pill_y: f32,
     lights_hovered: bool,
     cmds: &mut Vec<OverlayDrawCmd>,
@@ -42,7 +43,7 @@ pub fn push_settings_chrome(
         cmds,
     );
     push_profile_and_header(i18n, s, alpha, fg, sub, lights_hovered, cmds);
-    push_sidebar_tabs(i18n, s, alpha, fg, active_tab, cmds);
+    push_sidebar_tabs(i18n, s, alpha, dark, fg, active_tab, hovered_tab, cmds);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -58,65 +59,103 @@ fn push_chrome_surfaces(
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let side_fill = if dark {
-        [0.11, 0.12, 0.15, 0.62 * alpha]
+        [0.10, 0.11, 0.14, 0.38 * alpha]
     } else {
-        [0.91, 0.94, 0.98, 0.56 * alpha]
+        [0.92, 0.94, 0.98, 0.48 * alpha]
     };
     let content_fill = if dark {
-        [0.145, 0.150, 0.175, 0.95 * alpha]
+        [0.118, 0.122, 0.141, 0.96 * alpha]
     } else {
-        [0.960, 0.965, 0.980, 0.96 * alpha]
+        [0.961, 0.961, 0.969, 0.98 * alpha]
     };
-    cmds.extend([
-        OverlayDrawCmd::RoundedPill {
-            x: 2.0 * s,
-            y: 2.0 * s,
-            w: 204.0 * s,
-            h: (win_h - 4.0) * s,
-            radius: 14.0 * s,
-            fill: side_fill,
-            border: [0.0; 4],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: 207.0 * s,
-            y: 2.0 * s,
-            w: (win_w - 209.0) * s,
-            h: (win_h - 4.0) * s,
-            radius: 14.0 * s,
-            fill: content_fill,
-            border: [0.0; 4],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: 222.0 * s,
-            y: 12.0 * s,
-            w: 50.0 * s,
-            h: 26.0 * s,
-            radius: 7.5 * s,
-            fill: nav_pill,
-            border: divider_col,
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: 14.0 * s,
-            y: 46.0 * s,
-            w: 180.0 * s,
-            h: 28.0 * s,
-            radius: 7.5 * s,
-            fill: nav_pill,
-            border: divider_col,
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: 14.0 * s,
-            y: pill_y * s,
-            w: 180.0 * s,
-            h: 30.0 * s,
-            radius: 7.5 * s,
-            fill: [0.04, 0.48, 1.00, 0.96 * alpha],
-            border: [0.0; 4],
-        },
-    ]);
+    let toolbar_fill = if dark {
+        [1.0, 1.0, 1.0, 0.025 * alpha]
+    } else {
+        [1.0, 1.0, 1.0, 0.45 * alpha]
+    };
+    let pills = [
+        (
+            0.0,
+            0.0,
+            206.0 * s,
+            win_h * s,
+            14.0 * s,
+            side_fill,
+            [0.0; 4],
+        ),
+        (
+            206.0 * s,
+            0.0,
+            (win_w - 206.0) * s,
+            win_h * s,
+            14.0 * s,
+            content_fill,
+            [0.0; 4],
+        ),
+        (
+            206.0 * s,
+            0.0,
+            (win_w - 206.0) * s,
+            52.0 * s,
+            12.0 * s,
+            toolbar_fill,
+            [0.0; 4],
+        ),
+        (
+            222.0 * s,
+            12.0 * s,
+            50.0 * s,
+            26.0 * s,
+            7.5 * s,
+            nav_pill,
+            divider_col,
+        ),
+        (
+            14.0 * s,
+            46.0 * s,
+            180.0 * s,
+            28.0 * s,
+            7.5 * s,
+            nav_pill,
+            divider_col,
+        ),
+        (
+            14.0 * s,
+            pill_y * s,
+            180.0 * s,
+            30.0 * s,
+            7.5 * s,
+            [0.04, 0.52, 1.00, 0.96 * alpha],
+            [1.0, 1.0, 1.0, 0.16 * alpha],
+        ),
+    ];
+    push_chrome_primitives(win_w, win_h, s, divider_col, &pills, cmds);
+}
+
+type ChromePillSpec = (f32, f32, f32, f32, f32, [f32; 4], [f32; 4]);
+
+fn push_chrome_primitives(
+    win_w: f32,
+    win_h: f32,
+    s: f32,
+    divider_col: [f32; 4],
+    pills: &[ChromePillSpec],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    for &(x, y, w, h, radius, fill, border) in pills {
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x,
+            y,
+            w,
+            h,
+            radius,
+            fill,
+            border,
+        });
+    }
     for &(x1, y1, x2, y2) in &[
-        (206.0 * s, 2.0 * s, 206.0 * s, (win_h - 2.0) * s),
-        (208.0 * s, 50.0 * s, (win_w - 2.0) * s, 50.0 * s),
+        (206.0 * s, 0.0, 206.0 * s, win_h * s),
+        (206.0 * s, 52.0 * s, win_w * s, 52.0 * s),
         (18.0 * s, 212.0 * s, 190.0 * s, 212.0 * s),
     ] {
         cmds.push(OverlayDrawCmd::Line {
@@ -213,12 +252,15 @@ fn push_profile_and_header(
     ]);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_sidebar_tabs(
     i18n: &I18nService,
     s: f32,
     alpha: f32,
+    dark: bool,
     fg: [f32; 4],
     active_tab: usize,
+    hovered_tab: Option<usize>,
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let tab_keys = [
@@ -230,8 +272,24 @@ fn push_sidebar_tabs(
     ];
     for (i, key) in tab_keys.iter().enumerate() {
         let y = 142.0 + i as f32 * 34.0;
-        push_sidebar_badge(22.0, y + 4.0, s, i, alpha, cmds);
         let active = active_tab == i;
+        if !active && hovered_tab == Some(i) {
+            let hcol = if dark {
+                [1.0, 1.0, 1.0, 0.08 * alpha]
+            } else {
+                [0.0, 0.0, 0.0, 0.05 * alpha]
+            };
+            cmds.push(OverlayDrawCmd::RoundedPill {
+                x: 14.0 * s,
+                y: y * s,
+                w: 180.0 * s,
+                h: 30.0 * s,
+                radius: 7.5 * s,
+                fill: hcol,
+                border: [0.0; 4],
+            });
+        }
+        push_sidebar_badge(22.0, y + 4.0, s, i, alpha, cmds);
         cmds.push(OverlayDrawCmd::Text {
             text: i18n.text(key),
             x: 50.0 * s,

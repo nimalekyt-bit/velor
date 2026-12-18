@@ -152,6 +152,16 @@ settings-size-small = малый
 settings-size-large = большой
 settings-mag-off = выкл.
 settings-profile-sub = Velor • macOS Shell
+cc-media-playing = Сейчас играет
+cc-mixer-title = Микшер приложений
+cc-mixer-empty = Нет активных аудио-приложений
+settings-virtual-desktops = Окна только текущего рабочего стола
+settings-perf-hud = Perf HUD в панели (Ctrl+Shift+F12)
+spotlight-placeholder = Поиск Spotlight...
+spotlight-cmd = Команда
+spotlight-open = Открыто
+spotlight-app = Программа
+cal-today = Сегодня
 
 
 

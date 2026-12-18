@@ -30,6 +30,8 @@ pub struct SettingsWindow {
     scale: f32,
     thumb_cache: IconGpuCache,
     active_tab: usize,
+    hovered_tab: Option<usize>,
+    hovered_hit: Option<usize>,
     tab_pill_y: Spring,
     open_spring: Spring,
     closing: bool,
@@ -83,6 +85,8 @@ impl SettingsWindow {
             scale,
             thumb_cache: IconGpuCache::new(16),
             active_tab: 0,
+            hovered_tab: None,
+            hovered_hit: None,
             tab_pill_y: Spring::new(142.0),
             open_spring,
             closing: false,
@@ -166,6 +170,18 @@ impl SettingsWindow {
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
                     self.lights_hovered =
                         (12.0..=76.0).contains(&lx) && (12.0..=34.0).contains(&ly);
+                    self.hovered_tab = if (12.0..=196.0).contains(&lx) {
+                        (0..5).find(|&t| {
+                            let ty = 142.0 + t as f32 * 34.0;
+                            ly >= ty && ly < ty + 30.0
+                        })
+                    } else {
+                        None
+                    };
+                    self.hovered_hit = self
+                        .hits
+                        .iter()
+                        .position(|h| lx >= h.x && lx <= h.x + h.w && ly >= h.y && ly <= h.y + h.h);
                     if let Some((ox, oy)) = self.dragging_window {
                         let (w, h) = (self.bounds.width(), self.bounds.height());
                         self.bounds.left += px - ox;
@@ -177,7 +193,11 @@ impl SettingsWindow {
                         apply_control_action(action, lx, guard, theme, i18n, locales_dir);
                     }
                 }
-                HostWindowEvent::CursorLeft => self.lights_hovered = false,
+                HostWindowEvent::CursorLeft => {
+                    self.lights_hovered = false;
+                    self.hovered_tab = None;
+                    self.hovered_hit = None;
+                }
                 HostWindowEvent::LeftClick(px, py) => {
                     self.host.set_mouse_capture(false);
                     let was_drag = self.dragging_window.take().is_some()
@@ -336,6 +356,7 @@ impl SettingsWindow {
             fg,
             sub,
             self.active_tab,
+            self.hovered_tab,
             self.tab_pill_y.value,
             self.lights_hovered,
             &mut cmds,
@@ -358,9 +379,51 @@ impl SettingsWindow {
             &mut cmds,
             &mut self.hits,
         );
+        push_hover_highlight(
+            self.hovered_hit.and_then(|idx| self.hits.get(idx)),
+            dark,
+            s,
+            alpha,
+            &mut cmds,
+        );
         let pad_px = FLOATING_SHADOW_PAD * s;
         offset_overlay_cmds(&mut cmds, pad_px, pad_px);
         overlay.draw_on_surface(&surface, &cmds);
+    }
+}
+
+fn push_hover_highlight(
+    hit: Option<&ControlRegion>,
+    dark: bool,
+    s: f32,
+    alpha: f32,
+    cmds: &mut Vec<render_engine::OverlayDrawCmd>,
+) {
+    if let Some(hit) = hit
+        && !matches!(
+            hit.action,
+            ControlAction::SliderIconSize
+                | ControlAction::SliderMag
+                | ControlAction::SliderSpacing
+                | ControlAction::SliderGlowIntensity
+                | ControlAction::SelectTheme(_)
+                | ControlAction::SelectWallpaper(_)
+        )
+    {
+        let hcol = if dark {
+            [1.0, 1.0, 1.0, 0.05 * alpha]
+        } else {
+            [0.0, 0.0, 0.0, 0.04 * alpha]
+        };
+        cmds.push(render_engine::OverlayDrawCmd::RoundedPill {
+            x: hit.x * s,
+            y: hit.y * s,
+            w: hit.w * s,
+            h: hit.h * s,
+            radius: 8.0 * s,
+            fill: hcol,
+            border: [0.0; 4],
+        });
     }
 }
 
