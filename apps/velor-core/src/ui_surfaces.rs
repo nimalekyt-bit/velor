@@ -8,7 +8,6 @@ use render_engine::{
     D2DOverlayRenderer, DCompSurface, GpuDevice, PanelRenderEngine, RenderScheduler,
 };
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 use tray_widgets::system_tray_bridge::SystemTrayBridge;
 use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
@@ -42,14 +41,12 @@ pub struct UiSurfaces {
     pub tray_popover: Option<TrayPopover>,
     pub tray_bridge: SystemTrayBridge,
     pub work_area: WorkAreaReservation,
-    pub last_work_area_sync: Instant,
-    pub last_location_clamp: Instant,
+    pub prev_work_sig: Option<(LayoutMode, TaskbarMode, bool, bool)>,
     pub watchdog_spawned: bool,
 }
 
 impl UiSurfaces {
     pub fn new(smoke_test: bool) -> Self {
-        let now = Instant::now();
         Self {
             top_bar: None,
             multi_mon: MultiMonitorManager::new(),
@@ -61,8 +58,7 @@ impl UiSurfaces {
             tray_popover: None,
             tray_bridge: SystemTrayBridge::start(!smoke_test),
             work_area: WorkAreaReservation::default(),
-            last_work_area_sync: now,
-            last_location_clamp: now,
+            prev_work_sig: None,
             watchdog_spawned: false,
         }
     }

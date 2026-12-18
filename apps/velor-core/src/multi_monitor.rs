@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{LayoutMode, MonitorInfo, PhysicalRect};
+use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
 use render_engine::GpuDevice;
 use std::time::Instant;
@@ -96,6 +96,12 @@ impl MultiMonitorManager {
 
         self.secondary_bars.clear();
         self.force_rebuild = false;
+        if !smoke_test
+            && !guard.game_guard_paused
+            && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows
+        {
+            let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
+        }
         for sec in secondaries {
             if let Ok(bar) = TopBarController::create(&sec, i18n, smoke_test, guard, rctx) {
                 let top_px = (26.0 * sec.scale_factor().factor()).round() as i32;

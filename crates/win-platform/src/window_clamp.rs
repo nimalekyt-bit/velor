@@ -1,13 +1,17 @@
 use core_types::PhysicalRect;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
     GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 struct ClampCtx {
@@ -16,7 +20,43 @@ struct ClampCtx {
     self_pid: u32,
 }
 
+static CLAMP_HISTORY: OnceLock<Mutex<HashMap<isize, (u8, Instant)>>> = OnceLock::new();
+
+fn allow_clamp_attempt(hwnd: HWND) -> bool {
+    let map = CLAMP_HISTORY.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(mut guard) = map.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    let key = hwnd.0 as isize;
+    if let Some((count, last)) = guard.get_mut(&key) {
+        let elapsed = now.duration_since(*last).as_secs_f32();
+        if *count >= 2 {
+            if elapsed < 15.0 {
+                return false;
+            }
+            *count = 1;
+            *last = now;
+            return true;
+        }
+        if elapsed > 3.0 {
+            *count = 1;
+        } else {
+            *count = count.saturating_add(1);
+        }
+        *last = now;
+        true
+    } else {
+        guard.insert(key, (1, now));
+        true
+    }
+}
+
 pub fn clamp_windows_to_work_area(work: PhysicalRect, mon: PhysicalRect) {
+    // SAFETY: Querying left mouse button async state so user window drags are never interrupted.
+    if unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0 {
+        return;
+    }
     let mut ctx = ClampCtx {
         work,
         mon,
@@ -39,6 +79,9 @@ unsafe extern "system" fn clamp_enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             return BOOL(1);
         }
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if (ex_style & WS_EX_TOPMOST.0) != 0 {
+            return BOOL(1);
+        }
         if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && (ex_style & WS_EX_APPWINDOW.0) == 0 {
             return BOOL(1);
         }
@@ -118,14 +161,11 @@ unsafe fn clamp_single_window(hwnd: HWND, ctx: &ClampCtx) {
 }
 
 fn clamp_zoomed_window(hwnd: HWND, ext: &RECT, ctx: &ClampCtx, pads: [i32; 4]) {
-    let needs_fix = ext.top < ctx.work.top - 1
-        || (ext.bottom - ctx.work.bottom).abs() > 4
-        || (ext.left - ctx.work.left).abs() > 4
-        || (ext.right - ctx.work.right).abs() > 4;
-    if !needs_fix {
+    let needs_fix = ext.top < ctx.work.top - 2 || (ext.bottom - ctx.work.bottom).abs() > 8;
+    if !needs_fix || !allow_clamp_attempt(hwnd) {
         return;
     }
-    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSENDCHANGING;
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
     let _ = unsafe {
         SetWindowPos(
             hwnd,
@@ -140,42 +180,27 @@ fn clamp_zoomed_window(hwnd: HWND, ext: &RECT, ctx: &ClampCtx, pads: [i32; 4]) {
 }
 
 fn clamp_normal_window(hwnd: HWND, wr: &RECT, ext: &RECT, ctx: &ClampCtx, pads: [i32; 4]) {
+    if ext.top >= ctx.work.top - 2 || !allow_clamp_attempt(hwnd) {
+        return;
+    }
     let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-    if ext.top < ctx.work.top - 1 {
-        let new_top = ctx.work.top - pads[1];
-        let cur_h = wr.bottom - wr.top;
-        let max_h = (ctx.work.height() + pads[1] + pads[3]).max(160);
-        if new_top + cur_h > ctx.work.bottom + pads[3] {
-            let new_h = cur_h.min(max_h).max(160);
-            let _ = unsafe {
-                SetWindowPos(
-                    hwnd,
-                    None,
-                    wr.left,
-                    new_top,
-                    wr.right - wr.left,
-                    new_h,
-                    flags,
-                )
-            };
-        } else {
-            let _ = unsafe { SetWindowPos(hwnd, None, wr.left, new_top, 0, 0, flags | SWP_NOSIZE) };
-        }
-    } else if ext.bottom > ctx.work.bottom + 2
-        && ext.top >= ctx.work.top - 1
-        && (ext.bottom - ext.top) > ctx.work.height()
-    {
-        let max_h = (ctx.work.height() + pads[1] + pads[3]).max(160);
+    let new_top = ctx.work.top - pads[1];
+    let cur_h = wr.bottom - wr.top;
+    let max_h = (ctx.work.height() + pads[1] + pads[3]).max(160);
+    if new_top + cur_h > ctx.work.bottom + pads[3] {
+        let new_h = cur_h.min(max_h).max(160);
         let _ = unsafe {
             SetWindowPos(
                 hwnd,
                 None,
                 wr.left,
-                wr.top,
+                new_top,
                 wr.right - wr.left,
-                max_h,
+                new_h,
                 flags,
             )
         };
+    } else {
+        let _ = unsafe { SetWindowPos(hwnd, None, wr.left, new_top, 0, 0, flags | SWP_NOSIZE) };
     }
 }

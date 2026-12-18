@@ -407,29 +407,26 @@ fn poll_runtime_signals(
     }
     guard.tray_icon_count = surfaces.tray_bridge.active_count();
     let events_dirty = win_events.take_dirty();
-    let loc_dirty = win_events.take_location_dirty();
     let fallback_due = now.duration_since(*last_win_poll).as_millis() >= 2000;
     if (events_dirty || fallback_due) && guard.refresh_apps() {
         rctx.scheduler.request_redraw();
     }
-    if events_dirty
-        || fallback_due
-        || now.duration_since(surfaces.last_work_area_sync).as_millis() >= 1500
-    {
-        surfaces.last_work_area_sync = now;
-        sync_work_area(smoke_test, guard, surfaces);
+    let work_sig = (
+        guard.config.layout,
+        guard.config.taskbar_mode,
+        guard.hidden_by_user,
+        guard.config.display.multi_monitor_bars,
+    );
+    let mode_changed = surfaces.prev_work_sig != Some(work_sig);
+    if mode_changed {
+        surfaces.prev_work_sig = Some(work_sig);
     }
-    let clamp_due = events_dirty
-        || fallback_due
-        || (loc_dirty && now.duration_since(surfaces.last_location_clamp).as_millis() >= 120);
-    if clamp_due && !smoke_test && !guard.game_guard_paused {
-        surfaces.last_location_clamp = now;
-        clamp_all_active_monitors(&surfaces.work_area);
-    }
-    if fallback_due {
-        *last_win_poll = now;
-        if guard.poll_recycle_bin() {
-            rctx.scheduler.request_redraw();
+    if fallback_due || mode_changed {
+        if fallback_due {
+            *last_win_poll = now;
+            if guard.poll_recycle_bin() {
+                rctx.scheduler.request_redraw();
+            }
         }
         if !smoke_test
             && !guard.game_guard_paused
@@ -438,6 +435,10 @@ fn poll_runtime_signals(
             let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
             ensure_watchdog_spawned(&mut surfaces.watchdog_spawned);
         }
+        sync_work_area(smoke_test, guard, surfaces);
+    }
+    if (events_dirty || fallback_due) && !smoke_test && !guard.game_guard_paused {
+        clamp_all_active_monitors(&surfaces.work_area);
     }
 }
 

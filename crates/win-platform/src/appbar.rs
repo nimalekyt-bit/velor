@@ -7,7 +7,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, IsWindowVisible, SPI_GETWORKAREA, SPI_SETWORKAREA, SPIF_SENDCHANGE,
-    SPIF_UPDATEINIFILE, SystemParametersInfoW,
+    SPIF_UPDATEINIFILE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
 
 use crate::display_topology::enumerate_monitors;
@@ -101,13 +101,13 @@ pub fn set_monitor_work_area(rect: PhysicalRect) -> bool {
         right: rect.right,
         bottom: rect.bottom,
     };
-    // SAFETY: Standard SystemParametersInfoW(SPI_SETWORKAREA) for the monitor containing `rc`.
+    // SAFETY: Silent SPI_SETWORKAREA updates win32k rcWork without broadcasting WM_SETTINGCHANGE to Explorer.
     unsafe {
         SystemParametersInfoW(
             SPI_SETWORKAREA,
             0,
             Some((&raw mut rc).cast()),
-            SPIF_SENDCHANGE,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
         .is_ok()
     }

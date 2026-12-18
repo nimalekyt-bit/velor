@@ -2,14 +2,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE,
-    EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    EVENT_SYSTEM_MOVESIZEEND, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 static WINDOW_EVENTS_DIRTY: AtomicBool = AtomicBool::new(false);
-static LOCATION_EVENTS_DIRTY: AtomicBool = AtomicBool::new(false);
 
 pub struct WinEventWatcher {
     hooks: Vec<HWINEVENTHOOK>,
@@ -24,7 +22,6 @@ impl WinEventWatcher {
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
-            (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
             (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         ];
         let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
@@ -43,10 +40,6 @@ impl WinEventWatcher {
     pub fn take_dirty(&self) -> bool {
         WINDOW_EVENTS_DIRTY.swap(false, Ordering::AcqRel)
     }
-
-    pub fn take_location_dirty(&self) -> bool {
-        LOCATION_EVENTS_DIRTY.swap(false, Ordering::AcqRel)
-    }
 }
 
 impl Drop for WinEventWatcher {
@@ -62,7 +55,7 @@ impl Drop for WinEventWatcher {
 
 unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
-    event: u32,
+    _event: u32,
     hwnd: HWND,
     id_object: i32,
     _id_child: i32,
@@ -70,10 +63,6 @@ unsafe extern "system" fn win_event_proc(
     _dwms_event_time: u32,
 ) {
     if id_object == OBJID_WINDOW.0 && !hwnd.is_invalid() {
-        if event == EVENT_OBJECT_LOCATIONCHANGE {
-            LOCATION_EVENTS_DIRTY.store(true, Ordering::Release);
-        } else {
-            WINDOW_EVENTS_DIRTY.store(true, Ordering::Release);
-        }
+        WINDOW_EVENTS_DIRTY.store(true, Ordering::Release);
     }
 }
