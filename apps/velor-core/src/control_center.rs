@@ -1,22 +1,29 @@
 use config::ThemeConfig;
 use config::schema::GlowEffect;
-use core_types::{LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
 use physics::Spring;
 use render_engine::DCompSurface;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
+use render_engine::materials::{LiquidBubblesRequest, LiquidBubblesUniforms};
 use std::sync::mpsc::Receiver;
 use tray_widgets::audio_mixer::{read_master_audio, set_master_volume};
 use tray_widgets::network::read_network_status;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
-use crate::control_center_ui::{CC_H_DIP, CC_W_DIP, CcDrawCtx, build_control_center_cmds};
-use crate::frame_render::{RenderContext, capture_static_roi};
-use crate::glass_panel::{
-    FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel,
+use crate::control_center_ui::{
+    CC_H_DIP, CC_W_DIP, CcDrawCtx, build_cc_bubble_layout, build_control_center_cmds,
 };
+use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SliderTarget {
+    Glow,
+    Sound,
+}
 
 pub struct ControlCenterPopup {
     host: HostWindow,
@@ -27,8 +34,9 @@ pub struct ControlCenterPopup {
     scale: f32,
     open_spring: Spring,
     closing: bool,
-    dragging_slider: bool,
+    dragging_slider: Option<SliderTarget>,
     volume: f32,
+    muted: bool,
     net_online: bool,
     desktop_hidden: bool,
 }
@@ -67,9 +75,11 @@ impl ControlCenterPopup {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
-        let mut open_spring = Spring::new(0.78);
+        let mut open_spring = Spring::new(0.80);
         open_spring.set_target(1.0);
-        let volume = read_master_audio().map_or(0.5, |a| a.volume_scalar);
+        let audio = read_master_audio();
+        let volume = audio.map_or(0.5, |a| a.volume_scalar);
+        let muted = audio.is_some_and(|a| a.muted);
         let net_online = read_network_status().connected;
         let desktop_hidden = !win_platform::desktop_icons::are_desktop_icons_visible();
         Ok(Self {
@@ -81,8 +91,9 @@ impl ControlCenterPopup {
             scale,
             open_spring,
             closing: false,
-            dragging_slider: false,
+            dragging_slider: None,
             volume,
+            muted,
             net_online,
             desktop_hidden,
         })
@@ -102,20 +113,22 @@ impl ControlCenterPopup {
                 HostWindowEvent::LeftDown(px, py) => {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
-                    if (252.0..=286.0).contains(&ly) && (22.0..=CC_W_DIP - 22.0).contains(&lx) {
-                        self.dragging_slider = true;
-                        self.update_volume_from_x(lx);
+                    if (254.0..=312.0).contains(&ly) && (44.0..=312.0).contains(&lx) {
+                        self.dragging_slider = Some(SliderTarget::Glow);
+                        self.update_slider(SliderTarget::Glow, lx, guard);
+                    } else if (328.0..=386.0).contains(&ly) && (44.0..=284.0).contains(&lx) {
+                        self.dragging_slider = Some(SliderTarget::Sound);
+                        self.update_slider(SliderTarget::Sound, lx, guard);
                     }
                 }
                 HostWindowEvent::CursorMoved(px, _) => {
-                    if self.dragging_slider {
+                    if let Some(target) = self.dragging_slider {
                         let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
-                        self.update_volume_from_x(lx);
+                        self.update_slider(target, lx, guard);
                     }
                 }
                 HostWindowEvent::LeftClick(px, py) => {
-                    let was_slider = self.dragging_slider;
-                    self.dragging_slider = false;
+                    let was_slider = self.dragging_slider.take().is_some();
                     if !was_slider {
                         self.handle_click(
                             px as f32 / self.scale - FLOATING_SHADOW_PAD,
@@ -146,9 +159,24 @@ impl ControlCenterPopup {
         false
     }
 
-    fn update_volume_from_x(&mut self, lx: f32) {
-        let ratio = ((lx - 28.0) / (CC_W_DIP - 56.0)).clamp(0.0, 1.0);
-        self.volume = set_master_volume(ratio).map_or(ratio, |a| a.volume_scalar);
+    fn update_slider(&mut self, target: SliderTarget, lx: f32, guard: &mut VelorAppState) {
+        match target {
+            SliderTarget::Glow => {
+                let ratio = ((lx - 56.0) / 248.0).clamp(0.0, 1.0);
+                guard.config.glow_intensity = ratio * 1.5;
+                guard.config_dirty = true;
+            }
+            SliderTarget::Sound => {
+                let ratio = ((lx - 56.0) / 216.0).clamp(0.0, 1.0);
+                if let Some(a) = set_master_volume(ratio) {
+                    self.volume = a.volume_scalar;
+                    self.muted = a.muted;
+                } else {
+                    self.volume = ratio;
+                    self.muted = false;
+                }
+            }
+        }
     }
 
     fn handle_click(
@@ -158,40 +186,54 @@ impl ControlCenterPopup {
         guard: &mut VelorAppState,
         theme: &mut ThemeConfig,
     ) {
-        if hit_circle(lx, ly, 45.0, 118.0, 31.0) {
+        if hit_circle(lx, ly, 49.0, 125.0, 37.0) {
             guard.config.game_guard.enabled = !guard.config.game_guard.enabled;
             guard.config_dirty = true;
-        } else if hit_circle(lx, ly, 129.0, 118.0, 31.0) {
+        } else if hit_circle(lx, ly, 139.0, 125.0, 37.0) {
             toggle_replace_taskbar(guard);
-        } else if (174.0..=322.0).contains(&lx) && (14.0..=150.0).contains(&ly) {
+        } else if (188.0..=346.0).contains(&lx) && (12.0..=162.0).contains(&ly) {
             handle_studio_click(lx, ly, guard, theme);
-        } else if (14.0..=164.0).contains(&lx)
-            && (160.0..=220.0).contains(&ly)
+        } else if (12.0..=176.0).contains(&lx)
+            && (174.0..=238.0).contains(&ly)
             && win_platform::desktop_icons::toggle_desktop_icons()
         {
             self.desktop_hidden = !self.desktop_hidden;
-        } else if hit_circle(lx, ly, 206.0, 190.0, 30.0) {
+        } else if hit_circle(lx, ly, 224.0, 206.0, 36.0) {
             guard.config.smart_autohide = !guard.config.smart_autohide;
             guard.config_dirty = true;
-        } else if hit_circle(lx, ly, 290.0, 190.0, 30.0) {
+        } else if hit_circle(lx, ly, 310.0, 206.0, 36.0) {
             guard.config.window_previews_enabled = !guard.config.window_previews_enabled;
             guard.config_dirty = true;
-        } else if (302.0..=350.0).contains(&ly) {
+        } else if hit_circle(lx, ly, 316.0, 360.0, 20.0) {
+            let next_vol = if self.muted {
+                self.volume.max(0.25)
+            } else {
+                0.0
+            };
+            if let Some(a) = set_master_volume(next_vol) {
+                self.muted = next_vol == 0.0;
+                if !self.muted {
+                    self.volume = a.volume_scalar;
+                }
+            } else {
+                self.muted = !self.muted;
+            }
+        } else if (400.0..=466.0).contains(&ly) {
             self.handle_bottom_click(lx, guard);
         }
     }
 
     fn handle_bottom_click(&mut self, lx: f32, guard: &mut VelorAppState) {
-        if (24.0..=72.0).contains(&lx) {
+        if hit_circle(lx, 433.0, 49.0, 433.0, 33.0) {
             guard.open_settings_requested = true;
             self.closing = true;
-        } else if (104.0..=152.0).contains(&lx) {
+        } else if hit_circle(lx, 433.0, 134.0, 433.0, 33.0) {
             guard.toggle_tray_requested = Some(-1);
             self.closing = true;
-        } else if (184.0..=232.0).contains(&lx) {
+        } else if hit_circle(lx, 433.0, 224.0, 433.0, 33.0) {
             win_platform::window_tracker::open_terminal();
             self.closing = true;
-        } else if (264.0..=312.0).contains(&lx) {
+        } else if hit_circle(lx, 433.0, 309.0, 433.0, 33.0) {
             win_platform::window_tracker::minimize_all_windows();
             self.closing = true;
         }
@@ -209,35 +251,48 @@ impl ControlCenterPopup {
         let dark = is_dark_tint(theme.tint_color);
         let tint = if dark {
             [
-                theme.tint_color[0].max(0.06),
-                theme.tint_color[1].max(0.09),
-                theme.tint_color[2].max(0.14),
-                0.38,
+                theme.tint_color[0].max(0.08),
+                theme.tint_color[1].max(0.14),
+                theme.tint_color[2].max(0.24),
+                0.30,
             ]
         } else {
-            [0.90, 0.94, 0.99, 0.48]
+            [0.88, 0.94, 1.00, 0.36]
         };
-        render_glass_panel(
-            GlassPanelParams {
-                dcomp: &self.dcomp,
-                capture: self.capture.as_ref(),
-                theme,
-                material_override: Some(MaterialKind::LiquidGlass),
-                background_luma: guard.background_luma,
-                scale: self.scale,
-                shadow_pad_dip: FLOATING_SHADOW_PAD,
-                corner_radius_dip: 26.0,
-                squircle_power: 3.2,
-                refraction_ior: 1.38,
-                chromatic_aberration: 0.005,
-                specular_strength: 0.65,
-                tint_color: tint,
-                rim_color: [1.0, 1.0, 1.0, 0.34],
-                size_k: 0.91 + 0.09 * alpha,
-                alpha,
-                time_sec,
+        let (sw, sh) = self.dcomp.size();
+        let has_bg = self.capture.as_ref().is_some_and(|c| c.has_valid_frame);
+        let bg_srv = has_bg
+            .then(|| self.capture.as_ref().map(|c| c.srv()))
+            .flatten();
+        let (rects, radii_flags, count) = build_cc_bubble_layout(
+            self.scale,
+            FLOATING_SHADOW_PAD * self.scale,
+            guard.config.game_guard.enabled,
+            guard.config.taskbar_mode == TaskbarMode::ReplaceWindows,
+            guard.config.smart_autohide,
+            guard.config.window_previews_enabled,
+        );
+        rctx.render_engine.render_liquid_bubbles(
+            &rctx.gpu.device,
+            &rctx.gpu.context,
+            &LiquidBubblesRequest {
+                rtv: self.dcomp.rtv(),
+                width: sw,
+                height: sh,
+                bg_srv,
+                uniforms: LiquidBubblesUniforms {
+                    surface_size: [sw as f32, sh as f32],
+                    count: count as f32,
+                    alpha,
+                    tint_color: tint,
+                    rim_color: [1.0, 1.0, 1.0, 0.62],
+                    time_sec,
+                    has_live_bg: if has_bg { 1.0 } else { 0.0 },
+                    _pad: [0.0; 2],
+                    rects,
+                    radii_flags,
+                },
             },
-            rctx,
         );
         self.draw_overlay(alpha, dark, i18n, guard, theme, rctx);
         let _ = self.dcomp.present();
@@ -258,20 +313,20 @@ impl ControlCenterPopup {
         let Ok(surface) = self.dcomp.backbuffer_surface() else {
             return;
         };
-        let fg = if dark {
-            [0.98, 0.99, 1.0, alpha]
+        let fg = if dark || guard.background_luma < 0.62 {
+            [1.0, 1.0, 1.0, 0.98 * alpha]
         } else {
-            [0.09, 0.11, 0.16, alpha]
+            [0.09, 0.11, 0.16, 0.96 * alpha]
         };
         let mut cmds = build_control_center_cmds(&CcDrawCtx {
             s: self.scale,
             alpha,
-            dark,
             fg,
-            sub: [fg[0], fg[1], fg[2], 0.72 * alpha],
+            sub: [fg[0], fg[1], fg[2], 0.76 * alpha],
             net_online: self.net_online,
             desktop_hidden: self.desktop_hidden,
             volume: self.volume,
+            muted: self.muted,
             i18n,
             guard,
             theme,
@@ -304,13 +359,13 @@ fn toggle_replace_taskbar(guard: &mut VelorAppState) {
 }
 
 fn handle_studio_click(lx: f32, ly: f32, guard: &mut VelorAppState, theme: &mut ThemeConfig) {
-    if ly < 104.0 {
+    if ly < 114.0 {
         shift_theme(1, guard, theme);
         return;
     }
-    if lx < 224.0 {
+    if lx < 242.0 {
         shift_theme(-1, guard, theme);
-    } else if lx < 272.0 {
+    } else if lx < 292.0 {
         guard.config.glow_effect = match guard.config.glow_effect {
             GlowEffect::Auto => GlowEffect::SoftBloom,
             GlowEffect::SoftBloom => GlowEffect::LiquidFlow,

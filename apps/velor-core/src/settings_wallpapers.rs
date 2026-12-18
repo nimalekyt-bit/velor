@@ -18,10 +18,10 @@ use crate::settings_controls::{
 use crate::state::VelorAppState;
 
 const WP_CARD_W: f32 = 168.0;
-const WP_THUMB_H: f32 = 96.0;
-const WP_GRID_Y0: f32 = 82.0;
+const WP_THUMB_H: f32 = 94.0;
+const WP_GRID_Y0: f32 = 88.0;
 const WP_COL_PITCH: f32 = 180.0;
-const WP_ROW_PITCH: f32 = 132.0;
+const WP_ROW_PITCH: f32 = 128.0;
 
 pub fn collect_wallpaper_icons<'a>(
     cache: &'a mut IconGpuCache,
@@ -68,11 +68,11 @@ pub fn build_wallpapers_tab(
     hits: &mut Vec<ControlRegion>,
 ) {
     let s = p.s;
-    push_heading(i18n.text("settings-tab-wallpapers"), 22.0, p, cmds);
+    push_heading(i18n.text("settings-tab-wallpapers"), 12.0, p, cmds);
     cmds.push(OverlayDrawCmd::Text {
         text: i18n.text("wallpaper-section-desc"),
         x: CONTENT_X * s,
-        y: 50.0 * s,
+        y: 62.0 * s,
         w: CONTENT_W * s,
         h: 20.0 * s,
         color: p.sub,

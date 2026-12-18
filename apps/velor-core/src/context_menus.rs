@@ -114,6 +114,18 @@ pub fn build_view_popup_items(i18n: &I18nService, guard: &VelorAppState) -> Vec<
     }
     items.push(PopupItem::Separator);
     items.push(act(
+        PopupAction::ToggleWindowPreviews,
+        i18n.text("settings-window-previews"),
+        "",
+        guard.config.window_previews_enabled,
+    ));
+    items.push(act(
+        PopupAction::ToggleTopBarTransparent,
+        i18n.text("settings-topbar-transparent"),
+        "",
+        guard.config.top_bar_transparent,
+    ));
+    items.push(act(
         PopupAction::ToggleDesktopIcons,
         i18n.text("menu-hide-desktop-icons"),
         "",
@@ -339,13 +351,28 @@ pub fn apply_popup_action(
             guard.island_width_spring = physics::Spring::new(0.0);
             guard.config_dirty = true;
         }
+        PopupAction::ExitApp => return true,
+        other => apply_misc_popup_action(other, guard),
+    }
+    false
+}
+
+fn apply_misc_popup_action(action: PopupAction, guard: &mut VelorAppState) {
+    match action {
         PopupAction::ToggleDesktopIcons => {
             let _ = win_platform::desktop_icons::toggle_desktop_icons();
         }
+        PopupAction::ToggleWindowPreviews => {
+            guard.config.window_previews_enabled = !guard.config.window_previews_enabled;
+            guard.config_dirty = true;
+        }
+        PopupAction::ToggleTopBarTransparent => {
+            guard.config.top_bar_transparent = !guard.config.top_bar_transparent;
+            guard.config_dirty = true;
+        }
         PopupAction::ToggleTray => guard.toggle_tray_requested = Some(-1),
-        PopupAction::ExitApp => return true,
+        _ => {}
     }
-    false
 }
 
 fn toggle_full_macos_mode(guard: &mut VelorAppState) {

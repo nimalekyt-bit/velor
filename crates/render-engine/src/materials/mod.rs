@@ -1,10 +1,13 @@
 pub mod aura_glow;
 pub mod custom_hlsl;
-pub(crate) mod d3d_helpers;
+pub mod d3d_helpers;
 pub mod flat_minimal;
 pub mod frosted_glass;
+pub mod liquid_bubbles;
 pub mod liquid_glass;
 pub mod native_backdrop;
+
+pub use self::liquid_bubbles::{LiquidBubblesRequest, LiquidBubblesUniforms, MAX_GLASS_BUBBLES};
 
 use config::ThemeConfig;
 use core_types::MaterialKind;
@@ -142,10 +145,12 @@ pub struct PanelRenderEngine {
     frosted_ps: ID3D11PixelShader,
     liquid_ps: ID3D11PixelShader,
     aura_ps: ID3D11PixelShader,
+    bubbles_ps: ID3D11PixelShader,
     blur_pass: KawaseBlurPass,
     custom_ps: Option<ID3D11PixelShader>,
     pub last_shader_error: Option<String>,
     material_cb: ID3D11Buffer,
+    bubbles_cb: ID3D11Buffer,
     quad_cb: ID3D11Buffer,
     indicator_cb: ID3D11Buffer,
     sampler: ID3D11SamplerState,
@@ -194,6 +199,7 @@ impl PanelRenderEngine {
         let frosted_ps_bytes = frosted_glass::compile_ps(shader_dir)?;
         let liquid_ps_bytes = liquid_glass::compile_ps(shader_dir)?;
         let aura_ps_bytes = aura_glow::compile_ps(shader_dir)?;
+        let bubbles_ps_bytes = liquid_bubbles::compile_ps(shader_dir)?;
         let blur_pass = KawaseBlurPass::new(device, shader_dir)?;
 
         unsafe {
@@ -207,10 +213,15 @@ impl PanelRenderEngine {
                 frosted_ps: create_ps(device, &frosted_ps_bytes)?,
                 liquid_ps: create_ps(device, &liquid_ps_bytes)?,
                 aura_ps: create_ps(device, &aura_ps_bytes)?,
+                bubbles_ps: create_ps(device, &bubbles_ps_bytes)?,
                 blur_pass,
                 custom_ps: None,
                 last_shader_error: None,
                 material_cb: create_dynamic_cb(device, std::mem::size_of::<MaterialUniforms>())?,
+                bubbles_cb: create_dynamic_cb(
+                    device,
+                    std::mem::size_of::<LiquidBubblesUniforms>(),
+                )?,
                 quad_cb: create_dynamic_cb(device, std::mem::size_of::<IconQuadUniforms>())?,
                 indicator_cb: create_dynamic_cb(device, std::mem::size_of::<IndicatorUniforms>())?,
                 sampler: create_linear_sampler(device)?,
@@ -285,6 +296,53 @@ impl PanelRenderEngine {
             if !req.indicators.is_empty() {
                 self.draw_indicators_pass(context, req.frame, req.indicators);
             }
+        }
+    }
+
+    pub fn render_liquid_bubbles(
+        &mut self,
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        req: &LiquidBubblesRequest<'_>,
+    ) {
+        let clear_rgba = [0.0_f32, 0.0, 0.0, 0.0];
+        let viewport = D3D11_VIEWPORT {
+            TopLeftX: 0.0,
+            TopLeftY: 0.0,
+            Width: req.width.max(1) as f32,
+            Height: req.height.max(1) as f32,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+        let blurred_srv = req.bg_srv.and_then(|src| {
+            self.blur_pass
+                .blur_to_srv(&BlurInput {
+                    device,
+                    context,
+                    fullscreen_vs: &self.fullscreen_vs,
+                    sampler: &self.sampler,
+                    src_srv: src,
+                    width: req.width,
+                    height: req.height,
+                })
+                .cloned()
+        });
+        unsafe {
+            context.OMSetRenderTargets(Some(&[Some(req.rtv.clone())]), None);
+            context.ClearRenderTargetView(req.rtv, &clear_rgba);
+            context.RSSetViewports(Some(&[viewport]));
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.OMSetBlendState(&self.premul_blend, None, u32::MAX);
+            context.VSSetShader(&self.fullscreen_vs, None);
+            liquid_bubbles::draw_bubbles(
+                context,
+                &self.bubbles_ps,
+                &self.bubbles_cb,
+                &self.sampler,
+                req.bg_srv,
+                blurred_srv.as_ref(),
+                &req.uniforms,
+            );
         }
     }
 

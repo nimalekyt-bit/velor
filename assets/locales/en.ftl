@@ -143,6 +143,14 @@ settings-glow-intensity = Glow Intensity
 settings-glow-idle-flow = Ambient Idle Shimmer
 settings-window-previews = Window previews on hover
 settings-topbar-transparent = Transparent borderless menu bar
+settings-search = Search
+settings-dock-section = Dock
+settings-dock-pos-row = Position on screen
+settings-dock-layout-row = Dock layout mode
+settings-size-small = Small
+settings-size-large = Large
+settings-mag-off = Off
+settings-profile-sub = Velor • macOS Shell
 
 
 

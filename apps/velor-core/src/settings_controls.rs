@@ -1,6 +1,5 @@
 use config::ThemeConfig;
 use config::schema::{AnimationPreset, GlowColorMode, GlowEffect};
-use core_types::{DockPosition, LayoutMode};
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 pub const CONTENT_X: f32 = 224.0;
@@ -15,8 +14,8 @@ pub enum ControlAction {
     SliderIconSize,
     SliderMag,
     SliderSpacing,
-    SetLayout(LayoutMode),
-    SetPosition(DockPosition),
+    CyclePosition,
+    CycleLayout,
     SetPreset(AnimationPreset),
     SetGlowEffect(GlowEffect),
     SetGlowColorMode(GlowColorMode),
@@ -57,16 +56,36 @@ pub struct ThemePalette<'a> {
     pub theme: &'a ThemeConfig,
 }
 
-pub fn push_heading(text: String, y: f32, p: ThemePalette<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
+pub fn push_heading(text: String, _y: f32, p: ThemePalette<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
+    let s = p.s;
+    cmds.push(OverlayDrawCmd::Text {
+        text,
+        x: 286.0 * s,
+        y: 12.0 * s,
+        w: 440.0 * s,
+        h: 28.0 * s,
+        color: p.fg,
+        size_px: 15.6 * s,
+        bold: true,
+        align: OverlayTextAlign::Left,
+    });
+}
+
+pub fn push_section_label(
+    text: String,
+    y: f32,
+    p: ThemePalette<'_>,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
     let s = p.s;
     cmds.push(OverlayDrawCmd::Text {
         text,
         x: CONTENT_X * s,
         y: y * s,
         w: CONTENT_W * s,
-        h: 28.0 * s,
+        h: 20.0 * s,
         color: p.fg,
-        size_px: 18.0 * s,
+        size_px: 12.8 * s,
         bold: true,
         align: OverlayTextAlign::Left,
     });
@@ -75,13 +94,13 @@ pub fn push_heading(text: String, y: f32, p: ThemePalette<'_>, cmds: &mut Vec<Ov
 fn card_surface(p: ThemePalette<'_>) -> ([f32; 4], [f32; 4]) {
     if p.dark {
         (
-            [1.0, 1.0, 1.0, 0.065 * p.alpha],
-            [1.0, 1.0, 1.0, 0.10 * p.alpha],
+            [0.20, 0.21, 0.25, 0.92 * p.alpha],
+            [1.0, 1.0, 1.0, 0.085 * p.alpha],
         )
     } else {
         (
-            [1.0, 1.0, 1.0, 0.86 * p.alpha],
-            [0.0, 0.0, 0.0, 0.08 * p.alpha],
+            [1.0, 1.0, 1.0, 0.96 * p.alpha],
+            [0.0, 0.0, 0.0, 0.075 * p.alpha],
         )
     }
 }
@@ -371,132 +390,4 @@ pub fn push_half_action_button(
         h: 38.0,
         action,
     });
-}
-
-fn preview_wallpaper(id: &str, alpha: f32) -> ([f32; 4], [f32; 4]) {
-    let (top, bot) = match id {
-        "liquid_glass_light" => ([0.38, 0.72, 1.00], [0.82, 0.92, 1.00]),
-        "macos_frosted" => ([0.24, 0.42, 0.64], [0.09, 0.16, 0.28]),
-        "windows_mica_clean" => ([0.14, 0.36, 0.72], [0.06, 0.12, 0.26]),
-        "hypr_minimal" => ([0.18, 0.20, 0.25], [0.07, 0.08, 0.11]),
-        "oled_stealth" => ([0.06, 0.06, 0.09], [0.01, 0.01, 0.02]),
-        "aura_glow" => ([0.48, 0.16, 0.74], [0.08, 0.10, 0.28]),
-        "sunset_amber" => ([0.78, 0.36, 0.14], [0.18, 0.07, 0.06]),
-        "emerald_aurora" => ([0.08, 0.56, 0.48], [0.03, 0.12, 0.16]),
-        _ => ([0.10, 0.44, 0.90], [0.04, 0.11, 0.24]),
-    };
-    (
-        [top[0], top[1], top[2], alpha],
-        [bot[0], bot[1], bot[2], alpha],
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn push_theme_preview_card(
-    x: f32,
-    y: f32,
-    w: f32,
-    id: &str,
-    t: &ThemeConfig,
-    active: bool,
-    p: ThemePalette<'_>,
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    let s = p.s;
-    let th = 74.0;
-    let (top, bot) = preview_wallpaper(id, p.alpha);
-    let ring = if active {
-        [p.accent[0], p.accent[1], p.accent[2], p.alpha]
-    } else {
-        [1.0, 1.0, 1.0, 0.16 * p.alpha]
-    };
-    cmds.push(OverlayDrawCmd::GradientPill {
-        x: x * s,
-        y: y * s,
-        w: w * s,
-        h: th * s,
-        radius: 10.0 * s,
-        top,
-        bottom: bot,
-        border: ring,
-    });
-    push_mini_desktop_chrome(x, y, w, th, t, p, cmds);
-    cmds.push(OverlayDrawCmd::Text {
-        text: t.name.clone(),
-        x: x * s,
-        y: (y + th + 4.0) * s,
-        w: w * s,
-        h: 20.0 * s,
-        color: if active { p.fg } else { p.sub },
-        size_px: 11.5 * s,
-        bold: active,
-        align: OverlayTextAlign::Center,
-    });
-}
-
-fn with_a(c: [f32; 4], a: f32) -> [f32; 4] {
-    [c[0], c[1], c[2], a]
-}
-
-fn push_mini_desktop_chrome(
-    x: f32,
-    y: f32,
-    w: f32,
-    th: f32,
-    t: &ThemeConfig,
-    p: ThemePalette<'_>,
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    let s = p.s;
-    let luma = 0.2126 * t.tint_color[0] + 0.7152 * t.tint_color[1] + 0.0722 * t.tint_color[2];
-    let win_bg = if luma >= 0.46 {
-        [0.95, 0.96, 0.99, 0.88 * p.alpha]
-    } else {
-        [0.10, 0.12, 0.17, 0.88 * p.alpha]
-    };
-    let rim_border = with_a(t.rim_color, 0.45 * p.alpha);
-    cmds.extend([
-        OverlayDrawCmd::RoundedPill {
-            x: (x + 2.0) * s,
-            y: (y + 2.0) * s,
-            w: (w - 4.0) * s,
-            h: 6.5 * s,
-            radius: 3.0 * s,
-            fill: with_a(t.tint_color, 0.72 * p.alpha),
-            border: rim_border,
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: (x + 22.0) * s,
-            y: (y + 15.0) * s,
-            w: (w - 44.0) * s,
-            h: 40.0 * s,
-            radius: 5.5 * s,
-            fill: win_bg,
-            border: [1.0, 1.0, 1.0, 0.22 * p.alpha],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: (x + w * 0.5 - 32.0) * s,
-            y: (y + th - 11.0) * s,
-            w: 64.0 * s,
-            h: 7.0 * s,
-            radius: 3.5 * s,
-            fill: with_a(t.tint_color, 0.78 * p.alpha),
-            border: rim_border,
-        },
-    ]);
-    for (idx, col) in [
-        [1.0, 0.38, 0.34, p.alpha],
-        [1.0, 0.74, 0.20, p.alpha],
-        [0.18, 0.78, 0.26, p.alpha],
-    ]
-    .iter()
-    .enumerate()
-    {
-        cmds.push(OverlayDrawCmd::Circle {
-            cx: (x + 29.0 + idx as f32 * 5.5) * s,
-            cy: (y + 21.0) * s,
-            r: 1.8 * s,
-            fill: *col,
-        });
-    }
 }

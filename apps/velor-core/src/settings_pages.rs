@@ -8,8 +8,9 @@ use crate::ipc_handler::load_active_theme;
 use crate::settings_controls::{
     CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_group_toggle,
     push_grouped_card, push_half_action_button, push_heading, push_row_divider, push_segmented,
-    push_slider, push_theme_preview_card,
 };
+use crate::settings_dock::build_dock_tab;
+use crate::settings_theme_cards::push_theme_preview_card;
 use crate::settings_wallpapers::{
     apply_wallpaper_preset, build_wallpapers_tab, pick_and_apply_custom_wallpaper,
     restore_original_wallpaper,
@@ -40,183 +41,31 @@ fn build_appearance_tab(
     cmds: &mut Vec<OverlayDrawCmd>,
     hits: &mut Vec<ControlRegion>,
 ) {
-    push_heading(i18n.text("settings-tab-appearance"), 22.0, p, cmds);
+    push_heading(i18n.text("settings-tab-appearance"), 12.0, p, cmds);
     for (i, id) in ThemeConfig::builtin_ids().iter().enumerate() {
         let Ok(t) = ThemeConfig::builtin(id) else {
             continue;
         };
         let col = (i % 3) as f32;
         let row = (i / 3) as f32;
-        let (x, y, w) = (CONTENT_X + col * 180.0, 58.0 + row * 108.0, 168.0);
+        let (x, y, w) = (CONTENT_X + col * 180.0, 68.0 + row * 102.0, 168.0);
         let active = guard.config.active_theme == *id;
         push_theme_preview_card(x, y, w, id, &t, active, p, cmds);
         hits.push(ControlRegion {
             x,
             y,
             w,
-            h: 96.0,
+            h: 92.0,
             action: ControlAction::SelectTheme((*id).to_owned()),
         });
     }
-    push_grouped_card(396.0, 44.0, p, cmds);
+    push_grouped_card(390.0, 44.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-uniform-icons"),
         guard.config.uniform_macos_icons,
-        396.0,
+        390.0,
         44.0,
         ControlAction::ToggleUniformIcons,
-        p,
-        cmds,
-        hits,
-    );
-}
-
-fn build_dock_tab(
-    p: ThemePalette<'_>,
-    i18n: &I18nService,
-    guard: &VelorAppState,
-    cmds: &mut Vec<OverlayDrawCmd>,
-    hits: &mut Vec<ControlRegion>,
-) {
-    push_heading(i18n.text("settings-tab-dock"), 22.0, p, cmds);
-    push_grouped_card(54.0, 160.0, p, cmds);
-    build_dock_sliders(p, i18n, guard, cmds, hits);
-
-    let layouts = [
-        (i18n.text("layout-short-dual-bar"), LayoutMode::DualBar),
-        (
-            i18n.text("layout-short-floating-dock"),
-            LayoutMode::FloatingDock,
-        ),
-        (
-            i18n.text("layout-short-full-taskbar"),
-            LayoutMode::FullTaskbar,
-        ),
-        (
-            i18n.text("layout-short-split-islands"),
-            LayoutMode::SplitIslands,
-        ),
-    ];
-    push_segmented(
-        224.0,
-        &layouts,
-        |l| guard.config.layout == *l,
-        ControlAction::SetLayout,
-        p,
-        cmds,
-        hits,
-    );
-
-    let positions = [
-        (i18n.text("pos-bottom"), DockPosition::Bottom),
-        (i18n.text("pos-top"), DockPosition::Top),
-        (i18n.text("pos-left"), DockPosition::Left),
-        (i18n.text("pos-right"), DockPosition::Right),
-    ];
-    push_segmented(
-        264.0,
-        &positions,
-        |pos| guard.config.position == *pos,
-        ControlAction::SetPosition,
-        p,
-        cmds,
-        hits,
-    );
-
-    build_dock_toggles(p, i18n, guard, cmds, hits);
-}
-
-fn build_dock_toggles(
-    p: ThemePalette<'_>,
-    i18n: &I18nService,
-    guard: &VelorAppState,
-    cmds: &mut Vec<OverlayDrawCmd>,
-    hits: &mut Vec<ControlRegion>,
-) {
-    push_grouped_card(306.0, 168.0, p, cmds);
-    push_group_toggle(
-        i18n.text("cc-replace-taskbar"),
-        guard.config.taskbar_mode == TaskbarMode::ReplaceWindows,
-        306.0,
-        42.0,
-        ControlAction::ToggleReplaceTaskbar,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(348.0, p, cmds);
-    push_group_toggle(
-        i18n.text("settings-smart-autohide"),
-        guard.config.smart_autohide,
-        348.0,
-        42.0,
-        ControlAction::ToggleSmartAutoHide,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(390.0, p, cmds);
-    push_group_toggle(
-        i18n.text("settings-window-previews"),
-        guard.config.window_previews_enabled,
-        390.0,
-        42.0,
-        ControlAction::ToggleWindowPreviews,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(432.0, p, cmds);
-    push_group_toggle(
-        i18n.text("settings-topbar-transparent"),
-        guard.config.top_bar_transparent,
-        432.0,
-        42.0,
-        ControlAction::ToggleTopBarTransparent,
-        p,
-        cmds,
-        hits,
-    );
-}
-
-fn build_dock_sliders(
-    p: ThemePalette<'_>,
-    i18n: &I18nService,
-    guard: &VelorAppState,
-    cmds: &mut Vec<OverlayDrawCmd>,
-    hits: &mut Vec<ControlRegion>,
-) {
-    let icon_ratio = ((guard.config.icon_size_dip - 36.0) / 32.0).clamp(0.0, 1.0);
-    let mag_ratio = ((guard.config.magnification_scale - 1.0) / 0.8).clamp(0.0, 1.0);
-    let sp_ratio = ((guard.config.icon_spacing_dip - 2.0) / 14.0).clamp(0.0, 1.0);
-    push_slider(
-        i18n.text("settings-icon-size"),
-        format!("{:.0} px", guard.config.icon_size_dip),
-        62.0,
-        icon_ratio,
-        ControlAction::SliderIconSize,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(108.0, p, cmds);
-    push_slider(
-        i18n.text("settings-magnification"),
-        format!("{:.2}x", guard.config.magnification_scale),
-        116.0,
-        mag_ratio,
-        ControlAction::SliderMag,
-        p,
-        cmds,
-        hits,
-    );
-    push_row_divider(161.0, p, cmds);
-    push_slider(
-        i18n.text("settings-spacing"),
-        format!("{:.0} px", guard.config.icon_spacing_dip),
-        169.0,
-        sp_ratio,
-        ControlAction::SliderSpacing,
         p,
         cmds,
         hits,
@@ -230,45 +79,45 @@ fn build_system_tab(
     cmds: &mut Vec<OverlayDrawCmd>,
     hits: &mut Vec<ControlRegion>,
 ) {
-    push_heading(i18n.text("settings-tab-system"), 22.0, p, cmds);
-    push_grouped_card(58.0, 176.0, p, cmds);
+    push_heading(i18n.text("settings-tab-system"), 12.0, p, cmds);
+    push_grouped_card(66.0, 176.0, p, cmds);
     push_group_toggle(
         i18n.text("cc-game-guard"),
         guard.config.game_guard.enabled,
-        58.0,
+        66.0,
         44.0,
         ControlAction::ToggleGameGuard,
         p,
         cmds,
         hits,
     );
-    push_row_divider(102.0, p, cmds);
+    push_row_divider(110.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-oled-care"),
         guard.config.display.oled_care_enabled,
-        102.0,
+        110.0,
         44.0,
         ControlAction::ToggleOledCare,
         p,
         cmds,
         hits,
     );
-    push_row_divider(146.0, p, cmds);
+    push_row_divider(154.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-multi-monitor"),
         guard.config.display.multi_monitor_bars,
-        146.0,
+        154.0,
         44.0,
         ControlAction::ToggleMultiMonitorBars,
         p,
         cmds,
         hits,
     );
-    push_row_divider(190.0, p, cmds);
+    push_row_divider(198.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-all-monitor-windows"),
         guard.config.display.show_windows_all_monitors,
-        190.0,
+        198.0,
         44.0,
         ControlAction::ToggleAllMonitorWindows,
         p,
@@ -282,7 +131,7 @@ fn build_system_tab(
         ("Auto".to_owned(), "auto".to_owned()),
     ];
     push_segmented(
-        250.0,
+        258.0,
         &langs,
         |l| guard.config.locale == *l,
         ControlAction::SetLocale,
@@ -293,7 +142,7 @@ fn build_system_tab(
     push_half_action_button(
         i18n.text("settings-import-pins"),
         CONTENT_X,
-        300.0,
+        306.0,
         258.0,
         ControlAction::ImportWindowsPins,
         p,
@@ -303,7 +152,7 @@ fn build_system_tab(
     push_half_action_button(
         i18n.text("settings-export-diagnostics"),
         CONTENT_X + 270.0,
-        300.0,
+        306.0,
         258.0,
         ControlAction::ExportDiagnosticBundle,
         p,
@@ -329,12 +178,12 @@ fn push_telemetry_card(
         snap.window_count,
         guard.monitors.len().max(1)
     );
-    push_grouped_card(354.0, 68.0, p, cmds);
+    push_grouped_card(358.0, 68.0, p, cmds);
     cmds.extend([
         OverlayDrawCmd::Text {
             text: i18n.text("settings-telemetry"),
             x: (CONTENT_X + 16.0) * s,
-            y: 363.0 * s,
+            y: 367.0 * s,
             w: 320.0 * s,
             h: 20.0 * s,
             color: p.sub,
@@ -345,7 +194,7 @@ fn push_telemetry_card(
         OverlayDrawCmd::Text {
             text: stats_line,
             x: (CONTENT_X + 16.0) * s,
-            y: 389.0 * s,
+            y: 393.0 * s,
             w: (CONTENT_W - 32.0) * s,
             h: 24.0 * s,
             color: p.fg,
@@ -375,15 +224,31 @@ pub fn apply_control_action(
         ControlAction::SelectWallpaper(id) => apply_wallpaper_preset(id, guard),
         ControlAction::PickCustomWallpaper => pick_and_apply_custom_wallpaper(guard),
         ControlAction::RestoreOriginalWallpaper => restore_original_wallpaper(guard),
-        ControlAction::SliderIconSize => guard.config.icon_size_dip = 36.0 + ratio * 32.0,
-        ControlAction::SliderMag => guard.config.magnification_scale = 1.0 + ratio * 0.8,
+        ControlAction::SliderIconSize => {
+            let r = ((lx - (CONTENT_X + 16.0)) / 238.0).clamp(0.0, 1.0);
+            guard.config.icon_size_dip = 36.0 + r * 32.0;
+        }
+        ControlAction::SliderMag => {
+            let r = ((lx - (CONTENT_X + 274.0)) / 238.0).clamp(0.0, 1.0);
+            guard.config.magnification_scale = 1.0 + r * 0.8;
+        }
         ControlAction::SliderSpacing => guard.config.icon_spacing_dip = 2.0 + ratio * 14.0,
-        ControlAction::SetLayout(layout) => {
-            guard.config.layout = *layout;
+        ControlAction::CyclePosition => {
+            guard.config.position = match guard.config.position {
+                DockPosition::Bottom => DockPosition::Left,
+                DockPosition::Left => DockPosition::Right,
+                DockPosition::Right => DockPosition::Top,
+                DockPosition::Top => DockPosition::Bottom,
+            };
             guard.island_width_spring = physics::Spring::new(0.0);
         }
-        ControlAction::SetPosition(pos) => {
-            guard.config.position = *pos;
+        ControlAction::CycleLayout => {
+            guard.config.layout = match guard.config.layout {
+                LayoutMode::DualBar => LayoutMode::FloatingDock,
+                LayoutMode::FloatingDock => LayoutMode::FullTaskbar,
+                LayoutMode::FullTaskbar => LayoutMode::SplitIslands,
+                LayoutMode::SplitIslands => LayoutMode::DualBar,
+            };
             guard.island_width_spring = physics::Spring::new(0.0);
         }
         ControlAction::SetPreset(preset) => guard.config.animation_preset = *preset,

@@ -17,7 +17,7 @@ pub fn build_animations_tab(
     hits: &mut Vec<ControlRegion>,
 ) {
     let s = p.s;
-    push_heading(i18n.text("settings-tab-animations"), 22.0, p, cmds);
+    push_heading(i18n.text("settings-tab-animations"), 12.0, p, cmds);
     let presets = [
         ("Airy".to_owned(), AnimationPreset::Airy),
         ("macOS".to_owned(), AnimationPreset::MacOs),
@@ -25,7 +25,7 @@ pub fn build_animations_tab(
         ("Reduce".to_owned(), AnimationPreset::ReduceMotion),
     ];
     push_segmented(
-        56.0,
+        64.0,
         &presets,
         |pr| guard.config.animation_preset == *pr,
         ControlAction::SetPreset,
@@ -37,7 +37,7 @@ pub fn build_animations_tab(
     cmds.push(OverlayDrawCmd::Text {
         text: i18n.text("settings-glow-effect"),
         x: CONTENT_X * s,
-        y: 100.0 * s,
+        y: 108.0 * s,
         w: CONTENT_W * s,
         h: 18.0 * s,
         color: p.sub,
@@ -54,7 +54,7 @@ pub fn build_animations_tab(
         (i18n.text("glow-off"), GlowEffect::Off),
     ];
     push_segmented(
-        122.0,
+        130.0,
         &effects,
         |eff| guard.config.glow_effect == *eff,
         ControlAction::SetGlowEffect,
@@ -66,11 +66,11 @@ pub fn build_animations_tab(
     build_glow_color_card(p, i18n, guard, cmds, hits);
     build_glow_intensity_card(p, i18n, guard, cmds, hits);
 
-    push_grouped_card(394.0, 44.0, p, cmds);
+    push_grouped_card(402.0, 44.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-screenshot-friendly"),
         guard.config.screenshot_friendly,
-        394.0,
+        402.0,
         44.0,
         ControlAction::ToggleScreenshotFriendly,
         p,
@@ -87,11 +87,11 @@ fn build_glow_color_card(
     hits: &mut Vec<ControlRegion>,
 ) {
     let s = p.s;
-    push_grouped_card(168.0, 98.0, p, cmds);
+    push_grouped_card(176.0, 98.0, p, cmds);
     cmds.push(OverlayDrawCmd::Text {
         text: i18n.text("settings-glow-color"),
         x: (CONTENT_X + 14.0) * s,
-        y: 180.0 * s,
+        y: 188.0 * s,
         w: 150.0 * s,
         h: 22.0 * s,
         color: p.fg,
@@ -136,7 +136,7 @@ fn push_glow_mode_chips(
     };
     cmds.push(OverlayDrawCmd::RoundedPill {
         x: seg_x * s,
-        y: 175.0 * s,
+        y: 183.0 * s,
         w: seg_w * s,
         h: 32.0 * s,
         radius: 8.5 * s,
@@ -149,7 +149,7 @@ fn push_glow_mode_chips(
         if active {
             cmds.push(OverlayDrawCmd::RoundedPill {
                 x: (cx + 2.5) * s,
-                y: 177.5 * s,
+                y: 185.5 * s,
                 w: (cell_w - 5.0) * s,
                 h: 27.0 * s,
                 radius: 6.5 * s,
@@ -160,7 +160,7 @@ fn push_glow_mode_chips(
         cmds.push(OverlayDrawCmd::Text {
             text: label.clone(),
             x: cx * s,
-            y: 175.0 * s,
+            y: 183.0 * s,
             w: cell_w * s,
             h: 32.0 * s,
             color: p.fg,
@@ -170,7 +170,7 @@ fn push_glow_mode_chips(
         });
         hits.push(ControlRegion {
             x: cx,
-            y: 175.0,
+            y: 183.0,
             w: cell_w,
             h: 32.0,
             action: ControlAction::SetGlowColorMode(*mode),
@@ -185,7 +185,7 @@ fn push_glow_swatches(
     hits: &mut Vec<ControlRegion>,
 ) {
     let s = p.s;
-    let swatch_y = 236.0;
+    let swatch_y = 244.0;
     let step = (CONTENT_W - 56.0) / (GLOW_SWATCHES.len() - 1) as f32;
     let ring_col = if p.dark {
         [1.0, 1.0, 1.0, 0.96 * p.alpha]
@@ -243,23 +243,23 @@ fn build_glow_intensity_card(
     cmds: &mut Vec<OverlayDrawCmd>,
     hits: &mut Vec<ControlRegion>,
 ) {
-    push_grouped_card(278.0, 104.0, p, cmds);
+    push_grouped_card(286.0, 104.0, p, cmds);
     let intensity_ratio = (guard.config.glow_intensity / 1.5).clamp(0.0, 1.0);
     push_slider(
         i18n.text("settings-glow-intensity"),
         format!("{:.0}%", guard.config.glow_intensity * 100.0),
-        288.0,
+        296.0,
         intensity_ratio,
         ControlAction::SliderGlowIntensity,
         p,
         cmds,
         hits,
     );
-    push_row_divider(338.0, p, cmds);
+    push_row_divider(346.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-glow-idle-flow"),
         guard.config.glow_idle_flow,
-        338.0,
+        346.0,
         44.0,
         ControlAction::ToggleGlowIdleFlow,
         p,

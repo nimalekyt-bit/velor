@@ -398,3 +398,65 @@ pub fn push_terminal_icon(cx: f32, cy: f32, s: f32, col: [f32; 4], cmds: &mut Ve
         },
     ]);
 }
+
+pub fn push_sun_icon(cx: f32, cy: f32, s: f32, col: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
+    cmds.push(OverlayDrawCmd::Circle {
+        cx,
+        cy,
+        r: 3.1 * s,
+        fill: col,
+    });
+    for k in 0..8 {
+        let ang = k as f32 * std::f32::consts::FRAC_PI_4;
+        let (sa, ca) = ang.sin_cos();
+        cmds.push(OverlayDrawCmd::Line {
+            x1: cx + ca * 4.5 * s,
+            y1: cy + sa * 4.5 * s,
+            x2: cx + ca * 6.5 * s,
+            y2: cy + sa * 6.5 * s,
+            width: 1.45 * s,
+            color: col,
+        });
+    }
+}
+
+pub fn push_media_arrows(
+    cx: f32,
+    cy: f32,
+    s: f32,
+    right: bool,
+    col: [f32; 4],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let dir = if right { 1.0 } else { -1.0 };
+    for off in [-3.2_f32, 2.2] {
+        let x0 = cx + off * dir * s;
+        let tip_x = x0 + 4.4 * dir * s;
+        cmds.extend([
+            OverlayDrawCmd::Line {
+                x1: x0,
+                y1: cy - 4.2 * s,
+                x2: tip_x,
+                y2: cy,
+                width: 2.0 * s,
+                color: col,
+            },
+            OverlayDrawCmd::Line {
+                x1: x0,
+                y1: cy + 4.2 * s,
+                x2: tip_x,
+                y2: cy,
+                width: 2.0 * s,
+                color: col,
+            },
+            OverlayDrawCmd::Line {
+                x1: x0,
+                y1: cy - 4.2 * s,
+                x2: x0,
+                y2: cy + 4.2 * s,
+                width: 2.0 * s,
+                color: col,
+            },
+        ]);
+    }
+}

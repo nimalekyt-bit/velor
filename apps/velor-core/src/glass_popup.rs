@@ -34,6 +34,8 @@ pub enum PopupAction {
     SetPosition(DockPosition),
     SetLayout(LayoutMode),
     ToggleDesktopIcons,
+    ToggleWindowPreviews,
+    ToggleTopBarTransparent,
     ToggleTray,
     ExitApp,
 }

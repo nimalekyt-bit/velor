@@ -2,9 +2,9 @@ use config::ThemeConfig;
 use core_types::{DockPosition, LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
 use physics::Spring;
+use render_engine::DCompSurface;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
-use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
@@ -13,9 +13,9 @@ use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
     FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel_with_icons,
 };
-use crate::macos_icons::{push_sidebar_badge, push_traffic_lights};
 use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
 use crate::settings_pages::{apply_control_action, build_tab_ui};
+use crate::settings_theme_cards::push_settings_chrome;
 use crate::state::VelorAppState;
 
 const WIN_W: f32 = 780.0;
@@ -83,7 +83,7 @@ impl SettingsWindow {
             scale,
             thumb_cache: IconGpuCache::new(16),
             active_tab: 0,
-            tab_pill_y: Spring::new(72.0),
+            tab_pill_y: Spring::new(142.0),
             open_spring,
             closing: false,
             lights_hovered: false,
@@ -114,7 +114,7 @@ impl SettingsWindow {
         let tuning = guard.config.animation_preset.tuning().into();
         self.open_spring.step(dt, tuning);
         self.tab_pill_y
-            .set_target(72.0 + self.active_tab as f32 * 44.0);
+            .set_target(142.0 + self.active_tab as f32 * 34.0);
         self.tab_pill_y.step(dt, tuning);
 
         if self.closing && self.open_spring.value <= 0.14 {
@@ -142,7 +142,7 @@ impl SettingsWindow {
                 HostWindowEvent::LeftDown(px, py) => {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
-                    if (0.0..=42.0).contains(&ly) && (84.0..=WIN_W).contains(&lx) {
+                    if (0.0..=50.0).contains(&ly) && (276.0..=WIN_W).contains(&lx) {
                         self.dragging_window = Some((px, py));
                         self.host.set_mouse_capture(true);
                     } else if let Some(hit) = self
@@ -222,10 +222,18 @@ impl SettingsWindow {
                 return;
             }
         }
-        if (12.0..=186.0).contains(&lx) {
+        if (12.0..=36.0).contains(&ly) && (222.0..=272.0).contains(&lx) {
+            if lx < 247.0 {
+                self.active_tab = self.active_tab.saturating_sub(1);
+            } else {
+                self.active_tab = (self.active_tab + 1).min(4);
+            }
+            return;
+        }
+        if (12.0..=196.0).contains(&lx) {
             for t in 0..5 {
-                let ty = 72.0 + t as f32 * 44.0;
-                if ly >= ty && ly < ty + 36.0 {
+                let ty = 142.0 + t as f32 * 34.0;
+                if ly >= ty && ly < ty + 30.0 {
                     self.active_tab = t;
                     return;
                 }
@@ -318,7 +326,20 @@ impl SettingsWindow {
         let accent = [0.04, 0.48, 1.00, 0.94 * alpha];
 
         let mut cmds = Vec::new();
-        self.push_sidebar_chrome(i18n, s, alpha, dark, fg, sub, accent, &mut cmds);
+        push_settings_chrome(
+            i18n,
+            WIN_W,
+            WIN_H,
+            s,
+            alpha,
+            dark,
+            fg,
+            sub,
+            self.active_tab,
+            self.tab_pill_y.value,
+            self.lights_hovered,
+            &mut cmds,
+        );
         self.hits.clear();
         let palette = ThemePalette {
             s,
@@ -340,140 +361,6 @@ impl SettingsWindow {
         let pad_px = FLOATING_SHADOW_PAD * s;
         offset_overlay_cmds(&mut cmds, pad_px, pad_px);
         overlay.draw_on_surface(&surface, &cmds);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_sidebar_chrome(
-        &self,
-        i18n: &I18nService,
-        s: f32,
-        alpha: f32,
-        dark: bool,
-        fg: [f32; 4],
-        sub: [f32; 4],
-        _accent: [f32; 4],
-        cmds: &mut Vec<OverlayDrawCmd>,
-    ) {
-        let side_fill = if dark {
-            [0.04, 0.05, 0.09, 0.26 * alpha]
-        } else {
-            [0.88, 0.91, 0.96, 0.36 * alpha]
-        };
-        let content_fill = if dark {
-            [0.11, 0.12, 0.16, 0.84 * alpha]
-        } else {
-            [0.965, 0.970, 0.985, 0.94 * alpha]
-        };
-        let divider_col = if dark {
-            [1.0, 1.0, 1.0, 0.10 * alpha]
-        } else {
-            [0.0, 0.0, 0.0, 0.09 * alpha]
-        };
-        cmds.extend([
-            OverlayDrawCmd::RoundedPill {
-                x: 2.0 * s,
-                y: 2.0 * s,
-                w: 201.0 * s,
-                h: (WIN_H - 4.0) * s,
-                radius: 14.0 * s,
-                fill: side_fill,
-                border: [0.0; 4],
-            },
-            OverlayDrawCmd::RoundedPill {
-                x: 205.0 * s,
-                y: 2.0 * s,
-                w: (WIN_W - 207.0) * s,
-                h: (WIN_H - 4.0) * s,
-                radius: 14.0 * s,
-                fill: content_fill,
-                border: [0.0; 4],
-            },
-            OverlayDrawCmd::Line {
-                x1: 204.0 * s,
-                y1: 2.0 * s,
-                x2: 204.0 * s,
-                y2: (WIN_H - 2.0) * s,
-                width: 1.0,
-                color: divider_col,
-            },
-            OverlayDrawCmd::Line {
-                x1: 18.0 * s,
-                y1: 158.0 * s,
-                x2: 188.0 * s,
-                y2: 158.0 * s,
-                width: 1.0,
-                color: divider_col,
-            },
-            OverlayDrawCmd::RoundedPill {
-                x: 14.0 * s,
-                y: self.tab_pill_y.value * s,
-                w: 176.0 * s,
-                h: 36.0 * s,
-                radius: 9.0 * s,
-                fill: [0.04, 0.48, 1.00, 0.94 * alpha],
-                border: [1.0, 1.0, 1.0, 0.22 * alpha],
-            },
-        ]);
-        self.push_sidebar_tabs(i18n, s, alpha, fg, sub, cmds);
-    }
-
-    fn push_sidebar_tabs(
-        &self,
-        i18n: &I18nService,
-        s: f32,
-        alpha: f32,
-        fg: [f32; 4],
-        sub: [f32; 4],
-        cmds: &mut Vec<OverlayDrawCmd>,
-    ) {
-        cmds.extend([
-            OverlayDrawCmd::Text {
-                text: i18n.text("settings-title"),
-                x: 84.0 * s,
-                y: 11.0 * s,
-                w: 114.0 * s,
-                h: 24.0 * s,
-                color: sub,
-                size_px: 12.2 * s,
-                bold: true,
-                align: OverlayTextAlign::Left,
-            },
-            OverlayDrawCmd::Text {
-                text: "‹   ›".to_owned(),
-                x: 214.0 * s,
-                y: 16.0 * s,
-                w: 36.0 * s,
-                h: 24.0 * s,
-                color: sub,
-                size_px: 15.0 * s,
-                bold: false,
-                align: OverlayTextAlign::Left,
-            },
-        ]);
-        push_traffic_lights(s, alpha, self.lights_hovered, cmds);
-        let tab_keys = [
-            "settings-tab-appearance",
-            "settings-tab-wallpapers",
-            "settings-tab-dock",
-            "settings-tab-animations",
-            "settings-tab-system",
-        ];
-        for (i, key) in tab_keys.iter().enumerate() {
-            let y = 72.0 + i as f32 * 44.0;
-            push_sidebar_badge(24.0, y + 7.0, s, i, alpha, cmds);
-            let active = self.active_tab == i;
-            cmds.push(OverlayDrawCmd::Text {
-                text: i18n.text(key),
-                x: 54.0 * s,
-                y: y * s,
-                w: 130.0 * s,
-                h: 36.0 * s,
-                color: if active { [1.0, 1.0, 1.0, alpha] } else { fg },
-                size_px: 13.0 * s,
-                bold: active,
-                align: OverlayTextAlign::Left,
-            });
-        }
     }
 }
 

@@ -1,0 +1,377 @@
+use config::ThemeConfig;
+use i18n::I18nService;
+use render_engine::{OverlayDrawCmd, OverlayTextAlign};
+
+use crate::macos_icons::{push_search_icon, push_sidebar_badge, push_traffic_lights};
+use crate::settings_controls::ThemePalette;
+
+#[allow(clippy::too_many_arguments)]
+pub fn push_settings_chrome(
+    i18n: &I18nService,
+    win_w: f32,
+    win_h: f32,
+    s: f32,
+    alpha: f32,
+    dark: bool,
+    fg: [f32; 4],
+    sub: [f32; 4],
+    active_tab: usize,
+    pill_y: f32,
+    lights_hovered: bool,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let divider_col = if dark {
+        [1.0, 1.0, 1.0, 0.09 * alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.08 * alpha]
+    };
+    let nav_pill = if dark {
+        [1.0, 1.0, 1.0, 0.09 * alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.06 * alpha]
+    };
+    push_chrome_surfaces(
+        win_w,
+        win_h,
+        s,
+        alpha,
+        dark,
+        divider_col,
+        nav_pill,
+        pill_y,
+        cmds,
+    );
+    push_profile_and_header(i18n, s, alpha, fg, sub, lights_hovered, cmds);
+    push_sidebar_tabs(i18n, s, alpha, fg, active_tab, cmds);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_chrome_surfaces(
+    win_w: f32,
+    win_h: f32,
+    s: f32,
+    alpha: f32,
+    dark: bool,
+    divider_col: [f32; 4],
+    nav_pill: [f32; 4],
+    pill_y: f32,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let side_fill = if dark {
+        [0.11, 0.12, 0.15, 0.62 * alpha]
+    } else {
+        [0.91, 0.94, 0.98, 0.56 * alpha]
+    };
+    let content_fill = if dark {
+        [0.145, 0.150, 0.175, 0.95 * alpha]
+    } else {
+        [0.960, 0.965, 0.980, 0.96 * alpha]
+    };
+    cmds.extend([
+        OverlayDrawCmd::RoundedPill {
+            x: 2.0 * s,
+            y: 2.0 * s,
+            w: 204.0 * s,
+            h: (win_h - 4.0) * s,
+            radius: 14.0 * s,
+            fill: side_fill,
+            border: [0.0; 4],
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: 207.0 * s,
+            y: 2.0 * s,
+            w: (win_w - 209.0) * s,
+            h: (win_h - 4.0) * s,
+            radius: 14.0 * s,
+            fill: content_fill,
+            border: [0.0; 4],
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: 222.0 * s,
+            y: 12.0 * s,
+            w: 50.0 * s,
+            h: 26.0 * s,
+            radius: 7.5 * s,
+            fill: nav_pill,
+            border: divider_col,
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: 14.0 * s,
+            y: 46.0 * s,
+            w: 180.0 * s,
+            h: 28.0 * s,
+            radius: 7.5 * s,
+            fill: nav_pill,
+            border: divider_col,
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: 14.0 * s,
+            y: pill_y * s,
+            w: 180.0 * s,
+            h: 30.0 * s,
+            radius: 7.5 * s,
+            fill: [0.04, 0.48, 1.00, 0.96 * alpha],
+            border: [0.0; 4],
+        },
+    ]);
+    for &(x1, y1, x2, y2) in &[
+        (206.0 * s, 2.0 * s, 206.0 * s, (win_h - 2.0) * s),
+        (208.0 * s, 50.0 * s, (win_w - 2.0) * s, 50.0 * s),
+        (18.0 * s, 212.0 * s, 190.0 * s, 212.0 * s),
+    ] {
+        cmds.push(OverlayDrawCmd::Line {
+            x1,
+            y1,
+            x2,
+            y2,
+            width: 1.0,
+            color: divider_col,
+        });
+    }
+}
+
+fn push_profile_and_header(
+    i18n: &I18nService,
+    s: f32,
+    alpha: f32,
+    fg: [f32; 4],
+    sub: [f32; 4],
+    lights_hovered: bool,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    push_traffic_lights(s, alpha, lights_hovered, cmds);
+    push_search_icon(29.0 * s, 60.0 * s, s * 0.78, sub, cmds);
+    let user = std::env::var("USERNAME").unwrap_or_else(|_| "Velor".to_owned());
+    let initial = user
+        .chars()
+        .next()
+        .unwrap_or('V')
+        .to_uppercase()
+        .to_string();
+    cmds.extend([
+        OverlayDrawCmd::Text {
+            text: "‹   ›".to_owned(),
+            x: 222.0 * s,
+            y: 12.0 * s,
+            w: 50.0 * s,
+            h: 26.0 * s,
+            color: fg,
+            size_px: 14.0 * s,
+            bold: true,
+            align: OverlayTextAlign::Center,
+        },
+        OverlayDrawCmd::Text {
+            text: i18n.text("settings-search"),
+            x: 42.0 * s,
+            y: 46.0 * s,
+            w: 144.0 * s,
+            h: 28.0 * s,
+            color: sub,
+            size_px: 12.0 * s,
+            bold: false,
+            align: OverlayTextAlign::Left,
+        },
+        OverlayDrawCmd::Circle {
+            cx: 32.0 * s,
+            cy: 104.0 * s,
+            r: 15.5 * s,
+            fill: [0.04, 0.48, 1.00, 0.88 * alpha],
+        },
+        OverlayDrawCmd::Text {
+            text: initial,
+            x: 16.5 * s,
+            y: 88.5 * s,
+            w: 31.0 * s,
+            h: 31.0 * s,
+            color: [1.0, 1.0, 1.0, alpha],
+            size_px: 14.0 * s,
+            bold: true,
+            align: OverlayTextAlign::Center,
+        },
+        OverlayDrawCmd::Text {
+            text: user,
+            x: 54.0 * s,
+            y: 88.0 * s,
+            w: 138.0 * s,
+            h: 18.0 * s,
+            color: fg,
+            size_px: 12.6 * s,
+            bold: true,
+            align: OverlayTextAlign::Left,
+        },
+        OverlayDrawCmd::Text {
+            text: i18n.text("settings-profile-sub"),
+            x: 54.0 * s,
+            y: 106.0 * s,
+            w: 138.0 * s,
+            h: 15.0 * s,
+            color: sub,
+            size_px: 10.6 * s,
+            bold: false,
+            align: OverlayTextAlign::Left,
+        },
+    ]);
+}
+
+fn push_sidebar_tabs(
+    i18n: &I18nService,
+    s: f32,
+    alpha: f32,
+    fg: [f32; 4],
+    active_tab: usize,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let tab_keys = [
+        "settings-tab-appearance",
+        "settings-tab-wallpapers",
+        "settings-tab-dock",
+        "settings-tab-animations",
+        "settings-tab-system",
+    ];
+    for (i, key) in tab_keys.iter().enumerate() {
+        let y = 142.0 + i as f32 * 34.0;
+        push_sidebar_badge(22.0, y + 4.0, s, i, alpha, cmds);
+        let active = active_tab == i;
+        cmds.push(OverlayDrawCmd::Text {
+            text: i18n.text(key),
+            x: 50.0 * s,
+            y: y * s,
+            w: 136.0 * s,
+            h: 30.0 * s,
+            color: if active { [1.0, 1.0, 1.0, alpha] } else { fg },
+            size_px: 12.6 * s,
+            bold: active,
+            align: OverlayTextAlign::Left,
+        });
+    }
+}
+
+fn preview_wallpaper(id: &str, alpha: f32) -> ([f32; 4], [f32; 4]) {
+    let (top, bot) = match id {
+        "liquid_glass_light" => ([0.38, 0.72, 1.00], [0.82, 0.92, 1.00]),
+        "macos_frosted" => ([0.24, 0.42, 0.64], [0.09, 0.16, 0.28]),
+        "windows_mica_clean" => ([0.14, 0.36, 0.72], [0.06, 0.12, 0.26]),
+        "hypr_minimal" => ([0.18, 0.20, 0.25], [0.07, 0.08, 0.11]),
+        "oled_stealth" => ([0.06, 0.06, 0.09], [0.01, 0.01, 0.02]),
+        "aura_glow" => ([0.48, 0.16, 0.74], [0.08, 0.10, 0.28]),
+        "sunset_amber" => ([0.78, 0.36, 0.14], [0.18, 0.07, 0.06]),
+        "emerald_aurora" => ([0.08, 0.56, 0.48], [0.03, 0.12, 0.16]),
+        _ => ([0.10, 0.44, 0.90], [0.04, 0.11, 0.24]),
+    };
+    (
+        [top[0], top[1], top[2], alpha],
+        [bot[0], bot[1], bot[2], alpha],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn push_theme_preview_card(
+    x: f32,
+    y: f32,
+    w: f32,
+    id: &str,
+    t: &ThemeConfig,
+    active: bool,
+    p: ThemePalette<'_>,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let s = p.s;
+    let th = 70.0;
+    let (top, bot) = preview_wallpaper(id, p.alpha);
+    let ring = if active {
+        [p.accent[0], p.accent[1], p.accent[2], p.alpha]
+    } else if p.dark {
+        [1.0, 1.0, 1.0, 0.16 * p.alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.14 * p.alpha]
+    };
+    cmds.push(OverlayDrawCmd::GradientPill {
+        x: x * s,
+        y: y * s,
+        w: w * s,
+        h: th * s,
+        radius: 10.0 * s,
+        top,
+        bottom: bot,
+        border: ring,
+    });
+    push_mini_desktop_chrome(x, y, w, th, t, p, cmds);
+    cmds.push(OverlayDrawCmd::Text {
+        text: t.name.clone(),
+        x: x * s,
+        y: (y + th + 4.0) * s,
+        w: w * s,
+        h: 20.0 * s,
+        color: if active { p.fg } else { p.sub },
+        size_px: 11.4 * s,
+        bold: active,
+        align: OverlayTextAlign::Center,
+    });
+}
+
+fn with_a(c: [f32; 4], a: f32) -> [f32; 4] {
+    [c[0], c[1], c[2], a]
+}
+
+fn push_mini_desktop_chrome(
+    x: f32,
+    y: f32,
+    w: f32,
+    th: f32,
+    t: &ThemeConfig,
+    p: ThemePalette<'_>,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let s = p.s;
+    let luma = 0.2126 * t.tint_color[0] + 0.7152 * t.tint_color[1] + 0.0722 * t.tint_color[2];
+    let win_bg = if luma >= 0.46 {
+        [0.95, 0.96, 0.99, 0.88 * p.alpha]
+    } else {
+        [0.10, 0.12, 0.17, 0.88 * p.alpha]
+    };
+    let rim_border = with_a(t.rim_color, 0.45 * p.alpha);
+    cmds.extend([
+        OverlayDrawCmd::RoundedPill {
+            x: (x + 2.0) * s,
+            y: (y + 2.0) * s,
+            w: (w - 4.0) * s,
+            h: 6.0 * s,
+            radius: 3.0 * s,
+            fill: with_a(t.tint_color, 0.72 * p.alpha),
+            border: rim_border,
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: (x + 22.0) * s,
+            y: (y + 14.0) * s,
+            w: (w - 44.0) * s,
+            h: 37.0 * s,
+            radius: 5.5 * s,
+            fill: win_bg,
+            border: [1.0, 1.0, 1.0, 0.22 * p.alpha],
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: (x + w * 0.5 - 32.0) * s,
+            y: (y + th - 11.0) * s,
+            w: 64.0 * s,
+            h: 7.0 * s,
+            radius: 3.5 * s,
+            fill: with_a(t.tint_color, 0.78 * p.alpha),
+            border: rim_border,
+        },
+    ]);
+    for (idx, col) in [
+        [1.0, 0.38, 0.34, p.alpha],
+        [1.0, 0.74, 0.20, p.alpha],
+        [0.18, 0.78, 0.26, p.alpha],
+    ]
+    .iter()
+    .enumerate()
+    {
+        cmds.push(OverlayDrawCmd::Circle {
+            cx: (x + 29.0 + idx as f32 * 5.5) * s,
+            cy: (y + 20.0) * s,
+            r: 1.8 * s,
+            fill: *col,
+        });
+    }
+}

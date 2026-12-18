@@ -28,6 +28,7 @@ fn all_project_hlsl_shaders_compile_cleanly() {
         "flat_minimal.hlsl",
         "frosted_glass.hlsl",
         "liquid_glass.hlsl",
+        "liquid_bubbles.hlsl",
         "aura_glow.hlsl",
     ] {
         let res = compile_hlsl_file(&root.join(ps_file), "main", "ps_5_0");

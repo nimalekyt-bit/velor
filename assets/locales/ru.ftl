@@ -144,6 +144,14 @@ settings-glow-intensity = Интенсивность свечения
 settings-glow-idle-flow = Плавный перелив в покое
 settings-window-previews = Предпросмотр окон при наведении
 settings-topbar-transparent = Прозрачная верхняя панель без рамок
+settings-search = Поиск
+settings-dock-section = Панель Dock
+settings-dock-pos-row = Расположение Dock на экране
+settings-dock-layout-row = Режим раскладки панели
+settings-size-small = малый
+settings-size-large = большой
+settings-mag-off = выкл.
+settings-profile-sub = Velor • macOS Shell
 
 
 
