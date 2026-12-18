@@ -58,6 +58,7 @@ pub struct TopBarController {
     active_app: String,
     last_theme_id: String,
     last_locale: String,
+    last_transparent: bool,
     file_label: String,
     view_label: String,
     win_label: String,
@@ -118,6 +119,7 @@ impl TopBarController {
             active_app: i18n.text("top-desktop"),
             last_theme_id: guard.config.active_theme.clone(),
             last_locale: i18n.active_locale().to_owned(),
+            last_transparent: guard.config.top_bar_transparent,
             file_label: i18n.text("topbar-file"),
             view_label: i18n.text("topbar-view"),
             win_label: i18n.text("topbar-windows"),
@@ -216,9 +218,11 @@ impl TopBarController {
 
         if self.last_theme_id != guard.config.active_theme
             || self.last_locale != i18n.active_locale()
+            || self.last_transparent != guard.config.top_bar_transparent
         {
             self.last_theme_id = guard.config.active_theme.clone();
             self.last_locale = i18n.active_locale().to_owned();
+            self.last_transparent = guard.config.top_bar_transparent;
             self.tray_count = guard.tray_icon_count;
             if !rctx.use_capture && self.capture.as_ref().is_some_and(|c| !c.has_valid_frame) {
                 self.refresh_static_capture(&rctx.gpu, guard);
@@ -344,6 +348,7 @@ impl TopBarController {
         guard: &VelorAppState,
         rctx: &mut RenderContext,
     ) {
+        let transparent = guard.config.top_bar_transparent;
         let alpha = match theme.material {
             MaterialKind::FlatMinimal => theme.tint_color[3].clamp(0.86, 0.96),
             _ => theme.tint_color[3].clamp(0.32, 0.66),
@@ -369,18 +374,22 @@ impl TopBarController {
                 chromatic_aberration: theme.chromatic_aberration * 0.45,
                 specular_strength: theme.specular_strength,
                 tint_color: bar_tint,
-                rim_color: theme.rim_color,
+                rim_color: if transparent {
+                    [0.0; 4]
+                } else {
+                    theme.rim_color
+                },
                 size_k: 1.0,
-                alpha: 1.0,
+                alpha: if transparent { 0.0 } else { 1.0 },
                 time_sec,
             },
             rctx,
         );
-        self.draw_overlay(theme, rctx);
+        self.draw_overlay(theme, guard, rctx);
         let _ = self.dcomp.present();
     }
 
-    fn draw_overlay(&self, theme: &ThemeConfig, rctx: &RenderContext) {
+    fn draw_overlay(&self, theme: &ThemeConfig, guard: &VelorAppState, rctx: &RenderContext) {
         let Some(ref overlay) = rctx.overlay else {
             return;
         };
@@ -389,12 +398,24 @@ impl TopBarController {
         };
         let s = self.scale;
         let (sw, sh) = self.dcomp.size();
-        let fg = if is_dark_tint(theme.tint_color) {
+        let transparent = guard.config.top_bar_transparent;
+        let fg = if transparent {
+            if guard.background_luma < 0.62 {
+                [1.0, 1.0, 1.0, 0.98]
+            } else {
+                [0.08, 0.10, 0.14, 0.96]
+            }
+        } else if is_dark_tint(theme.tint_color) {
             [0.96, 0.97, 1.0, 0.96]
         } else {
             [0.08, 0.10, 0.14, 0.96]
         };
-        let mut cmds = self.build_header_cmds(s, sw as f32, sh as f32, fg, theme);
+        let rim = if transparent {
+            [0.0; 4]
+        } else {
+            theme.rim_color
+        };
+        let mut cmds = self.build_header_cmds(s, sw as f32, sh as f32, fg, rim);
         let (vol, muted) = self
             .audio
             .map_or((0.5, false), |a| (a.volume_scalar, a.muted));
@@ -425,7 +446,7 @@ impl TopBarController {
         sw: f32,
         sh: f32,
         fg: [f32; 4],
-        theme: &ThemeConfig,
+        rim: [f32; 4],
     ) -> Vec<OverlayDrawCmd> {
         let mut cmds = Vec::with_capacity(self.zones.len() * 3 + 6);
         let hovered_bounds = self
@@ -448,7 +469,7 @@ impl TopBarController {
             sh,
             BAR_HEIGHT_DIP,
             fg,
-            theme.rim_color,
+            rim,
             &self.active_app,
             hovered_bounds,
             &labels,

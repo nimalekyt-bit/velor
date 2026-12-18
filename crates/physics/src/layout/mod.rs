@@ -161,4 +161,34 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn dual_bar_supports_all_positions_below_top_bar() {
+        let mon = make_monitor(1920, 1080, 96);
+        let (lw, lh) = mon.logical_size();
+        for pos in [
+            DockPosition::Bottom,
+            DockPosition::Left,
+            DockPosition::Right,
+            DockPosition::Top,
+        ] {
+            let frame = compute_layout(LayoutInput {
+                monitor: &mon,
+                mode: LayoutMode::DualBar,
+                position: pos,
+                use_work_area: false,
+                item_count: 8,
+                icon_size_dip: 48.0,
+                spacing_dip: 8.0,
+                max_content_width_ultrawide: 2200.0,
+                cursor_local_dip: None,
+                magnification_scale: 1.4,
+                magnification_radius_dip: 140.0,
+            });
+            assert!(frame.surface_bounds.y >= 25.9);
+            assert!(frame.surface_bounds.x >= 0.0);
+            assert!(frame.surface_bounds.x + frame.surface_bounds.width <= lw + 0.1);
+            assert!(frame.surface_bounds.y + frame.surface_bounds.height <= lh + 0.1);
+        }
+    }
 }

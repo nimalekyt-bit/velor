@@ -51,6 +51,12 @@ pub struct IconQuadUniforms {
     pub rect_size: [f32; 2],
     pub opacity: f32,
     pub highlight: f32,
+    pub glow_color: [f32; 4],
+    pub glow_color2: [f32; 4],
+    pub glow_mode: f32,
+    pub time_sec: f32,
+    pub phase_offset: f32,
+    pub active_energy: f32,
 }
 
 #[repr(C)]
@@ -69,7 +75,36 @@ pub struct IconDrawItem<'a> {
     pub rect_size: [f32; 2],
     pub highlight: f32,
     pub opacity: f32,
+    pub glow_color: [f32; 4],
+    pub glow_color2: [f32; 4],
+    pub glow_mode: f32,
+    pub phase_offset: f32,
+    pub active_energy: f32,
     pub srv: &'a ID3D11ShaderResourceView,
+}
+
+impl<'a> IconDrawItem<'a> {
+    #[must_use]
+    pub const fn plain(
+        rect_pos: [f32; 2],
+        rect_size: [f32; 2],
+        highlight: f32,
+        opacity: f32,
+        srv: &'a ID3D11ShaderResourceView,
+    ) -> Self {
+        Self {
+            rect_pos,
+            rect_size,
+            highlight,
+            opacity,
+            glow_color: [0.0; 4],
+            glow_color2: [0.0; 4],
+            glow_mode: 0.0,
+            phase_offset: 0.0,
+            active_energy: 0.0,
+            srv,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -241,7 +276,9 @@ impl PanelRenderEngine {
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.OMSetBlendState(&self.premul_blend, None, u32::MAX);
 
-            self.draw_material_pass(context, req.bg_srv, blurred_srv.as_ref(), req.frame);
+            if req.frame.uniforms.dim_factor > 0.001 {
+                self.draw_material_pass(context, req.bg_srv, blurred_srv.as_ref(), req.frame);
+            }
             if !req.icons.is_empty() {
                 self.draw_icons_pass(context, req.frame, req.icons);
             }
@@ -314,6 +351,12 @@ impl PanelRenderEngine {
                     rect_size: icon.rect_size,
                     opacity: frame.uniforms.dim_factor * icon.opacity,
                     highlight: icon.highlight,
+                    glow_color: icon.glow_color,
+                    glow_color2: icon.glow_color2,
+                    glow_mode: icon.glow_mode,
+                    time_sec: frame.uniforms.time_sec,
+                    phase_offset: icon.phase_offset,
+                    active_energy: icon.active_energy,
                 };
                 update_cb(context, &self.quad_cb, &q);
                 context.PSSetShaderResources(0, Some(&[Some(icon.srv.clone())]));

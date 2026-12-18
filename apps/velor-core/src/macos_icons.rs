@@ -1,8 +1,9 @@
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 pub use crate::macos_icon_glyphs::{
-    push_desktop_clean_icon, push_dock_bar_icon, push_gear_icon, push_shield_icon,
-    push_sidebar_badge, push_traffic_lights, push_tray_chevron_icon,
+    push_autohide_icon, push_desktop_clean_icon, push_dock_bar_icon, push_gear_icon,
+    push_shield_icon, push_sidebar_badge, push_sparkle_icon, push_terminal_icon,
+    push_traffic_lights, push_tray_chevron_icon, push_windows_preview_icon,
 };
 
 pub fn push_velor_logo(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {

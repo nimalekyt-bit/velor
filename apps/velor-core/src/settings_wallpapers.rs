@@ -49,13 +49,13 @@ pub fn collect_wallpaper_icons<'a>(
             let row = (i / 3) as f32;
             let x = CONTENT_X + col * WP_COL_PITCH;
             let y = WP_GRID_Y0 + row * WP_ROW_PITCH;
-            Some(IconDrawItem {
-                rect_pos: [pad_px + x * scale, pad_px + y * scale],
-                rect_size: [WP_CARD_W * scale, WP_THUMB_H * scale],
-                highlight: 0.0,
-                opacity: alpha,
+            Some(IconDrawItem::plain(
+                [pad_px + x * scale, pad_px + y * scale],
+                [WP_CARD_W * scale, WP_THUMB_H * scale],
+                0.0,
+                alpha,
                 srv,
-            })
+            ))
         })
         .collect()
 }

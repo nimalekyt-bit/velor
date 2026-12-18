@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use config::schema::AnimationPreset;
+use config::schema::GlowColorMode;
 use core_types::{DockPosition, LayoutMode, TaskbarMode};
 use i18n::I18nService;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
@@ -28,7 +28,7 @@ pub fn build_tab_ui(
         0 => build_appearance_tab(p, i18n, guard, cmds, hits),
         1 => build_wallpapers_tab(p, i18n, guard, cmds, hits),
         2 => build_dock_tab(p, i18n, guard, cmds, hits),
-        3 => build_animations_tab(p, i18n, guard, cmds, hits),
+        3 => crate::settings_animations::build_animations_tab(p, i18n, guard, cmds, hits),
         _ => build_system_tab(p, i18n, guard, cmds, hits),
     }
 }
@@ -79,7 +79,7 @@ fn build_dock_tab(
     hits: &mut Vec<ControlRegion>,
 ) {
     push_heading(i18n.text("settings-tab-dock"), 22.0, p, cmds);
-    push_grouped_card(58.0, 174.0, p, cmds);
+    push_grouped_card(54.0, 160.0, p, cmds);
     build_dock_sliders(p, i18n, guard, cmds, hits);
 
     let layouts = [
@@ -98,7 +98,7 @@ fn build_dock_tab(
         ),
     ];
     push_segmented(
-        248.0,
+        224.0,
         &layouts,
         |l| guard.config.layout == *l,
         ControlAction::SetLayout,
@@ -114,7 +114,7 @@ fn build_dock_tab(
         (i18n.text("pos-right"), DockPosition::Right),
     ];
     push_segmented(
-        294.0,
+        264.0,
         &positions,
         |pos| guard.config.position == *pos,
         ControlAction::SetPosition,
@@ -123,24 +123,56 @@ fn build_dock_tab(
         hits,
     );
 
-    push_grouped_card(344.0, 88.0, p, cmds);
+    build_dock_toggles(p, i18n, guard, cmds, hits);
+}
+
+fn build_dock_toggles(
+    p: ThemePalette<'_>,
+    i18n: &I18nService,
+    guard: &VelorAppState,
+    cmds: &mut Vec<OverlayDrawCmd>,
+    hits: &mut Vec<ControlRegion>,
+) {
+    push_grouped_card(306.0, 168.0, p, cmds);
     push_group_toggle(
         i18n.text("cc-replace-taskbar"),
         guard.config.taskbar_mode == TaskbarMode::ReplaceWindows,
-        344.0,
-        44.0,
+        306.0,
+        42.0,
         ControlAction::ToggleReplaceTaskbar,
         p,
         cmds,
         hits,
     );
-    push_row_divider(388.0, p, cmds);
+    push_row_divider(348.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-smart-autohide"),
         guard.config.smart_autohide,
-        388.0,
-        44.0,
+        348.0,
+        42.0,
         ControlAction::ToggleSmartAutoHide,
+        p,
+        cmds,
+        hits,
+    );
+    push_row_divider(390.0, p, cmds);
+    push_group_toggle(
+        i18n.text("settings-window-previews"),
+        guard.config.window_previews_enabled,
+        390.0,
+        42.0,
+        ControlAction::ToggleWindowPreviews,
+        p,
+        cmds,
+        hits,
+    );
+    push_row_divider(432.0, p, cmds);
+    push_group_toggle(
+        i18n.text("settings-topbar-transparent"),
+        guard.config.top_bar_transparent,
+        432.0,
+        42.0,
+        ControlAction::ToggleTopBarTransparent,
         p,
         cmds,
         hits,
@@ -160,67 +192,31 @@ fn build_dock_sliders(
     push_slider(
         i18n.text("settings-icon-size"),
         format!("{:.0} px", guard.config.icon_size_dip),
-        68.0,
+        62.0,
         icon_ratio,
         ControlAction::SliderIconSize,
         p,
         cmds,
         hits,
     );
-    push_row_divider(116.0, p, cmds);
+    push_row_divider(108.0, p, cmds);
     push_slider(
         i18n.text("settings-magnification"),
         format!("{:.2}x", guard.config.magnification_scale),
-        126.0,
+        116.0,
         mag_ratio,
         ControlAction::SliderMag,
         p,
         cmds,
         hits,
     );
-    push_row_divider(174.0, p, cmds);
+    push_row_divider(161.0, p, cmds);
     push_slider(
         i18n.text("settings-spacing"),
         format!("{:.0} px", guard.config.icon_spacing_dip),
-        184.0,
+        169.0,
         sp_ratio,
         ControlAction::SliderSpacing,
-        p,
-        cmds,
-        hits,
-    );
-}
-
-fn build_animations_tab(
-    p: ThemePalette<'_>,
-    i18n: &I18nService,
-    guard: &VelorAppState,
-    cmds: &mut Vec<OverlayDrawCmd>,
-    hits: &mut Vec<ControlRegion>,
-) {
-    push_heading(i18n.text("settings-tab-animations"), 22.0, p, cmds);
-    let presets = [
-        ("Airy".to_owned(), AnimationPreset::Airy),
-        ("macOS".to_owned(), AnimationPreset::MacOs),
-        ("Snappy".to_owned(), AnimationPreset::Snappy),
-        ("Reduce".to_owned(), AnimationPreset::ReduceMotion),
-    ];
-    push_segmented(
-        68.0,
-        &presets,
-        |pr| guard.config.animation_preset == *pr,
-        ControlAction::SetPreset,
-        p,
-        cmds,
-        hits,
-    );
-    push_grouped_card(118.0, 44.0, p, cmds);
-    push_group_toggle(
-        i18n.text("settings-screenshot-friendly"),
-        guard.config.screenshot_friendly,
-        118.0,
-        44.0,
-        ControlAction::ToggleScreenshotFriendly,
         p,
         cmds,
         hits,
@@ -391,6 +387,32 @@ pub fn apply_control_action(
             guard.island_width_spring = physics::Spring::new(0.0);
         }
         ControlAction::SetPreset(preset) => guard.config.animation_preset = *preset,
+        ControlAction::SetGlowEffect(eff) => guard.config.glow_effect = *eff,
+        ControlAction::SetGlowColorMode(mode) => guard.config.glow_color_mode = *mode,
+        ControlAction::SetGlowCustomColor(rgb) => {
+            guard.config.glow_color_mode = GlowColorMode::Custom;
+            guard.config.glow_custom_color = *rgb;
+        }
+        ControlAction::SliderGlowIntensity => guard.config.glow_intensity = ratio * 1.5,
+        ControlAction::ImportWindowsPins => import_windows_pins(guard),
+        ControlAction::ExportDiagnosticBundle => export_diagnostics_zip(guard),
+        ControlAction::SetLocale(loc) => {
+            guard.config.locale = loc.clone();
+            *i18n = I18nService::new(loc, Some(locales_dir));
+            guard.recycle_bin_title = i18n.text("tray-recycle-bin");
+            guard.drop_hint_label = i18n.text("dock-drop-add");
+            guard.refresh_apps();
+        }
+        other => apply_toggle_action(other, guard),
+    }
+    guard.config_dirty = true;
+}
+
+fn apply_toggle_action(action: &ControlAction, guard: &mut VelorAppState) {
+    match action {
+        ControlAction::ToggleGlowIdleFlow => {
+            guard.config.glow_idle_flow = !guard.config.glow_idle_flow;
+        }
         ControlAction::ToggleReplaceTaskbar => {
             if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
                 guard.config.taskbar_mode = TaskbarMode::KeepWindows;
@@ -402,6 +424,12 @@ pub fn apply_control_action(
         }
         ControlAction::ToggleSmartAutoHide => {
             guard.config.smart_autohide = !guard.config.smart_autohide;
+        }
+        ControlAction::ToggleWindowPreviews => {
+            guard.config.window_previews_enabled = !guard.config.window_previews_enabled;
+        }
+        ControlAction::ToggleTopBarTransparent => {
+            guard.config.top_bar_transparent = !guard.config.top_bar_transparent;
         }
         ControlAction::ToggleScreenshotFriendly => {
             guard.config.screenshot_friendly = !guard.config.screenshot_friendly;
@@ -424,17 +452,8 @@ pub fn apply_control_action(
                 !guard.config.display.show_windows_all_monitors;
             guard.refresh_apps();
         }
-        ControlAction::ImportWindowsPins => import_windows_pins(guard),
-        ControlAction::ExportDiagnosticBundle => export_diagnostics_zip(guard),
-        ControlAction::SetLocale(loc) => {
-            guard.config.locale = loc.clone();
-            *i18n = I18nService::new(loc, Some(locales_dir));
-            guard.recycle_bin_title = i18n.text("tray-recycle-bin");
-            guard.drop_hint_label = i18n.text("dock-drop-add");
-            guard.refresh_apps();
-        }
+        _ => {}
     }
-    guard.config_dirty = true;
 }
 
 fn import_windows_pins(guard: &mut VelorAppState) {

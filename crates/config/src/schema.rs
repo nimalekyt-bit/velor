@@ -5,6 +5,27 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum GlowEffect {
+    #[default]
+    Auto,
+    SoftBloom,
+    LiquidFlow,
+    NeonRing,
+    AuroraPrism,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GlowColorMode {
+    #[default]
+    Theme,
+    IconAdaptive,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum AnimationPreset {
     Airy,
     #[default]
@@ -129,6 +150,20 @@ pub struct VelorConfig {
     pub original_wallpaper: Option<String>,
     #[serde(default)]
     pub uniform_macos_icons: bool,
+    #[serde(default)]
+    pub glow_effect: GlowEffect,
+    #[serde(default)]
+    pub glow_color_mode: GlowColorMode,
+    #[serde(default = "default_glow_color")]
+    pub glow_custom_color: [f32; 3],
+    #[serde(default = "default_glow_intensity")]
+    pub glow_intensity: f32,
+    #[serde(default = "default_true")]
+    pub glow_idle_flow: bool,
+    #[serde(default = "default_true")]
+    pub window_previews_enabled: bool,
+    #[serde(default)]
+    pub top_bar_transparent: bool,
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
@@ -136,6 +171,14 @@ pub struct VelorConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_glow_color() -> [f32; 3] {
+    [0.22, 0.83, 1.0]
+}
+
+fn default_glow_intensity() -> f32 {
+    0.95
 }
 
 impl Default for VelorConfig {
@@ -165,6 +208,13 @@ impl Default for VelorConfig {
             active_wallpaper: None,
             original_wallpaper: None,
             uniform_macos_icons: false,
+            glow_effect: GlowEffect::Auto,
+            glow_color_mode: GlowColorMode::Theme,
+            glow_custom_color: default_glow_color(),
+            glow_intensity: default_glow_intensity(),
+            glow_idle_flow: true,
+            window_previews_enabled: true,
+            top_bar_transparent: false,
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),

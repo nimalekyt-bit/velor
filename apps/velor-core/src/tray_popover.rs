@@ -306,17 +306,17 @@ impl TrayPopover {
                 let srv = self.tray_icons.get(&entry.key)?;
                 let (tx, ty) = tile_origin(idx);
                 let off = (TILE_SZ - ICON_SZ) * 0.5;
-                Some(IconDrawItem {
-                    rect_pos: [pad_px + (tx + off) * s, pad_px + (ty + off) * s],
-                    rect_size: [ICON_SZ * s, ICON_SZ * s],
-                    highlight: if self.hovered_idx == Some(idx) {
+                Some(IconDrawItem::plain(
+                    [pad_px + (tx + off) * s, pad_px + (ty + off) * s],
+                    [ICON_SZ * s, ICON_SZ * s],
+                    if self.hovered_idx == Some(idx) {
                         0.45
                     } else {
                         0.0
                     },
-                    opacity: alpha,
+                    alpha,
                     srv,
-                })
+                ))
             })
             .collect();
 

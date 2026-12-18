@@ -80,8 +80,9 @@ float4 main(PSIn i) : SV_TARGET
     float cursorProximity = exp(-dot(toCursor, toCursor) / 16000.0);
     float fresnel = pow(max(edgeT, 1.0e-5), 3.4) * (0.28 + 0.72 * cursorProximity) * SpecularStrength;
     float borderLine = smoothstep(-1.45, -0.25, d) * (1.0 - smoothstep(-0.25, 0.65, d));
+    float causticWave = 0.5 + 0.5 * sin(i.uv.x * 4.2 - TimeSec * 0.85);
 
-    body += RimColor.rgb * (fresnel * (0.16 + 0.22 * topLight) + borderLine * RimColor.a * (0.18 + 0.82 * topLight + bottomBounce) * 0.58);
+    body += RimColor.rgb * (fresnel * (0.16 + 0.22 * topLight) + borderLine * RimColor.a * (0.18 + 0.82 * topLight + bottomBounce) * 0.58 + borderLine * topLight * causticWave * 0.14 * SpecularStrength);
     body = saturate(applyDither(body * DimFactor, px));
 
     float glassAlpha = lerp(saturate(TintColor.a + 0.28 + borderLine * 0.45), 1.0, hasLiveBg);

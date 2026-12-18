@@ -154,6 +154,7 @@ impl SettingsWindow {
                             ControlAction::SliderIconSize
                                 | ControlAction::SliderMag
                                 | ControlAction::SliderSpacing
+                                | ControlAction::SliderGlowIntensity
                         )
                     {
                         self.dragging_slider = Some(hit.action.clone());
@@ -248,11 +249,11 @@ impl SettingsWindow {
         rctx: &mut RenderContext,
     ) {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
-        let dark = theme.tint_color[0] < 0.45;
+        let dark = is_dark_luma(theme.tint_color);
         let tint = if dark {
-            [0.08, 0.10, 0.15, 0.60]
+            [0.07, 0.09, 0.14, 0.56]
         } else {
-            [0.95, 0.96, 0.99, 0.78]
+            [0.90, 0.92, 0.96, 0.68]
         };
         let icons = if self.active_tab == 1 {
             crate::settings_wallpapers::collect_wallpaper_icons(
@@ -307,25 +308,21 @@ impl SettingsWindow {
             return;
         };
         let s = self.scale;
-        let dark = theme.tint_color[0] < 0.45;
+        let dark = is_dark_luma(theme.tint_color);
         let fg = if dark {
             [0.96, 0.98, 1.0, alpha]
         } else {
-            [0.08, 0.10, 0.14, alpha]
+            [0.10, 0.11, 0.15, alpha]
         };
-        let sub = [fg[0], fg[1], fg[2], 0.65 * alpha];
-        let accent = [
-            theme.accent_color[0],
-            theme.accent_color[1],
-            theme.accent_color[2],
-            0.88 * alpha,
-        ];
+        let sub = [fg[0], fg[1], fg[2], 0.62 * alpha];
+        let accent = [0.04, 0.48, 1.00, 0.94 * alpha];
 
         let mut cmds = Vec::new();
         self.push_sidebar_chrome(i18n, s, alpha, dark, fg, sub, accent, &mut cmds);
         self.hits.clear();
         let palette = ThemePalette {
             s,
+            dark,
             fg,
             sub,
             accent,
@@ -358,14 +355,19 @@ impl SettingsWindow {
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
         let side_fill = if dark {
-            [0.04, 0.05, 0.09, 0.28 * alpha]
+            [0.04, 0.05, 0.09, 0.26 * alpha]
         } else {
-            [0.86, 0.89, 0.95, 0.34 * alpha]
+            [0.88, 0.91, 0.96, 0.36 * alpha]
+        };
+        let content_fill = if dark {
+            [0.11, 0.12, 0.16, 0.84 * alpha]
+        } else {
+            [0.965, 0.970, 0.985, 0.94 * alpha]
         };
         let divider_col = if dark {
             [1.0, 1.0, 1.0, 0.10 * alpha]
         } else {
-            [0.0, 0.0, 0.0, 0.08 * alpha]
+            [0.0, 0.0, 0.0, 0.09 * alpha]
         };
         cmds.extend([
             OverlayDrawCmd::RoundedPill {
@@ -377,14 +379,54 @@ impl SettingsWindow {
                 fill: side_fill,
                 border: [0.0; 4],
             },
+            OverlayDrawCmd::RoundedPill {
+                x: 205.0 * s,
+                y: 2.0 * s,
+                w: (WIN_W - 207.0) * s,
+                h: (WIN_H - 4.0) * s,
+                radius: 14.0 * s,
+                fill: content_fill,
+                border: [0.0; 4],
+            },
             OverlayDrawCmd::Line {
                 x1: 204.0 * s,
-                y1: 12.0 * s,
+                y1: 2.0 * s,
                 x2: 204.0 * s,
-                y2: (WIN_H - 12.0) * s,
+                y2: (WIN_H - 2.0) * s,
                 width: 1.0,
                 color: divider_col,
             },
+            OverlayDrawCmd::Line {
+                x1: 18.0 * s,
+                y1: 158.0 * s,
+                x2: 188.0 * s,
+                y2: 158.0 * s,
+                width: 1.0,
+                color: divider_col,
+            },
+            OverlayDrawCmd::RoundedPill {
+                x: 14.0 * s,
+                y: self.tab_pill_y.value * s,
+                w: 176.0 * s,
+                h: 36.0 * s,
+                radius: 9.0 * s,
+                fill: [0.04, 0.48, 1.00, 0.94 * alpha],
+                border: [1.0, 1.0, 1.0, 0.22 * alpha],
+            },
+        ]);
+        self.push_sidebar_tabs(i18n, s, alpha, fg, sub, cmds);
+    }
+
+    fn push_sidebar_tabs(
+        &self,
+        i18n: &I18nService,
+        s: f32,
+        alpha: f32,
+        fg: [f32; 4],
+        sub: [f32; 4],
+        cmds: &mut Vec<OverlayDrawCmd>,
+    ) {
+        cmds.extend([
             OverlayDrawCmd::Text {
                 text: i18n.text("settings-title"),
                 x: 84.0 * s,
@@ -396,14 +438,16 @@ impl SettingsWindow {
                 bold: true,
                 align: OverlayTextAlign::Left,
             },
-            OverlayDrawCmd::RoundedPill {
-                x: 14.0 * s,
-                y: self.tab_pill_y.value * s,
-                w: 176.0 * s,
-                h: 36.0 * s,
-                radius: 9.0 * s,
-                fill: [1.0, 1.0, 1.0, 0.13 * alpha],
-                border: [0.0; 4],
+            OverlayDrawCmd::Text {
+                text: "‹   ›".to_owned(),
+                x: 214.0 * s,
+                y: 16.0 * s,
+                w: 36.0 * s,
+                h: 24.0 * s,
+                color: sub,
+                size_px: 15.0 * s,
+                bold: false,
+                align: OverlayTextAlign::Left,
             },
         ]);
         push_traffic_lights(s, alpha, self.lights_hovered, cmds);
@@ -417,17 +461,22 @@ impl SettingsWindow {
         for (i, key) in tab_keys.iter().enumerate() {
             let y = 72.0 + i as f32 * 44.0;
             push_sidebar_badge(24.0, y + 7.0, s, i, alpha, cmds);
+            let active = self.active_tab == i;
             cmds.push(OverlayDrawCmd::Text {
                 text: i18n.text(key),
                 x: 54.0 * s,
                 y: y * s,
                 w: 130.0 * s,
                 h: 36.0 * s,
-                color: fg,
+                color: if active { [1.0, 1.0, 1.0, alpha] } else { fg },
                 size_px: 13.0 * s,
-                bold: self.active_tab == i,
+                bold: active,
                 align: OverlayTextAlign::Left,
             });
         }
     }
+}
+
+fn is_dark_luma(tint: [f32; 4]) -> bool {
+    0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
 }

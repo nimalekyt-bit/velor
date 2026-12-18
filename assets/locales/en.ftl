@@ -128,5 +128,21 @@ menu-hide-desktop-icons = Hide Desktop Icons
 settings-uniform-icons = Uniform macOS icon shape (Squircle)
 settings-all-monitor-windows = Show windows from all monitors
 settings-export-diagnostics = Export Diagnostics (.zip)
+settings-glow-effect = Icon Glow Effect
+glow-auto = Auto
+glow-bloom = Bloom
+glow-flow = Flow
+glow-neon = Neon
+glow-prism = Prism
+glow-off = Off
+settings-glow-color = Glow Color
+glow-color-theme = Theme
+glow-color-icon = Icon Auto
+glow-color-custom = Custom
+settings-glow-intensity = Glow Intensity
+settings-glow-idle-flow = Ambient Idle Shimmer
+settings-window-previews = Window previews on hover
+settings-topbar-transparent = Transparent borderless menu bar
+
 
 

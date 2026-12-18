@@ -221,27 +221,27 @@ pub fn push_top_bar_header(
     }
     let app_w = (active_app.chars().take(18).count() as f32 * 7.6 + 18.0).clamp(64.0, 155.0);
     push_velor_logo(22.0 * s, sh * 0.5, s, fg, cmds);
-    cmds.extend([
-        OverlayDrawCmd::Text {
-            text: active_app.to_owned(),
-            x: 42.0 * s,
-            y: 0.0,
-            w: app_w * s,
-            h: sh,
-            color: fg,
-            size_px: 12.6 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Line {
+    cmds.push(OverlayDrawCmd::Text {
+        text: active_app.to_owned(),
+        x: 42.0 * s,
+        y: 0.0,
+        w: app_w * s,
+        h: sh,
+        color: fg,
+        size_px: 12.6 * s,
+        bold: true,
+        align: OverlayTextAlign::Left,
+    });
+    if rim[3] > 0.001 {
+        cmds.push(OverlayDrawCmd::Line {
             x1: 0.0,
             y1: sh - 0.5,
             x2: sw,
             y2: sh - 0.5,
             width: 1.0,
             color: [rim[0], rim[1], rim[2], (rim[3] * 0.45).clamp(0.08, 0.32)],
-        },
-    ]);
+        });
+    }
     for &(x1, x2, txt) in menu_labels {
         cmds.push(OverlayDrawCmd::Text {
             text: txt.to_owned(),

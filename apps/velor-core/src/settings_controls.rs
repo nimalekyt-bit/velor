@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use config::schema::AnimationPreset;
+use config::schema::{AnimationPreset, GlowColorMode, GlowEffect};
 use core_types::{DockPosition, LayoutMode};
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
@@ -18,8 +18,15 @@ pub enum ControlAction {
     SetLayout(LayoutMode),
     SetPosition(DockPosition),
     SetPreset(AnimationPreset),
+    SetGlowEffect(GlowEffect),
+    SetGlowColorMode(GlowColorMode),
+    SetGlowCustomColor([f32; 3]),
+    SliderGlowIntensity,
+    ToggleGlowIdleFlow,
     ToggleReplaceTaskbar,
     ToggleSmartAutoHide,
+    ToggleWindowPreviews,
+    ToggleTopBarTransparent,
     ToggleScreenshotFriendly,
     ToggleUniformIcons,
     ToggleGameGuard,
@@ -42,6 +49,7 @@ pub struct ControlRegion {
 #[derive(Clone, Copy)]
 pub struct ThemePalette<'a> {
     pub s: f32,
+    pub dark: bool,
     pub fg: [f32; 4],
     pub sub: [f32; 4],
     pub accent: [f32; 4],
@@ -64,28 +72,48 @@ pub fn push_heading(text: String, y: f32, p: ThemePalette<'_>, cmds: &mut Vec<Ov
     });
 }
 
+fn card_surface(p: ThemePalette<'_>) -> ([f32; 4], [f32; 4]) {
+    if p.dark {
+        (
+            [1.0, 1.0, 1.0, 0.065 * p.alpha],
+            [1.0, 1.0, 1.0, 0.10 * p.alpha],
+        )
+    } else {
+        (
+            [1.0, 1.0, 1.0, 0.86 * p.alpha],
+            [0.0, 0.0, 0.0, 0.08 * p.alpha],
+        )
+    }
+}
+
 pub fn push_grouped_card(y: f32, h: f32, p: ThemePalette<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let s = p.s;
+    let (fill, border) = card_surface(p);
     cmds.push(OverlayDrawCmd::RoundedPill {
         x: CONTENT_X * s,
         y: y * s,
         w: CONTENT_W * s,
         h: h * s,
         radius: 12.0 * s,
-        fill: [1.0, 1.0, 1.0, 0.055 * p.alpha],
-        border: [1.0, 1.0, 1.0, 0.09 * p.alpha],
+        fill,
+        border,
     });
 }
 
 pub fn push_row_divider(y: f32, p: ThemePalette<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let s = p.s;
+    let color = if p.dark {
+        [1.0, 1.0, 1.0, 0.075 * p.alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.075 * p.alpha]
+    };
     cmds.push(OverlayDrawCmd::Line {
         x1: (CONTENT_X + 14.0) * s,
         y1: y * s,
         x2: (CONTENT_X + CONTENT_W - 14.0) * s,
         y2: y * s,
         width: 1.0,
-        color: [1.0, 1.0, 1.0, 0.065 * p.alpha],
+        color,
     });
 }
 
@@ -112,27 +140,29 @@ pub fn push_group_toggle(
         bold: false,
         align: OverlayTextAlign::Left,
     });
-    let sw_x = CONTENT_X + CONTENT_W - 52.0;
-    let sw_y = y + (row_h - 20.0) * 0.5;
+    let sw_x = CONTENT_X + CONTENT_W - 54.0;
+    let sw_y = y + (row_h - 21.0) * 0.5;
     let track = if on {
-        [0.20, 0.78, 0.44, p.alpha]
-    } else {
+        [0.04, 0.48, 1.00, p.alpha]
+    } else if p.dark {
         [1.0, 1.0, 1.0, 0.18 * p.alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.14 * p.alpha]
     };
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: sw_x * s,
             y: sw_y * s,
-            w: 36.0 * s,
-            h: 20.0 * s,
-            radius: 10.0 * s,
+            w: 38.0 * s,
+            h: 21.0 * s,
+            radius: 10.5 * s,
             fill: track,
             border: [0.0; 4],
         },
         OverlayDrawCmd::Circle {
-            cx: (if on { sw_x + 26.0 } else { sw_x + 10.0 }) * s,
-            cy: (sw_y + 10.0) * s,
-            r: 8.0 * s,
+            cx: (if on { sw_x + 27.5 } else { sw_x + 10.5 }) * s,
+            cy: (sw_y + 10.5) * s,
+            r: 8.5 * s,
             fill: [1.0, 1.0, 1.0, p.alpha],
         },
     ]);
@@ -184,36 +214,45 @@ pub fn push_slider(
             align: OverlayTextAlign::Right,
         },
     ]);
-    let fill_w = (tw * ratio).max(6.0);
+    let fill_w = (tw * ratio).max(9.0);
+    let track_col = if p.dark {
+        [1.0, 1.0, 1.0, 0.16 * p.alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.11 * p.alpha]
+    };
+    let thumb_cx = (tx + fill_w).clamp(tx + 9.0, tx + tw - 9.0);
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: tx * s,
-            y: (y + 27.0) * s,
+            y: (y + 26.0) * s,
             w: tw * s,
-            h: 4.0 * s,
-            radius: 2.0 * s,
-            fill: [1.0, 1.0, 1.0, 0.15 * p.alpha],
+            h: 4.5 * s,
+            radius: 2.25 * s,
+            fill: track_col,
             border: [0.0; 4],
         },
         OverlayDrawCmd::RoundedPill {
             x: tx * s,
-            y: (y + 27.0) * s,
+            y: (y + 26.0) * s,
             w: fill_w * s,
-            h: 4.0 * s,
-            radius: 2.0 * s,
-            fill: p.accent,
+            h: 4.5 * s,
+            radius: 2.25 * s,
+            fill: [0.04, 0.48, 1.00, p.alpha],
             border: [0.0; 4],
         },
-        OverlayDrawCmd::Circle {
-            cx: (tx + fill_w) * s,
-            cy: (y + 29.0) * s,
-            r: 7.0 * s,
+        OverlayDrawCmd::RoundedPill {
+            x: (thumb_cx - 9.0) * s,
+            y: (y + 22.0) * s,
+            w: 18.0 * s,
+            h: 12.5 * s,
+            radius: 6.25 * s,
             fill: [1.0, 1.0, 1.0, p.alpha],
+            border: [0.0, 0.0, 0.0, 0.16 * p.alpha],
         },
     ]);
     hits.push(ControlRegion {
         x: tx,
-        y: y + 14.0,
+        y: y + 12.0,
         w: tw,
         h: 30.0,
         action,
@@ -234,14 +273,26 @@ pub fn push_segmented<T: Clone, F, M>(
 {
     let s = p.s;
     let cell_w = CONTENT_W / items.len().max(1) as f32;
+    let (bg, bg_b) = card_surface(p);
+    let (act_bg, act_b) = if p.dark {
+        (
+            [1.0, 1.0, 1.0, 0.17 * p.alpha],
+            [1.0, 1.0, 1.0, 0.14 * p.alpha],
+        )
+    } else {
+        (
+            [1.0, 1.0, 1.0, 0.96 * p.alpha],
+            [0.0, 0.0, 0.0, 0.10 * p.alpha],
+        )
+    };
     cmds.push(OverlayDrawCmd::RoundedPill {
         x: CONTENT_X * s,
         y: y * s,
         w: CONTENT_W * s,
-        h: 34.0 * s,
+        h: 33.0 * s,
         radius: 9.5 * s,
-        fill: [1.0, 1.0, 1.0, 0.06 * p.alpha],
-        border: [1.0, 1.0, 1.0, 0.09 * p.alpha],
+        fill: bg,
+        border: bg_b,
     });
     for (i, (label, val)) in items.iter().enumerate() {
         let cx = CONTENT_X + i as f32 * cell_w;
@@ -251,10 +302,10 @@ pub fn push_segmented<T: Clone, F, M>(
                 x: (cx + 2.5) * s,
                 y: (y + 2.5) * s,
                 w: (cell_w - 5.0) * s,
-                h: 29.0 * s,
+                h: 28.0 * s,
                 radius: 7.0 * s,
-                fill: [1.0, 1.0, 1.0, 0.16 * p.alpha],
-                border: [1.0, 1.0, 1.0, 0.12 * p.alpha],
+                fill: act_bg,
+                border: act_b,
             });
         }
         cmds.push(OverlayDrawCmd::Text {
@@ -262,9 +313,9 @@ pub fn push_segmented<T: Clone, F, M>(
             x: cx * s,
             y: y * s,
             w: cell_w * s,
-            h: 34.0 * s,
+            h: 33.0 * s,
             color: p.fg,
-            size_px: 12.0 * s,
+            size_px: 11.8 * s,
             bold: active,
             align: OverlayTextAlign::Center,
         });
@@ -272,7 +323,7 @@ pub fn push_segmented<T: Clone, F, M>(
             x: cx,
             y,
             w: cell_w,
-            h: 34.0,
+            h: 33.0,
             action: map_action(val.clone()),
         });
     }
@@ -290,6 +341,7 @@ pub fn push_half_action_button(
     hits: &mut Vec<ControlRegion>,
 ) {
     let s = p.s;
+    let (fill, border) = card_surface(p);
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: x * s,
@@ -297,8 +349,8 @@ pub fn push_half_action_button(
             w: w * s,
             h: 38.0 * s,
             radius: 10.0 * s,
-            fill: [1.0, 1.0, 1.0, 0.085 * p.alpha],
-            border: [1.0, 1.0, 1.0, 0.12 * p.alpha],
+            fill,
+            border,
         },
         OverlayDrawCmd::Text {
             text: label,
@@ -382,6 +434,10 @@ pub fn push_theme_preview_card(
     });
 }
 
+fn with_a(c: [f32; 4], a: f32) -> [f32; 4] {
+    [c[0], c[1], c[2], a]
+}
+
 fn push_mini_desktop_chrome(
     x: f32,
     y: f32,
@@ -393,24 +449,12 @@ fn push_mini_desktop_chrome(
 ) {
     let s = p.s;
     let luma = 0.2126 * t.tint_color[0] + 0.7152 * t.tint_color[1] + 0.0722 * t.tint_color[2];
-    let light_ui = luma >= 0.46;
-    let win_bg = if light_ui {
+    let win_bg = if luma >= 0.46 {
         [0.95, 0.96, 0.99, 0.88 * p.alpha]
     } else {
         [0.10, 0.12, 0.17, 0.88 * p.alpha]
     };
-    let bar_bg = [
-        t.tint_color[0],
-        t.tint_color[1],
-        t.tint_color[2],
-        0.72 * p.alpha,
-    ];
-    let rim_border = [
-        t.rim_color[0],
-        t.rim_color[1],
-        t.rim_color[2],
-        0.45 * p.alpha,
-    ];
+    let rim_border = with_a(t.rim_color, 0.45 * p.alpha);
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: (x + 2.0) * s,
@@ -418,7 +462,7 @@ fn push_mini_desktop_chrome(
             w: (w - 4.0) * s,
             h: 6.5 * s,
             radius: 3.0 * s,
-            fill: bar_bg,
+            fill: with_a(t.tint_color, 0.72 * p.alpha),
             border: rim_border,
         },
         OverlayDrawCmd::RoundedPill {
@@ -436,18 +480,8 @@ fn push_mini_desktop_chrome(
             w: 64.0 * s,
             h: 7.0 * s,
             radius: 3.5 * s,
-            fill: [
-                t.tint_color[0],
-                t.tint_color[1],
-                t.tint_color[2],
-                0.78 * p.alpha,
-            ],
-            border: [
-                t.rim_color[0],
-                t.rim_color[1],
-                t.rim_color[2],
-                0.45 * p.alpha,
-            ],
+            fill: with_a(t.tint_color, 0.78 * p.alpha),
+            border: rim_border,
         },
     ]);
     for (idx, col) in [

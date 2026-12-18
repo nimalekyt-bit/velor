@@ -129,5 +129,21 @@ menu-hide-desktop-icons = Скрыть значки рабочего стола
 settings-uniform-icons = Единая форма иконок macOS (Squircle)
 settings-all-monitor-windows = Показывать окна всех мониторов
 settings-export-diagnostics = Экспорт диагностики (.zip)
+settings-glow-effect = Эффект свечения иконок
+glow-auto = Авто
+glow-bloom = Мягкое
+glow-flow = Перелив
+glow-neon = Неон
+glow-prism = Призма
+glow-off = Выкл
+settings-glow-color = Цвет свечения
+glow-color-theme = По стилю
+glow-color-icon = Цвет иконки
+glow-color-custom = Свой цвет
+settings-glow-intensity = Интенсивность свечения
+settings-glow-idle-flow = Плавный перелив в покое
+settings-window-previews = Предпросмотр окон при наведении
+settings-topbar-transparent = Прозрачная верхняя панель без рамок
+
 
 

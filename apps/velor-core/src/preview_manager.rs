@@ -39,6 +39,7 @@ impl PreviewManager {
         rctx: &mut RenderContext,
     ) -> bool {
         let blocked = smoke_test
+            || !guard.config.window_previews_enabled
             || guard.dragging_index.is_some()
             || guard.external_drag_active
             || guard.hidden_by_user

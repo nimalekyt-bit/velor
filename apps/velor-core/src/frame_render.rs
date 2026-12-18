@@ -10,6 +10,10 @@ use render_engine::{
 };
 use win_platform::icons::extract_app_icon_styled;
 
+use crate::glow_style::{
+    ResolvedIconGlow, build_app_indicator, build_dock_dividers, compute_dock_hide_motion,
+    icon_hide_wave_offset, resolve_icon_glow,
+};
 use crate::state::VelorAppState;
 
 pub struct RenderContext {
@@ -70,17 +74,25 @@ pub fn render_single_frame(
         rctx.icon_cache.clear();
     }
     let scale = mon.scale_factor().factor();
-    let slide = compute_slide_px(cur_frame, scale, guard);
+    let island = main_dock_island(cur_frame, guard.config.layout);
+    let vis = guard.hide_spring.value;
+    let (slide, capsule_scale_k, dim_alpha) =
+        compute_dock_hide_motion(vis, island, guard.config.position, scale);
     let (draw_icons, indicators, hovered_tip) =
         collect_draw_items(cur_frame, theme, scale, slide, guard, rctx);
     let srv_items: Vec<IconDrawItem<'_>> = draw_icons
         .iter()
-        .filter_map(|(k, pos, size, hl, op)| {
-            rctx.icon_cache.get(k).map(|srv| IconDrawItem {
-                rect_pos: *pos,
-                rect_size: *size,
-                highlight: *hl,
-                opacity: *op,
+        .filter_map(|item| {
+            rctx.icon_cache.get(&item.key).map(|srv| IconDrawItem {
+                rect_pos: item.pos,
+                rect_size: item.size,
+                highlight: item.highlight,
+                opacity: item.opacity,
+                glow_color: item.glow_color,
+                glow_color2: item.glow_color2,
+                glow_mode: item.glow_mode,
+                phase_offset: item.phase_offset,
+                active_energy: item.active_energy,
                 srv,
             })
         })
@@ -93,6 +105,8 @@ pub fn render_single_frame(
         theme,
         scale,
         slide,
+        capsule_scale_k,
+        dim_alpha,
         sw,
         sh,
         time_sec,
@@ -134,22 +148,19 @@ pub fn render_single_frame(
     guard.gpu_frame_ms = dt * 1000.0;
 }
 
-fn compute_slide_px(cur_frame: &LayoutFrame, scale: f32, guard: &VelorAppState) -> [f32; 2] {
-    let t = (1.0 - guard.hide_spring.value.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-    if t <= 0.001 {
-        return [0.0, 0.0];
-    }
-    let _ = cur_frame;
-    let dist = t * 24.0 * scale;
-    match guard.config.position {
-        DockPosition::Bottom => [0.0, dist],
-        DockPosition::Top => [0.0, -dist],
-        DockPosition::Left => [-dist, 0.0],
-        DockPosition::Right => [dist, 0.0],
-    }
+struct PreparedIconDraw {
+    key: String,
+    pos: [f32; 2],
+    size: [f32; 2],
+    highlight: f32,
+    opacity: f32,
+    glow_color: [f32; 4],
+    glow_color2: [f32; 4],
+    glow_mode: f32,
+    phase_offset: f32,
+    active_energy: f32,
 }
 
-type DrawIconTuple = (String, [f32; 2], [f32; 2], f32, f32);
 type TooltipAnchor = Option<(String, [f32; 2])>;
 
 fn compute_icon_geometry(
@@ -194,6 +205,116 @@ fn compute_icon_geometry(
     (x_dip, y_dip, sz_dip, smooth_axis)
 }
 
+fn make_dragged_item(
+    app: &core_types::AppItem,
+    idx: usize,
+    cur_frame: &LayoutFrame,
+    scale: f32,
+    guard: &VelorAppState,
+    glow: ResolvedIconGlow,
+) -> Option<PreparedIconDraw> {
+    let (dx, dy) = guard.drag_cursor_dip?;
+    let sb = cur_frame.surface_bounds;
+    let drag_sz = cur_frame.effective_icon_size * 1.24;
+    Some(PreparedIconDraw {
+        key: app.exe_path.clone(),
+        pos: [
+            (dx - drag_sz * 0.5 - sb.x) * scale,
+            (dy - drag_sz * 0.5 - 12.0 - sb.y) * scale,
+        ],
+        size: [drag_sz * scale, drag_sz * scale],
+        highlight: 0.95,
+        opacity: guard.drag_poof_alpha,
+        glow_color: glow.color1,
+        glow_color2: glow.color2,
+        glow_mode: glow.mode,
+        phase_offset: idx as f32 * 0.65,
+        active_energy: 1.0,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_item_draw_and_ind(
+    idx: usize,
+    item: &physics::layout::LayoutItemRect,
+    app: &core_types::AppItem,
+    cur_frame: &LayoutFrame,
+    island: DipRect,
+    theme: &ThemeConfig,
+    scale: f32,
+    slide: [f32; 2],
+    guard: &VelorAppState,
+    glow: ResolvedIconGlow,
+    draw_icons: &mut Vec<PreparedIconDraw>,
+    indicators: &mut Vec<IndicatorDrawItem>,
+    hovered_tip: &mut TooltipAnchor,
+) {
+    let (sb, base) = (cur_frame.surface_bounds, cur_frame.effective_icon_size);
+    let (x_dip, y_dip, sz_dip, smooth_axis) =
+        compute_icon_geometry(idx, item.rect, item.scale, base, island, guard);
+    let wave = icon_hide_wave_offset(
+        guard.hide_spring.value,
+        idx,
+        cur_frame.items.len(),
+        guard.config.position,
+        scale,
+    );
+    let (px, py) = (
+        (x_dip - sb.x) * scale + slide[0] + wave[0],
+        (y_dip - sb.y) * scale + slide[1] + wave[1],
+    );
+    let active_energy = if guard.hovered_index == Some(idx) {
+        1.0
+    } else if app.state == WindowState::Focused {
+        0.72
+    } else if app.window_count > 0 {
+        0.38
+    } else {
+        0.0
+    };
+    let hl = guard
+        .icon_glows
+        .get(idx)
+        .map_or((sz_dip / base - 1.0).max(0.0), |s| s.value);
+    draw_icons.push(PreparedIconDraw {
+        key: app.exe_path.clone(),
+        pos: [px, py],
+        size: [sz_dip * scale, sz_dip * scale],
+        highlight: hl,
+        opacity: 1.0,
+        glow_color: glow.color1,
+        glow_color2: glow.color2,
+        glow_mode: glow.mode,
+        phase_offset: idx as f32 * 0.65,
+        active_energy,
+    });
+    if guard.hovered_index == Some(idx)
+        && guard.dragging_index.is_none()
+        && !guard.external_drag_active
+    {
+        *hovered_tip = Some((app.title.clone(), [px + sz_dip * scale * 0.5, py]));
+    }
+    if app.window_count > 0 {
+        let ind_col = if glow.mode > 0.5 {
+            [glow.color1[0], glow.color1[1], glow.color1[2], 1.0]
+        } else {
+            theme.accent_color
+        };
+        let mut ind = build_app_indicator(
+            app,
+            guard.config.position,
+            island,
+            sb,
+            smooth_axis,
+            scale,
+            ind_col,
+        );
+        ind.rect_pos[0] += slide[0] + wave[0];
+        ind.rect_pos[1] += slide[1] + wave[1];
+        indicators.push(ind);
+    }
+}
+
 fn collect_draw_items(
     cur_frame: &LayoutFrame,
     theme: &ThemeConfig,
@@ -201,69 +322,44 @@ fn collect_draw_items(
     slide: [f32; 2],
     guard: &VelorAppState,
     rctx: &mut RenderContext,
-) -> (Vec<DrawIconTuple>, Vec<IndicatorDrawItem>, TooltipAnchor) {
+) -> (Vec<PreparedIconDraw>, Vec<IndicatorDrawItem>, TooltipAnchor) {
     let mut draw_icons = Vec::with_capacity(cur_frame.items.len());
     let mut indicators = Vec::with_capacity(cur_frame.items.len() + 1);
-    let mut dragged_icon: Option<DrawIconTuple> = None;
+    let mut dragged_icon: Option<PreparedIconDraw> = None;
     let mut hovered_tip: TooltipAnchor = None;
     let island = main_dock_island(cur_frame, guard.config.layout);
-    let sb = cur_frame.surface_bounds;
-    let base = cur_frame.effective_icon_size;
 
     for (idx, item) in cur_frame.items.iter().enumerate() {
         let Some(app) = guard.apps.get(idx) else {
             continue;
         };
         ensure_icon_uploaded(&app.exe_path, guard.config.uniform_macos_icons, rctx);
-        let (x_dip, y_dip, sz_dip, smooth_axis) =
-            compute_icon_geometry(idx, item.rect, item.scale, base, island, guard);
+        let glow = resolve_icon_glow(
+            &guard.config,
+            theme,
+            rctx.icon_cache.dominant_color(&app.exe_path),
+        );
         if guard.dragging_index == Some(idx)
-            && let Some((dx, dy)) = guard.drag_cursor_dip
+            && let Some(d) = make_dragged_item(app, idx, cur_frame, scale, guard, glow)
         {
-            let drag_sz = base * 1.24;
-            dragged_icon = Some((
-                app.exe_path.clone(),
-                [
-                    (dx - drag_sz * 0.5 - sb.x) * scale,
-                    (dy - drag_sz * 0.5 - 12.0 - sb.y) * scale,
-                ],
-                [drag_sz * scale, drag_sz * scale],
-                0.65,
-                guard.drag_poof_alpha,
-            ));
+            dragged_icon = Some(d);
             continue;
         }
-        let (px, py) = (
-            (x_dip - sb.x) * scale + slide[0],
-            (y_dip - sb.y) * scale + slide[1],
+        push_item_draw_and_ind(
+            idx,
+            item,
+            app,
+            cur_frame,
+            island,
+            theme,
+            scale,
+            slide,
+            guard,
+            glow,
+            &mut draw_icons,
+            &mut indicators,
+            &mut hovered_tip,
         );
-        draw_icons.push((
-            app.exe_path.clone(),
-            [px, py],
-            [sz_dip * scale, sz_dip * scale],
-            (sz_dip / base - 1.0).max(0.0),
-            1.0,
-        ));
-        if guard.hovered_index == Some(idx)
-            && guard.dragging_index.is_none()
-            && !guard.external_drag_active
-        {
-            hovered_tip = Some((app.title.clone(), [px + sz_dip * scale * 0.5, py]));
-        }
-        if app.window_count > 0 {
-            let mut ind = build_app_indicator(
-                app,
-                guard.config.position,
-                island,
-                sb,
-                smooth_axis,
-                scale,
-                theme.accent_color,
-            );
-            ind.rect_pos[0] += slide[0];
-            ind.rect_pos[1] += slide[1];
-            indicators.push(ind);
-        }
     }
     for mut div in build_dock_dividers(guard, cur_frame, island, scale) {
         div.rect_pos[0] += slide[0];
@@ -290,138 +386,14 @@ fn ensure_icon_uploaded(exe_path: &str, uniform_squircle: bool, rctx: &mut Rende
     }
 }
 
-fn build_app_indicator(
-    app: &core_types::AppItem,
-    pos: DockPosition,
-    island: DipRect,
-    sb: DipRect,
-    smooth_axis: f32,
-    scale: f32,
-    accent: [f32; 4],
-) -> IndicatorDrawItem {
-    let focused = app.state == WindowState::Focused;
-    let len = if focused {
-        13.0
-    } else if app.window_count > 1 {
-        8.5
-    } else {
-        4.2
-    } * scale;
-    let thick = 3.2 * scale;
-    let rel_axis = (smooth_axis
-        - if matches!(pos, DockPosition::Bottom | DockPosition::Top) {
-            sb.x
-        } else {
-            sb.y
-        })
-        * scale;
-    let (rect_pos, rect_size) = match pos {
-        DockPosition::Bottom => (
-            [
-                rel_axis - len * 0.5,
-                (island.y + island.height - 9.2 - sb.y) * scale,
-            ],
-            [len, thick],
-        ),
-        DockPosition::Top => (
-            [rel_axis - len * 0.5, (island.y + 5.0 - sb.y) * scale],
-            [len, thick],
-        ),
-        DockPosition::Left => (
-            [(island.x + 5.0 - sb.x) * scale, rel_axis - len * 0.5],
-            [thick, len],
-        ),
-        DockPosition::Right => (
-            [
-                (island.x + island.width - 8.5 - sb.x) * scale,
-                rel_axis - len * 0.5,
-            ],
-            [thick, len],
-        ),
-    };
-    let color = if focused {
-        accent
-    } else {
-        [0.88, 0.92, 0.98, 0.72]
-    };
-    IndicatorDrawItem {
-        rect_pos,
-        rect_size,
-        color,
-    }
-}
-
-fn divider_at(
-    slot: usize,
-    guard: &VelorAppState,
-    frame: &LayoutFrame,
-    island: DipRect,
-    scale: f32,
-) -> Option<IndicatorDrawItem> {
-    if slot == 0 || slot >= guard.apps.len() {
-        return None;
-    }
-    let c_prev = guard.icon_x_offsets.get(slot - 1)?.value;
-    let c_next = guard.icon_x_offsets.get(slot)?.value;
-    let mid = (c_prev + c_next) * 0.5;
-    let sb = frame.surface_bounds;
-    let (rect_pos, rect_size) = match guard.config.position {
-        DockPosition::Bottom | DockPosition::Top => (
-            [
-                (mid - sb.x) * scale - 0.75 * scale,
-                (island.y + (island.height - 26.0) * 0.5 - sb.y) * scale,
-            ],
-            [1.5 * scale, 26.0 * scale],
-        ),
-        DockPosition::Left | DockPosition::Right => (
-            [
-                (island.x + (island.width - 26.0) * 0.5 - sb.x) * scale,
-                (mid - sb.y) * scale - 0.75 * scale,
-            ],
-            [26.0 * scale, 1.5 * scale],
-        ),
-    };
-    Some(IndicatorDrawItem {
-        rect_pos,
-        rect_size,
-        color: [0.85, 0.90, 1.0, 0.24],
-    })
-}
-
-fn build_dock_dividers(
-    guard: &VelorAppState,
-    frame: &LayoutFrame,
-    island: DipRect,
-    scale: f32,
-) -> Vec<IndicatorDrawItem> {
-    let mut list = Vec::new();
-    let has_bin = guard
-        .apps
-        .last()
-        .is_some_and(|a| a.id == "velor:recycle_bin");
-    let bin_idx = guard.apps.len().saturating_sub(1);
-    let p = guard.pinned_count;
-    if p > 0
-        && (!has_bin || p < bin_idx)
-        && let Some(d) = divider_at(p, guard, frame, island, scale)
-    {
-        list.push(d);
-    }
-    if has_bin
-        && bin_idx > 0
-        && let Some(d) = divider_at(bin_idx, guard, frame, island, scale)
-    {
-        list.push(d);
-    }
-    list
-}
-
 #[allow(clippy::too_many_arguments)]
 fn build_uniforms(
     cur_frame: &LayoutFrame,
     theme: &ThemeConfig,
     scale: f32,
     slide: [f32; 2],
+    capsule_scale_k: f32,
+    dim_alpha: f32,
     sw: u32,
     sh: u32,
     time_sec: f32,
@@ -441,25 +413,35 @@ fn build_uniforms(
         island.height
     };
     let panel_half_size = if horizontal {
-        [(smooth_span * scale) * 0.5, (island.height * scale) * 0.5]
+        [
+            (smooth_span * scale) * 0.5 * capsule_scale_k,
+            (island.height * scale) * 0.5 * capsule_scale_k,
+        ]
     } else {
-        [(island.width * scale) * 0.5, (smooth_span * scale) * 0.5]
+        [
+            (island.width * scale) * 0.5 * capsule_scale_k,
+            (smooth_span * scale) * 0.5 * capsule_scale_k,
+        ]
     };
     let rel_cx = (island.x + island.width * 0.5 - cur_frame.surface_bounds.x) * scale + slide[0];
     let rel_cy = (island.y + island.height * 0.5 - cur_frame.surface_bounds.y) * scale + slide[1];
+    let presence = guard.hover_presence.value.clamp(0.0, 1.0);
+    let leave_melt = (1.0 - presence) * 180.0 * scale;
+    let cursor_pos = if guard.cursor_tracker_init {
+        [
+            (guard.cursor_smooth_x.value - cur_frame.surface_bounds.x) * scale + slide[0],
+            (guard.cursor_smooth_y.value - cur_frame.surface_bounds.y) * scale
+                + slide[1]
+                + leave_melt,
+        ]
+    } else {
+        [rel_cx, rel_cy + 180.0 * scale]
+    };
     MaterialUniforms {
         surface_size: [sw as f32, sh as f32],
         panel_center: [rel_cx, rel_cy],
         panel_half_size,
-        cursor_pos: guard
-            .cursor_local_dip
-            .map(|(cx, cy)| {
-                [
-                    (cx - cur_frame.surface_bounds.x) * scale,
-                    (cy - cur_frame.surface_bounds.y) * scale,
-                ]
-            })
-            .unwrap_or([rel_cx, rel_cy]),
+        cursor_pos,
         tint_color: theme.tint_color,
         rim_color: theme.rim_color,
         accent_color: theme.accent_color,
@@ -473,7 +455,7 @@ fn build_uniforms(
         } else {
             -1.0
         },
-        dim_factor: guard.hide_spring.value.clamp(0.0, 1.0),
+        dim_factor: dim_alpha,
         time_sec,
     }
 }

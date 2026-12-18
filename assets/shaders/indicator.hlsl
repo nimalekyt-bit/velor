@@ -34,7 +34,7 @@ float4 ps_main(VSOut i) : SV_TARGET
     float r = min(halfSize.x, halfSize.y);
     float d = sdRoundBox(i.uv, halfSize, r);
     float aa = 1.0 - smoothstep(-0.75, 0.75, d);
-    float glow = exp(-max(d, 0.0) * 0.55) * 0.45;
+    float glow = exp(-max(d, 0.0) * 0.45) * 0.58;
     float a = saturate(max(aa, glow)) * Color.a;
     return float4(Color.rgb * a, a);
 }

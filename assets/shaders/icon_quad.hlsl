@@ -8,6 +8,12 @@ cbuffer QuadUniforms : register(b0)
     float2 RectSize;
     float Opacity;
     float Highlight;
+    float4 GlowColor;
+    float4 GlowColor2;
+    float GlowMode;
+    float TimeSec;
+    float PhaseOffset;
+    float ActiveEnergy;
 };
 
 struct VSOut
@@ -20,12 +26,12 @@ VSOut vs_main(uint vid : SV_VertexID)
 {
     float2 corner = float2((vid == 1 || vid == 2 || vid == 4) ? 1.0 : 0.0,
                            (vid == 2 || vid == 4 || vid == 5) ? 1.0 : 0.0);
-    float2 pad = RectSize * 0.12;
+    float2 pad = RectSize * 0.28;
     float2 px = (RectPos - pad) + corner * (RectSize + pad * 2.0);
     float2 ndc = (px / SurfaceSize) * float2(2.0, -2.0) + float2(-1.0, 1.0);
     VSOut o;
     o.pos = float4(ndc, 0.0, 1.0);
-    o.uv = corner * 1.24 - 0.12;
+    o.uv = corner * 1.56 - 0.28;
     return o;
 }
 
@@ -38,11 +44,26 @@ float4 sample_zero_border(float2 uv)
     return IconTex.Sample(LinearClamp, uv);
 }
 
+float ring_alpha(float2 uv, float r)
+{
+    float d = r * 0.7071;
+    float sum =
+        sample_zero_border(uv + float2( r,  0)).a +
+        sample_zero_border(uv + float2(-r,  0)).a +
+        sample_zero_border(uv + float2( 0,  r)).a +
+        sample_zero_border(uv + float2( 0, -r)).a +
+        sample_zero_border(uv + float2( d,  d)).a +
+        sample_zero_border(uv + float2(-d,  d)).a +
+        sample_zero_border(uv + float2( d, -d)).a +
+        sample_zero_border(uv + float2(-d, -d)).a;
+    return sum * 0.125;
+}
+
 float4 ps_main(VSOut i) : SV_TARGET
 {
     float4 tex = sample_zero_border(i.uv);
 
-    // Smooth 6-tap Gaussian-weighted contact shadow beneath icon silhouette (no edge rim halo).
+    // 6-tap directional contact shadow beneath icon silhouette.
     float s0 = sample_zero_border(i.uv - float2(0.0, 0.045)).a;
     float s1 = sample_zero_border(i.uv - float2(0.022, 0.052)).a;
     float s2 = sample_zero_border(i.uv - float2(-0.022, 0.052)).a;
@@ -50,10 +71,68 @@ float4 ps_main(VSOut i) : SV_TARGET
     float s4 = sample_zero_border(i.uv - float2(0.036, 0.068)).a;
     float s5 = sample_zero_border(i.uv - float2(-0.036, 0.068)).a;
     float shadowMask = s0 * 0.28 + s1 * 0.18 + s2 * 0.18 + s3 * 0.18 + s4 * 0.09 + s5 * 0.09;
-    float shadowAlpha = shadowMask * 0.30 * (1.0 - tex.a);
+    float shadowAlpha = shadowMask * 0.28 * (1.0 - tex.a);
 
-    float boost = 1.0 + saturate(Highlight) * 0.14;
-    float3 rgb = saturate(tex.rgb * boost) * Opacity;
-    float outAlpha = saturate(tex.a + shadowAlpha) * Opacity;
-    return float4(rgb, outAlpha);
+    float hoverE = saturate(Highlight);
+    float3 iconRgb = tex.rgb * (1.0 + hoverE * 0.14);
+    float glowAlpha = 0.0;
+    float3 glowRgb = float3(0.0, 0.0, 0.0);
+
+    if (GlowMode > 0.5 && GlowColor.a > 0.005)
+    {
+        float innerHalo = ring_alpha(i.uv, 0.052);
+        float midBloom = ring_alpha(i.uv, 0.125);
+        float wideBloom = (
+            sample_zero_border(i.uv + float2( 0.14,  0.14)).a +
+            sample_zero_border(i.uv + float2(-0.14,  0.14)).a +
+            sample_zero_border(i.uv + float2( 0.14, -0.14)).a +
+            sample_zero_border(i.uv + float2(-0.14, -0.14)).a
+        ) * 0.25;
+        float outerBloom = midBloom * 0.68 + wideBloom * 0.32;
+
+        float wave = 0.5 + 0.5 * sin(TimeSec * 2.1 - PhaseOffset + (i.uv.x * 2.6 + i.uv.y * 1.8));
+        float breathe = 0.88 + 0.12 * sin(TimeSec * 1.9 - PhaseOffset);
+        float idleFloor = (GlowColor2.a > 0.5 ? 0.30 : 0.06) * (0.40 + 0.60 * ActiveEnergy) * breathe;
+        float energy = saturate(max(idleFloor, hoverE * 1.08 + ActiveEnergy * 0.28)) * GlowColor.a;
+
+        float3 glowCol = GlowColor.rgb;
+        float haloStrength = 0.0;
+        float sheen = 0.0;
+
+        if (GlowMode < 1.5)
+        {
+            glowCol = lerp(GlowColor.rgb, GlowColor2.rgb, 0.25 * wave);
+            haloStrength = outerBloom * 0.72 + innerHalo * 0.26;
+        }
+        else if (GlowMode < 2.5)
+        {
+            glowCol = lerp(GlowColor.rgb, GlowColor2.rgb, wave);
+            haloStrength = outerBloom * 0.68 + innerHalo * 0.42;
+            float scanPos = frac(TimeSec * 0.55 - PhaseOffset * 0.12) * 2.2 - 0.6;
+            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 42.0);
+            sheen = band * hoverE * 0.24 * tex.a;
+        }
+        else if (GlowMode < 3.5)
+        {
+            glowCol = lerp(GlowColor.rgb, GlowColor2.rgb, 0.55 * wave);
+            haloStrength = saturate(innerHalo * 1.45 - tex.a) * 0.95 + outerBloom * 0.44;
+        }
+        else
+        {
+            float3 prism = 0.5 + 0.5 * cos(6.28318 * (wave * 0.62 + float3(0.0, 0.33, 0.67)));
+            glowCol = lerp(lerp(GlowColor.rgb, GlowColor2.rgb, wave), prism, 0.52);
+            haloStrength = outerBloom * 0.76 + innerHalo * 0.48;
+            float scanPos = frac(TimeSec * 0.45 - PhaseOffset * 0.14) * 2.2 - 0.6;
+            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 36.0);
+            sheen = band * (0.08 + hoverE * 0.18) * tex.a;
+        }
+
+        glowAlpha = saturate(haloStrength * energy * (1.0 - tex.a) * 0.85);
+        glowRgb = glowCol * glowAlpha;
+        iconRgb += glowCol * (sheen + hoverE * 0.07 * tex.a);
+    }
+
+    float3 outRgb = saturate(iconRgb + glowRgb * (1.0 - tex.a * 0.85)) * Opacity;
+    float outAlpha = saturate(tex.a + max(shadowAlpha, glowAlpha)) * Opacity;
+    return float4(outRgb, outAlpha);
 }

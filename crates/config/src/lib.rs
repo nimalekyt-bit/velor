@@ -12,7 +12,8 @@ pub mod watcher;
 
 pub use paths::VelorPaths;
 pub use schema::{
-    AnimationPreset, DisplaySettings, GameGuardConfig, SpringTuning, UpdateChannel, VelorConfig,
+    AnimationPreset, DisplaySettings, GameGuardConfig, GlowColorMode, GlowEffect, SpringTuning,
+    UpdateChannel, VelorConfig,
 };
 pub use theme::ThemeConfig;
 pub use theme_package::ThemePackageManifest;

@@ -11,6 +11,16 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
     } else {
         DipRect::new(0.0, 0.0, logical_w, logical_h)
     };
+    compute_in_area(input, area, 0.0)
+}
+
+#[must_use]
+pub(crate) fn compute_in_area(
+    input: LayoutInput<'_>,
+    area: DipRect,
+    top_inset: f32,
+) -> LayoutFrame {
+    let (logical_w, logical_h) = input.monitor.logical_size();
 
     let horizontal = matches!(input.position, DockPosition::Bottom | DockPosition::Top);
     let available = if horizontal { area.width } else { area.height };
@@ -62,6 +72,7 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
         input.magnification_scale,
         logical_w,
         logical_h,
+        top_inset,
     );
     let items = build_item_rects(
         &slots,
@@ -157,6 +168,7 @@ fn compute_island_rect(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_surface_with_headroom(
     position: DockPosition,
     island: DipRect,
@@ -164,6 +176,7 @@ fn compute_surface_with_headroom(
     mag_scale: f32,
     logical_w: f32,
     logical_h: f32,
+    top_inset: f32,
 ) -> DipRect {
     let shadow_pad = 24.0;
     let lift_headroom = icon_size * (mag_scale - 1.0).max(0.0) + 58.0;
@@ -174,7 +187,7 @@ fn compute_surface_with_headroom(
         DockPosition::Right => (lift_headroom, shadow_pad, shadow_pad, shadow_pad),
     };
     let x1 = (island.x - pad_l).max(0.0);
-    let y1 = (island.y - pad_t).max(0.0);
+    let y1 = (island.y - pad_t).max(top_inset);
     let x2 = (island.x + island.width + pad_r).min(logical_w);
     let y2 = (island.y + island.height + pad_b).min(logical_h);
     DipRect::new(x1, y1, (x2 - x1).max(1.0), (y2 - y1).max(1.0))

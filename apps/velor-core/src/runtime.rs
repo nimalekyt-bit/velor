@@ -360,8 +360,12 @@ fn step_frame_and_surfaces(
 
     let paused_frozen = sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
-    let active =
-        spring_active || icon_spring_active || guard.cursor_local_dip.is_some() || overlay_anim;
+    let active = is_frame_active(
+        args.smoke_test,
+        spring_active || icon_spring_active || overlay_anim,
+        guard,
+        theme,
+    );
 
     if paused_frozen {
         std::thread::sleep(Duration::from_millis(50));
@@ -385,6 +389,20 @@ fn step_frame_and_surfaces(
         return true;
     }
     false
+}
+
+fn is_frame_active(
+    smoke_test: bool,
+    springs_or_overlays: bool,
+    guard: &VelorAppState,
+    theme: &ThemeConfig,
+) -> bool {
+    let ambient_flow = !smoke_test
+        && !guard.game_guard_paused
+        && !guard.hidden_by_user
+        && !guard.auto_hidden
+        && crate::glow_style::is_animated_glow(&guard.config, theme);
+    springs_or_overlays || guard.cursor_local_dip.is_some() || ambient_flow
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -452,7 +470,7 @@ fn sync_game_guard_visibility(
         return false;
     }
     if guard.game_guard_paused || guard.hidden_by_user || guard.auto_hidden {
-        if guard.hide_spring.value <= 0.02 && guard.host_visible {
+        if guard.hide_spring.value <= 0.008 && guard.host_visible {
             host.hide();
             guard.host_visible = false;
         }

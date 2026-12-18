@@ -266,3 +266,135 @@ pub fn push_tray_chevron_icon(
         },
     ]);
 }
+
+pub fn push_sparkle_icon(cx: f32, cy: f32, s: f32, col: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
+    let r = 6.2 * s;
+    cmds.extend([
+        OverlayDrawCmd::Line {
+            x1: cx,
+            y1: cy - r,
+            x2: cx,
+            y2: cy + r,
+            width: 1.8 * s,
+            color: col,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx - r,
+            y1: cy,
+            x2: cx + r,
+            y2: cy,
+            width: 1.8 * s,
+            color: col,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx - 3.6 * s,
+            y1: cy - 3.6 * s,
+            x2: cx + 3.6 * s,
+            y2: cy + 3.6 * s,
+            width: 1.2 * s,
+            color: col,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx + 3.6 * s,
+            y1: cy - 3.6 * s,
+            x2: cx - 3.6 * s,
+            y2: cy + 3.6 * s,
+            width: 1.2 * s,
+            color: col,
+        },
+        OverlayDrawCmd::Circle {
+            cx,
+            cy,
+            r: 2.0 * s,
+            fill: col,
+        },
+    ]);
+}
+
+pub fn push_autohide_icon(cx: f32, cy: f32, s: f32, col: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
+    cmds.extend([
+        OverlayDrawCmd::RoundedPill {
+            x: cx - 6.8 * s,
+            y: cy - 5.2 * s,
+            w: 13.6 * s,
+            h: 10.4 * s,
+            radius: 2.6 * s,
+            fill: [0.0; 4],
+            border: col,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx - 2.8 * s,
+            y1: cy - 0.8 * s,
+            x2: cx,
+            y2: cy + 2.0 * s,
+            width: 1.6 * s,
+            color: col,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx,
+            y1: cy + 2.0 * s,
+            x2: cx + 2.8 * s,
+            y2: cy - 0.8 * s,
+            width: 1.6 * s,
+            color: col,
+        },
+    ]);
+}
+
+pub fn push_windows_preview_icon(
+    cx: f32,
+    cy: f32,
+    s: f32,
+    col: [f32; 4],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    cmds.extend([
+        OverlayDrawCmd::RoundedPill {
+            x: cx - 6.4 * s,
+            y: cy - 4.4 * s,
+            w: 8.8 * s,
+            h: 6.6 * s,
+            radius: 1.8 * s,
+            fill: [0.0; 4],
+            border: col,
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: cx - 2.0 * s,
+            y: cy - 1.6 * s,
+            w: 8.8 * s,
+            h: 6.6 * s,
+            radius: 1.8 * s,
+            fill: [col[0], col[1], col[2], col[3] * 0.22],
+            border: col,
+        },
+    ]);
+}
+
+pub fn push_terminal_icon(cx: f32, cy: f32, s: f32, col: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
+    cmds.extend([
+        OverlayDrawCmd::Line {
+            x1: cx - 4.8 * s,
+            y1: cy - 3.6 * s,
+            x2: cx - 0.8 * s,
+            y2: cy,
+            width: 1.75 * s,
+            color: col,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx - 0.8 * s,
+            y1: cy,
+            x2: cx - 4.8 * s,
+            y2: cy + 3.6 * s,
+            width: 1.75 * s,
+            color: col,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx + 0.8 * s,
+            y1: cy + 3.6 * s,
+            x2: cx + 5.2 * s,
+            y2: cy + 3.6 * s,
+            width: 1.75 * s,
+            color: col,
+        },
+    ]);
+}

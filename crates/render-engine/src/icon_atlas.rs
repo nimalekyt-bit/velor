@@ -9,6 +9,7 @@ pub struct IconGpuCache {
     max_entries: usize,
     access_tick: u64,
     entries: HashMap<String, (ID3D11ShaderResourceView, u64)>,
+    colors: HashMap<String, [f32; 3]>,
 }
 
 impl IconGpuCache {
@@ -18,6 +19,7 @@ impl IconGpuCache {
             max_entries: max_entries.max(32),
             access_tick: 0,
             entries: HashMap::new(),
+            colors: HashMap::new(),
         }
     }
 
@@ -37,6 +39,9 @@ impl IconGpuCache {
         }
         self.evict_if_full();
         let srv = upload_rgba_srv(device, width, height, rgba)?;
+        if let Some(c) = extract_vibrant_color(rgba) {
+            self.colors.insert(key.to_owned(), c);
+        }
         self.entries.insert(key.to_owned(), (srv, tick));
         self.entries.get(key).map(|(s, _)| s)
     }
@@ -55,6 +60,11 @@ impl IconGpuCache {
             self.evict_if_full();
         }
         let srv = upload_rgba_srv(device, width, height, rgba)?;
+        if let Some(c) = extract_vibrant_color(rgba) {
+            self.colors.insert(key.to_owned(), c);
+        } else {
+            self.colors.remove(key);
+        }
         self.entries.insert(key.to_owned(), (srv, tick));
         self.entries.get(key).map(|(s, _)| s)
     }
@@ -70,12 +80,18 @@ impl IconGpuCache {
             .map(|(k, _)| k.clone())
         {
             self.entries.remove(&lru_key);
+            self.colors.remove(&lru_key);
         }
     }
 
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&ID3D11ShaderResourceView> {
         self.entries.get(key).map(|(srv, _)| srv)
+    }
+
+    #[must_use]
+    pub fn dominant_color(&self, key: &str) -> Option<[f32; 3]> {
+        self.colors.get(key).copied()
     }
 
     #[must_use]
@@ -90,7 +106,48 @@ impl IconGpuCache {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.colors.clear();
     }
+}
+
+fn extract_vibrant_color(rgba: &[u8]) -> Option<[f32; 3]> {
+    let mut sum = [0.0_f32; 3];
+    let mut sum_w = 0.0_f32;
+    for chunk in rgba.as_chunks::<8>().0 {
+        let a = f32::from(chunk[3]) / 255.0;
+        if a < 0.47 {
+            continue;
+        }
+        let rgb = [
+            f32::from(chunk[0]) / 255.0,
+            f32::from(chunk[1]) / 255.0,
+            f32::from(chunk[2]) / 255.0,
+        ];
+        let mx = rgb[0].max(rgb[1]).max(rgb[2]);
+        let mn = rgb[0].min(rgb[1]).min(rgb[2]);
+        let sat = if mx > 0.001 { (mx - mn) / mx } else { 0.0 };
+        let w = sat.powf(1.8) * (1.0 - (mx - 0.68).abs()).max(0.15) * a;
+        sum[0] += rgb[0] * w;
+        sum[1] += rgb[1] * w;
+        sum[2] += rgb[2] * w;
+        sum_w += w;
+    }
+    if sum_w < 1.5 {
+        return None;
+    }
+    let mut c = [sum[0] / sum_w, sum[1] / sum_w, sum[2] / sum_w];
+    let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    for ch in &mut c {
+        *ch = (luma + (*ch - luma) * 1.35).clamp(0.0, 1.0);
+    }
+    let peak = c[0].max(c[1]).max(c[2]).max(0.001);
+    if peak < 0.88 {
+        let gain = 0.88 / peak;
+        for ch in &mut c {
+            *ch = (*ch * gain).clamp(0.0, 1.0);
+        }
+    }
+    Some(c)
 }
 
 fn build_mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
