@@ -20,11 +20,17 @@ pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDraw
         } else {
             np.artist.clone()
         };
+        let acc = np.art_accent.unwrap_or([0.98, 0.28, 0.38]);
         (
             np.title.clone(),
             sub,
-            [0.98, 0.28, 0.38, 0.96 * ctx.alpha],
-            [0.52, 0.12, 0.36, 0.96 * ctx.alpha],
+            [acc[0], acc[1], acc[2], 0.96 * ctx.alpha],
+            [
+                acc[0] * 0.48,
+                acc[1] * 0.36,
+                acc[2] * 0.56,
+                0.96 * ctx.alpha,
+            ],
         )
     } else {
         (
@@ -72,7 +78,17 @@ fn push_studio_header(
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let s = ctx.s;
-    cmds.extend([
+    let art_cmd = if ctx.has_album_art {
+        OverlayDrawCmd::RoundedPill {
+            x: 204.0 * s,
+            y: 26.0 * s,
+            w: 44.0 * s,
+            h: 44.0 * s,
+            radius: 11.0 * s,
+            fill: [0.0; 4],
+            border: [1.0, 1.0, 1.0, 0.36 * ctx.alpha],
+        }
+    } else {
         OverlayDrawCmd::GradientPill {
             x: 204.0 * s,
             y: 26.0 * s,
@@ -82,7 +98,10 @@ fn push_studio_header(
             top: orb_top,
             bottom: orb_bot,
             border: [1.0, 1.0, 1.0, 0.45 * ctx.alpha],
-        },
+        }
+    };
+    cmds.extend([
+        art_cmd,
         OverlayDrawCmd::Text {
             text: title.to_owned(),
             x: 204.0 * s,
@@ -291,4 +310,23 @@ fn push_mixer_row(
             border: [0.0; 4],
         },
     ]);
+}
+
+pub fn sync_album_art_cache(
+    now_playing: Option<&tray_widgets::media_smtc::MediaNowPlaying>,
+    gpu: &render_engine::GpuDevice,
+    art_cache: &mut render_engine::icon_atlas::IconGpuCache,
+    art_key: &mut String,
+) {
+    if let Some(np) = now_playing
+        && let Some((w, h, ref rgba)) = np.art_rgba
+    {
+        let key = format!("{}|{}", np.title, np.artist);
+        if *art_key != key {
+            *art_key = key.clone();
+            let _ = art_cache.insert_or_replace(&gpu.device, &key, w, h, rgba);
+        }
+    } else {
+        art_key.clear();
+    }
 }

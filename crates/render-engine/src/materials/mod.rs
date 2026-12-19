@@ -346,6 +346,15 @@ impl PanelRenderEngine {
                 blurred_srv.as_ref(),
                 &req.uniforms,
             );
+            if !req.icons.is_empty() {
+                self.draw_icons_with_params(
+                    context,
+                    req.uniforms.surface_size,
+                    req.uniforms.alpha,
+                    req.uniforms.time_sec,
+                    req.icons,
+                );
+            }
         }
     }
 
@@ -398,6 +407,25 @@ impl PanelRenderEngine {
         frame: &MaterialFrameParams,
         icons: &[IconDrawItem<'_>],
     ) {
+        unsafe {
+            self.draw_icons_with_params(
+                context,
+                frame.uniforms.surface_size,
+                frame.uniforms.dim_factor,
+                frame.uniforms.time_sec,
+                icons,
+            );
+        }
+    }
+
+    unsafe fn draw_icons_with_params(
+        &self,
+        context: &ID3D11DeviceContext,
+        surface_size: [f32; 2],
+        dim_factor: f32,
+        time_sec: f32,
+        icons: &[IconDrawItem<'_>],
+    ) {
         let _icon_scope = GpuScope::begin(context, "Velor::IconsPass");
         unsafe {
             context.VSSetShader(&self.icon_vs, None);
@@ -407,15 +435,15 @@ impl PanelRenderEngine {
             context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             for icon in icons {
                 let q = IconQuadUniforms {
-                    surface_size: frame.uniforms.surface_size,
+                    surface_size,
                     rect_pos: icon.rect_pos,
                     rect_size: icon.rect_size,
-                    opacity: frame.uniforms.dim_factor * icon.opacity,
+                    opacity: dim_factor * icon.opacity,
                     highlight: icon.highlight,
                     glow_color: icon.glow_color,
                     glow_color2: icon.glow_color2,
                     glow_mode: icon.glow_mode,
-                    time_sec: frame.uniforms.time_sec,
+                    time_sec,
                     phase_offset: icon.phase_offset,
                     active_energy: icon.active_energy,
                 };

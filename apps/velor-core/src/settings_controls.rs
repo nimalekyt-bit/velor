@@ -56,6 +56,27 @@ pub struct ThemePalette<'a> {
     pub accent: [f32; 4],
     pub alpha: f32,
     pub theme: &'a ThemeConfig,
+    pub toggle_states: Option<&'a std::collections::HashMap<u8, f32>>,
+}
+
+#[must_use]
+pub const fn action_toggle_id(action: &ControlAction) -> Option<u8> {
+    match action {
+        ControlAction::ToggleGlowIdleFlow => Some(1),
+        ControlAction::ToggleReplaceTaskbar => Some(2),
+        ControlAction::ToggleSmartAutoHide => Some(3),
+        ControlAction::ToggleWindowPreviews => Some(4),
+        ControlAction::ToggleTopBarTransparent => Some(5),
+        ControlAction::ToggleScreenshotFriendly => Some(6),
+        ControlAction::ToggleUniformIcons => Some(7),
+        ControlAction::ToggleGameGuard => Some(8),
+        ControlAction::ToggleOledCare => Some(9),
+        ControlAction::ToggleMultiMonitorBars => Some(10),
+        ControlAction::ToggleAllMonitorWindows => Some(11),
+        ControlAction::TogglePerfHud => Some(12),
+        ControlAction::ToggleVirtualDesktopFilter => Some(13),
+        _ => None,
+    }
 }
 
 pub fn push_heading(text: String, _y: f32, p: ThemePalette<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
@@ -163,14 +184,22 @@ pub fn push_group_toggle(
     });
     let sw_x = CONTENT_X + CONTENT_W - 54.0;
     let sw_y = y + (row_h - 21.0) * 0.5;
-    let track = if on {
-        [0.04, 0.48, 1.00, p.alpha]
-    } else if p.dark {
-        [1.0, 1.0, 1.0, 0.18 * p.alpha]
+    let t = action_toggle_id(&action)
+        .and_then(|id| p.toggle_states.and_then(|m| m.get(&id).copied()))
+        .unwrap_or(if on { 1.0 } else { 0.0 })
+        .clamp(0.0, 1.0);
+    let off_col = if p.dark {
+        [1.0, 1.0, 1.0, 0.18]
     } else {
-        [0.0, 0.0, 0.0, 0.14 * p.alpha]
+        [0.0, 0.0, 0.0, 0.14]
     };
-    let thumb_cx = if on { sw_x + 27.5 } else { sw_x + 10.5 };
+    let track = [
+        off_col[0] + (0.04 - off_col[0]) * t,
+        off_col[1] + (0.48 - off_col[1]) * t,
+        off_col[2] + (1.00 - off_col[2]) * t,
+        (off_col[3] + (1.0 - off_col[3]) * t) * p.alpha,
+    ];
+    let thumb_cx = sw_x + 10.5 + 17.0 * t;
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: sw_x * s,

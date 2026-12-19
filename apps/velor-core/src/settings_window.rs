@@ -1,21 +1,25 @@
 use config::ThemeConfig;
 use core_types::{DockPosition, LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
-use physics::Spring;
+use physics::{Spring, SpringParams};
 use render_engine::DCompSurface;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
+use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
     FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel_with_icons,
 };
 use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
 use crate::settings_pages::{apply_control_action, build_tab_ui};
-use crate::settings_theme_cards::push_settings_chrome;
+use crate::settings_theme_cards::{
+    is_dark_luma, push_settings_chrome, push_settings_hover_highlight,
+};
 use crate::state::VelorAppState;
 
 const WIN_W: f32 = 780.0;
@@ -27,12 +31,17 @@ pub struct SettingsWindow {
     dcomp: DCompSurface,
     capture: Option<DesktopCaptureRoi>,
     bounds: PhysicalRect,
+    mon_bounds: PhysicalRect,
+    backdrop_moved: bool,
     scale: f32,
     thumb_cache: IconGpuCache,
     active_tab: usize,
+    prev_tab: usize,
+    tab_fade: Spring,
     hovered_tab: Option<usize>,
     hovered_hit: Option<usize>,
     tab_pill_y: Spring,
+    toggle_springs: HashMap<u8, Spring>,
     open_spring: Spring,
     closing: bool,
     lights_hovered: bool,
@@ -75,20 +84,24 @@ impl SettingsWindow {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
-        let mut open_spring = Spring::new(0.84);
-        open_spring.set_target(1.0);
+        let open_spring = new_bloom_spring();
         Ok(Self {
             host,
             ev_rx,
             dcomp,
             capture,
             bounds,
+            mon_bounds: mon.bounds,
+            backdrop_moved: false,
             scale,
             thumb_cache: IconGpuCache::new(16),
             active_tab: 0,
+            prev_tab: 0,
+            tab_fade: Spring::new(1.0),
             hovered_tab: None,
             hovered_hit: None,
             tab_pill_y: Spring::new(142.0),
+            toggle_springs: HashMap::new(),
             open_spring,
             closing: false,
             lights_hovered: false,
@@ -115,17 +128,36 @@ impl SettingsWindow {
         rctx: &mut RenderContext,
     ) -> bool {
         let had_event = self.process_events(locales_dir, i18n, guard, theme);
-        let target = if self.closing { 0.0 } else { 1.0 };
-        self.open_spring.set_target(target);
+        if self.active_tab != self.prev_tab {
+            self.prev_tab = self.active_tab;
+            self.tab_fade = Spring::new(0.35);
+            self.tab_fade.set_target(1.0);
+        }
+        let mut dirty = had_event
+            || step_popup_bloom(
+                &mut self.open_spring,
+                self.closing,
+                dt,
+                guard.config.animation_preset,
+            );
         let tuning = guard.config.animation_preset.tuning().into();
-        let mut dirty = had_event || self.open_spring.step(dt, tuning);
         self.tab_pill_y
             .set_target(142.0 + self.active_tab as f32 * 34.0);
         dirty |= self.tab_pill_y.step(dt, tuning);
+        dirty |= self.tab_fade.step(dt, tuning);
+        dirty |= self.step_toggle_springs(dt, guard);
 
-        if self.closing && self.open_spring.value <= 0.14 {
+        if self.closing && self.open_spring.value <= 0.025 {
             self.host.hide();
             return true;
+        }
+        if self.backdrop_moved
+            && !rctx.use_capture
+            && let Some(ref mut cap) = self.capture
+        {
+            self.backdrop_moved = false;
+            capture_static_roi(self.bounds, self.mon_bounds, cap, &rctx.gpu, guard);
+            dirty = true;
         }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture
@@ -197,6 +229,7 @@ impl SettingsWindow {
                         self.bounds.right = self.bounds.left + w;
                         self.bounds.bottom = self.bounds.top + h;
                         self.host.move_to(self.bounds.left, self.bounds.top);
+                        self.backdrop_moved = true;
                     } else if let Some(ref action) = self.dragging_slider {
                         apply_control_action(action, lx, guard, theme, i18n, locales_dir);
                     }
@@ -371,14 +404,31 @@ impl SettingsWindow {
             &mut cmds,
         );
         self.hits.clear();
+        let content_alpha = alpha * self.tab_fade.value.clamp(0.0, 1.0);
+        let toggle_vals: HashMap<u8, f32> = self
+            .toggle_springs
+            .iter()
+            .map(|(&k, s)| (k, s.value))
+            .collect();
         let palette = ThemePalette {
             s,
             dark,
-            fg,
-            sub,
-            accent,
-            alpha,
+            fg: [
+                fg[0],
+                fg[1],
+                fg[2],
+                fg[3] * self.tab_fade.value.clamp(0.0, 1.0),
+            ],
+            sub: [
+                sub[0],
+                sub[1],
+                sub[2],
+                sub[3] * self.tab_fade.value.clamp(0.0, 1.0),
+            ],
+            accent: [accent[0], accent[1], accent[2], 0.94 * content_alpha],
+            alpha: content_alpha,
             theme,
+            toggle_states: Some(&toggle_vals),
         };
         build_tab_ui(
             self.active_tab,
@@ -388,7 +438,7 @@ impl SettingsWindow {
             &mut cmds,
             &mut self.hits,
         );
-        push_hover_highlight(
+        push_settings_hover_highlight(
             self.hovered_hit.and_then(|idx| self.hits.get(idx)),
             dark,
             s,
@@ -396,60 +446,65 @@ impl SettingsWindow {
             &mut cmds,
         );
         cmds.push(render_engine::OverlayDrawCmd::PopClip);
-        cmds.push(render_engine::OverlayDrawCmd::RoundedPill {
-            x: 0.0,
-            y: 0.0,
-            w: WIN_W * s,
-            h: WIN_H * s,
-            radius: 16.0 * s,
-            fill: [0.0; 4],
-            border: if dark {
-                [1.0, 1.0, 1.0, 0.16 * alpha]
-            } else {
-                [0.0, 0.0, 0.0, 0.10 * alpha]
-            },
-        });
+        push_outer_rim(WIN_W, WIN_H, s, alpha, dark, &mut cmds);
         let pad_px = FLOATING_SHADOW_PAD * s;
         offset_overlay_cmds(&mut cmds, pad_px, pad_px);
         overlay.draw_on_surface(&surface, &cmds);
     }
-}
 
-fn push_hover_highlight(
-    hit: Option<&ControlRegion>,
-    dark: bool,
-    s: f32,
-    alpha: f32,
-    cmds: &mut Vec<render_engine::OverlayDrawCmd>,
-) {
-    if let Some(hit) = hit
-        && !matches!(
-            hit.action,
-            ControlAction::SliderIconSize
-                | ControlAction::SliderMag
-                | ControlAction::SliderSpacing
-                | ControlAction::SliderGlowIntensity
-                | ControlAction::SelectTheme(_)
-                | ControlAction::SelectWallpaper(_)
-        )
-    {
-        let hcol = if dark {
-            [1.0, 1.0, 1.0, 0.05 * alpha]
-        } else {
-            [0.0, 0.0, 0.0, 0.04 * alpha]
+    fn step_toggle_springs(&mut self, dt: f32, guard: &VelorAppState) -> bool {
+        let p = SpringParams {
+            stiffness: 420.0,
+            damping: 30.0,
         };
-        cmds.push(render_engine::OverlayDrawCmd::RoundedPill {
-            x: hit.x * s,
-            y: hit.y * s,
-            w: hit.w * s,
-            h: hit.h * s,
-            radius: 8.0 * s,
-            fill: hcol,
-            border: [0.0; 4],
-        });
+        let mut active = false;
+        let targets = [
+            (1_u8, guard.config.glow_idle_flow),
+            (2, guard.config.taskbar_mode == TaskbarMode::ReplaceWindows),
+            (3, guard.config.smart_autohide),
+            (4, guard.config.window_previews_enabled),
+            (5, guard.config.top_bar_transparent),
+            (6, guard.config.screenshot_friendly),
+            (7, guard.config.uniform_macos_icons),
+            (8, guard.config.game_guard.enabled),
+            (9, guard.config.display.oled_care_enabled),
+            (10, guard.config.display.multi_monitor_bars),
+            (11, guard.config.display.show_windows_all_monitors),
+            (12, guard.config.perf_hud_enabled),
+            (13, guard.config.virtual_desktop_filter),
+        ];
+        for (id, on) in targets {
+            let t = if on { 1.0 } else { 0.0 };
+            let sp = self
+                .toggle_springs
+                .entry(id)
+                .or_insert_with(|| Spring::new(t));
+            sp.set_target(t);
+            active |= sp.step(dt, p);
+        }
+        active
     }
 }
 
-fn is_dark_luma(tint: [f32; 4]) -> bool {
-    0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
+fn push_outer_rim(
+    w: f32,
+    h: f32,
+    s: f32,
+    alpha: f32,
+    dark: bool,
+    cmds: &mut Vec<render_engine::OverlayDrawCmd>,
+) {
+    cmds.push(render_engine::OverlayDrawCmd::RoundedPill {
+        x: 0.0,
+        y: 0.0,
+        w: w * s,
+        h: h * s,
+        radius: 16.0 * s,
+        fill: [0.0; 4],
+        border: if dark {
+            [1.0, 1.0, 1.0, 0.16 * alpha]
+        } else {
+            [0.0, 0.0, 0.0, 0.10 * alpha]
+        },
+    });
 }

@@ -1,5 +1,5 @@
-use crate::materials::compile_or_embedded;
 use crate::materials::d3d_helpers::update_cb;
+use crate::materials::{IconDrawItem, compile_or_embedded};
 use diagnostics::GpuScope;
 use std::path::Path;
 use windows::Win32::Graphics::Direct3D11::{
@@ -31,6 +31,7 @@ pub struct LiquidBubblesRequest<'a> {
     pub bg_srv: Option<&'a ID3D11ShaderResourceView>,
     pub bg_generation: u64,
     pub uniforms: LiquidBubblesUniforms,
+    pub icons: &'a [IconDrawItem<'a>],
 }
 
 pub fn compile_ps(shader_dir: Option<&Path>) -> Result<Vec<u8>, String> {

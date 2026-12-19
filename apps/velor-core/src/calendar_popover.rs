@@ -9,6 +9,7 @@ use std::sync::mpsc::Receiver;
 use tray_widgets::clock::read_local_clock;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
+use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
 use crate::state::VelorAppState;
@@ -65,8 +66,7 @@ impl CalendarPopover {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
-        let mut open_spring = Spring::new(0.84);
-        open_spring.set_target(1.0);
+        let open_spring = new_bloom_spring();
         let now = read_local_clock();
         Ok(Self {
             host,
@@ -83,6 +83,17 @@ impl CalendarPopover {
             last_sec: now.second,
             needs_redraw: true,
         })
+    }
+
+    pub const fn is_closing(&self) -> bool {
+        self.closing
+    }
+
+    pub fn request_close(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.needs_redraw = true;
+        }
     }
 
     pub fn update_and_render(
@@ -119,12 +130,13 @@ impl CalendarPopover {
             self.last_sec = sec;
             dirty = true;
         }
-        self.open_spring
-            .set_target(if self.closing { 0.0 } else { 1.0 });
-        dirty |= self
-            .open_spring
-            .step(dt, guard.config.animation_preset.tuning().into());
-        if self.closing && self.open_spring.value <= 0.14 {
+        dirty |= step_popup_bloom(
+            &mut self.open_spring,
+            self.closing,
+            dt,
+            guard.config.animation_preset,
+        );
+        if self.closing && self.open_spring.value <= 0.025 {
             self.host.hide();
             return true;
         }
@@ -190,14 +202,16 @@ impl CalendarPopover {
             .flatten();
         let mut rects = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
         let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
+        let scale_k = 0.89 + 0.11 * alpha;
+        let slide_y = -(1.0 - alpha) * 14.0 * self.scale;
         rects[0] = [
             pad_px + (CAL_W_DIP * 0.5) * self.scale,
-            pad_px + (CAL_H_DIP * 0.5) * self.scale,
-            (CAL_W_DIP * 0.5) * self.scale,
-            (CAL_H_DIP * 0.5) * self.scale,
+            pad_px + (CAL_H_DIP * 0.5) * self.scale + slide_y,
+            (CAL_W_DIP * 0.5) * self.scale * scale_k,
+            (CAL_H_DIP * 0.5) * self.scale * scale_k,
         ];
         flags[0] = [
-            24.0 * self.scale,
+            24.0 * self.scale * scale_k,
             0.0,
             if self.cursor_local.is_some() {
                 1.0
@@ -232,6 +246,7 @@ impl CalendarPopover {
                     rects,
                     radii_flags: flags,
                 },
+                icons: &[],
             },
         );
         self.draw_overlay(alpha, dark, i18n, rctx);
@@ -258,7 +273,7 @@ impl CalendarPopover {
         self.push_cal_header(&now, is_ru, alpha, fg, i18n, &mut cmds);
         self.push_grid_cmds(&now, is_ru, alpha, fg, sub, &mut cmds);
         let pad_px = FLOATING_SHADOW_PAD * s;
-        offset_overlay_cmds(&mut cmds, pad_px, pad_px);
+        offset_overlay_cmds(&mut cmds, pad_px, pad_px - (1.0 - alpha) * 14.0 * s);
         overlay.draw_on_surface(&surface, &cmds);
     }
 

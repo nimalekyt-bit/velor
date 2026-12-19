@@ -6,7 +6,7 @@ use diagnostics::SafeModeTracker;
 use game_guard::{ProcessRules, detect_fullscreen_signal};
 use i18n::I18nService;
 use ipc::server::LocalIpcServer;
-use physics::layout::{LayoutFrame, LayoutInput, compute_layout};
+use physics::layout::LayoutFrame;
 use render_engine::GpuDevice;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -16,6 +16,7 @@ use win_platform::win_event_hook::WinEventWatcher;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::cli::CliArgs;
+use crate::dock_model::build_layout_frame;
 use crate::event_dispatch::{drain_host_events, flush_config_and_hot_reload, is_optical};
 use crate::frame_render::{RenderContext, capture_static_roi, render_single_frame};
 use crate::intellihide::IntelliHideController;
@@ -174,22 +175,6 @@ fn frame_to_abs_rect(mon: &MonitorInfo, frame: &LayoutFrame) -> PhysicalRect {
         right: mon.bounds.left + phys.right,
         bottom: mon.bounds.top + phys.bottom,
     }
-}
-
-fn build_layout_frame(mon: &MonitorInfo, guard: &VelorAppState) -> LayoutFrame {
-    compute_layout(LayoutInput {
-        monitor: mon,
-        mode: guard.config.layout,
-        position: guard.config.position,
-        use_work_area: guard.config.taskbar_mode == TaskbarMode::KeepWindows,
-        item_count: guard.apps.len().max(1),
-        icon_size_dip: guard.config.icon_size_dip,
-        spacing_dip: guard.config.icon_spacing_dip,
-        max_content_width_ultrawide: guard.config.display.max_content_width_ultrawide,
-        cursor_local_dip: guard.cursor_local_dip,
-        magnification_scale: guard.config.magnification_scale,
-        magnification_radius_dip: guard.config.magnification_radius_dip,
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -361,10 +346,15 @@ fn step_frame_and_surfaces(
         return true;
     }
 
+    let (morphed_ref, theme_morphing) = surfaces.theme_morph.step(theme, dt);
+    let morphed_theme = morphed_ref.clone();
     let paused_frozen = sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
-    let interactive_active =
-        spring_active || icon_spring_active || overlay_anim || guard.cursor_local_dip.is_some();
+    let interactive_active = spring_active
+        || icon_spring_active
+        || overlay_anim
+        || theme_morphing
+        || guard.cursor_local_dip.is_some();
     tick_render_or_sleep(
         args.smoke_test,
         paused_frozen,
@@ -377,7 +367,7 @@ fn step_frame_and_surfaces(
         mon,
         latest_frame,
         guard,
-        theme,
+        &morphed_theme,
         rctx,
     );
     *frame_counter += 1;

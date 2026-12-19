@@ -26,6 +26,8 @@ pub struct CcDrawCtx<'a> {
     pub sub: [f32; 4],
     pub net_online: bool,
     pub desktop_hidden: bool,
+    pub brightness: Option<f32>,
+    pub has_album_art: bool,
     pub volume: f32,
     pub muted: bool,
     pub mixer_open: bool,
@@ -67,12 +69,14 @@ pub fn hit_cc_bubble(lx: f32, ly: f32, mixer_open: bool) -> Option<usize> {
 pub fn build_cc_bubble_layout(
     scale: f32,
     pad_px: f32,
+    open_ease: f32,
     gg_on: bool,
     rep_on: bool,
     ah_on: bool,
     pv_on: bool,
-    hover_bubble: Option<usize>,
-    mixer_open: bool,
+    hover_vals: &[f32; 13],
+    press_vals: &[f32; 13],
+    mixer_t: f32,
 ) -> (
     [[f32; 4]; MAX_GLASS_BUBBLES],
     [[f32; 4]; MAX_GLASS_BUBBLES],
@@ -80,10 +84,18 @@ pub fn build_cc_bubble_layout(
 ) {
     let mut rects = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
     let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
-    let count = if mixer_open { 8 } else { BASE_SPECS.len() };
+    let count = if mixer_t > 0.35 { 8 } else { BASE_SPECS.len() };
+    let bloom_k = 0.89 + 0.11 * open_ease;
     for i in 0..count {
-        let (x, y, w, h, r, white) = if mixer_open && i == 7 {
-            (12.0, 252.0, 334.0, 214.0, 26.0, false)
+        let (x, y, w, h, r, white) = if i == 7 && mixer_t > 0.01 {
+            (
+                12.0,
+                252.0,
+                334.0,
+                64.0 + 150.0 * mixer_t,
+                32.0 - 6.0 * mixer_t,
+                false,
+            )
         } else {
             let (bx, by, bw, bh, br) = BASE_SPECS[i];
             let aw = matches!(i, 1 | 2 | 5 | 6)
@@ -96,14 +108,17 @@ pub fn build_cc_bubble_layout(
                 };
             (bx, by, bw, bh, br, aw)
         };
+        let hov = hover_vals[i].clamp(0.0, 1.0);
+        let prs = press_vals[i].clamp(0.0, 1.0);
+        let k = (1.0 + 0.022 * hov - 0.032 * prs) * bloom_k;
+        let slide = -(1.0 - open_ease) * (12.0 + y * 0.025) * scale;
         rects[i] = [
             pad_px + (x + w * 0.5) * scale,
-            pad_px + (y + h * 0.5) * scale,
-            w * 0.5 * scale,
-            h * 0.5 * scale,
+            pad_px + (y + h * 0.5) * scale + slide,
+            w * 0.5 * scale * k,
+            h * 0.5 * scale * k,
         ];
-        let hov = if hover_bubble == Some(i) { 1.0 } else { 0.0 };
-        flags[i] = [r * scale, if white { 1.0 } else { 0.0 }, hov, 0.0];
+        flags[i] = [r * scale * k, if white { 1.0 } else { 0.0 }, hov, 0.0];
     }
     (rects, flags, count)
 }
@@ -229,13 +244,20 @@ fn push_middle_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
 
 fn push_glow_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let s = ctx.s;
-    let ratio = (ctx.guard.config.glow_intensity / 1.5).clamp(0.0, 1.0);
+    let (label, ratio) = if let Some(b) = ctx.brightness {
+        (ctx.i18n.text("cc-display"), b.clamp(0.0, 1.0))
+    } else {
+        (
+            ctx.i18n.text("settings-glow-intensity"),
+            (ctx.guard.config.glow_intensity / 1.5).clamp(0.0, 1.0),
+        )
+    };
     let track_x = 56.0 * s;
     let track_w = 248.0 * s;
     let fill_w = (track_w * ratio).max(8.0 * s);
     cmds.extend([
         OverlayDrawCmd::Text {
-            text: ctx.i18n.text("settings-glow-intensity"),
+            text: label,
             x: 32.0 * s,
             y: 262.0 * s,
             w: 220.0 * s,

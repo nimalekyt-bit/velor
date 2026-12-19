@@ -162,6 +162,9 @@ spotlight-cmd = Команда
 spotlight-open = Открыто
 spotlight-app = Программа
 cal-today = Сегодня
+cc-display = Дисплей
+spotlight-calc = Калькулятор
+spotlight-copy-hint = Enter — скопировать
 
 
 

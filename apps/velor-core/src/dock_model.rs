@@ -70,6 +70,25 @@ pub fn append_recycle_bin(apps: &mut Vec<AppItem>, title: &str, full: bool) {
     });
 }
 
+pub fn build_layout_frame(
+    mon: &core_types::MonitorInfo,
+    guard: &crate::state::VelorAppState,
+) -> physics::layout::LayoutFrame {
+    physics::layout::compute_layout(physics::layout::LayoutInput {
+        monitor: mon,
+        mode: guard.config.layout,
+        position: guard.config.position,
+        use_work_area: guard.config.taskbar_mode == core_types::TaskbarMode::KeepWindows,
+        item_count: guard.apps.len().max(1),
+        icon_size_dip: guard.config.icon_size_dip,
+        spacing_dip: guard.config.icon_spacing_dip,
+        max_content_width_ultrawide: guard.config.display.max_content_width_ultrawide,
+        cursor_local_dip: guard.cursor_local_dip,
+        magnification_scale: guard.config.magnification_scale,
+        magnification_radius_dip: guard.config.magnification_radius_dip,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,334 @@
+use config::ThemeConfig;
+use core_types::{MonitorInfo, PhysicalRect};
+use physics::{Spring, SpringParams};
+use render_engine::DCompSurface;
+use render_engine::capture_dxgi::DesktopCaptureRoi;
+use render_engine::materials::{LiquidBubblesRequest, LiquidBubblesUniforms, MAX_GLASS_BUBBLES};
+use render_engine::{OverlayDrawCmd, OverlayTextAlign};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+use tray_widgets::audio_mixer::read_master_audio;
+use win_platform::window_host::{HostWindow, HostWindowEvent};
+
+use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
+use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
+use crate::macos_icons::push_speaker_icon;
+use crate::state::VelorAppState;
+
+const OSD_W_DIP: f32 = 228.0;
+const OSD_H_DIP: f32 = 54.0;
+
+struct OsdWindow {
+    host: HostWindow,
+    ev_rx: Receiver<HostWindowEvent>,
+    dcomp: DCompSurface,
+    capture: Option<DesktopCaptureRoi>,
+    bounds: PhysicalRect,
+    scale: f32,
+}
+
+pub struct VolumeOsdPopup {
+    win: Option<OsdWindow>,
+    open_spring: Spring,
+    bar_spring: Spring,
+    visible: bool,
+    closing: bool,
+    last_audio: Option<(i32, bool)>,
+    volume: f32,
+    muted: bool,
+    hold_until: Instant,
+    last_poll: Instant,
+}
+
+impl VolumeOsdPopup {
+    pub fn new() -> Self {
+        Self {
+            win: None,
+            open_spring: Spring::new(0.0),
+            bar_spring: Spring::new(0.0),
+            visible: false,
+            closing: false,
+            last_audio: None,
+            volume: 0.5,
+            muted: false,
+            hold_until: Instant::now(),
+            last_poll: Instant::now(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick(
+        &mut self,
+        smoke_test: bool,
+        dt: f32,
+        time_sec: f32,
+        mon: &MonitorInfo,
+        guard: &mut VelorAppState,
+        theme: &ThemeConfig,
+        rctx: &mut RenderContext,
+    ) -> bool {
+        if smoke_test || guard.game_guard_paused {
+            return false;
+        }
+        if self.last_poll.elapsed().as_millis() >= 120 {
+            self.last_poll = Instant::now();
+            self.poll_audio(mon, guard, rctx);
+        }
+        if !self.visible {
+            return false;
+        }
+        if let Some(ref win) = self.win {
+            while win.ev_rx.try_recv().is_ok() {}
+        }
+        if !self.closing && Instant::now() >= self.hold_until {
+            self.closing = true;
+        }
+        let mut active = step_popup_bloom(
+            &mut self.open_spring,
+            self.closing,
+            dt,
+            guard.config.animation_preset,
+        );
+        let target_bar = if self.muted { 0.0 } else { self.volume };
+        self.bar_spring.set_target(target_bar);
+        active |= self.bar_spring.step(
+            dt,
+            SpringParams {
+                stiffness: 380.0,
+                damping: 30.0,
+            },
+        );
+        if self.closing && self.open_spring.value <= 0.025 {
+            if let Some(ref win) = self.win {
+                win.host.hide();
+            }
+            self.visible = false;
+            return false;
+        }
+        self.render(time_sec, theme, rctx);
+        active || !self.closing
+    }
+
+    fn poll_audio(&mut self, mon: &MonitorInfo, guard: &mut VelorAppState, rctx: &RenderContext) {
+        let Some(audio) = read_master_audio() else {
+            return;
+        };
+        let key = ((audio.volume_scalar * 100.0).round() as i32, audio.muted);
+        if self.last_audio.is_none() {
+            self.last_audio = Some(key);
+            self.volume = audio.volume_scalar;
+            self.muted = audio.muted;
+            self.bar_spring = Spring::new(if audio.muted {
+                0.0
+            } else {
+                audio.volume_scalar
+            });
+            return;
+        }
+        if self.last_audio == Some(key) {
+            return;
+        }
+        self.last_audio = Some(key);
+        self.volume = audio.volume_scalar;
+        self.muted = audio.muted;
+        self.hold_until = Instant::now() + Duration::from_millis(1350);
+        self.closing = false;
+        if self.win.is_none() {
+            self.win = create_osd_window(mon, guard, rctx).ok();
+        }
+        if !self.visible {
+            self.visible = true;
+            self.open_spring = new_bloom_spring();
+            if let Some(ref win) = self.win {
+                win.host.show();
+            }
+        }
+    }
+
+    fn render(&mut self, time_sec: f32, theme: &ThemeConfig, rctx: &mut RenderContext) {
+        let Some(ref mut win) = self.win else {
+            return;
+        };
+        if rctx.use_capture
+            && let Some(ref mut cap) = win.capture
+        {
+            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, win.bounds);
+        }
+        let s = win.scale;
+        let alpha = self.open_spring.value.clamp(0.0, 1.0);
+        let scale_k = 0.88 + 0.12 * alpha;
+        let lift_px = (1.0 - alpha) * 10.0 * s;
+        let (sw, sh) = win.dcomp.size();
+        let pad_px = FLOATING_SHADOW_PAD * s;
+        let has_bg = win.capture.as_ref().is_some_and(|c| c.has_valid_frame);
+        let bg_srv = has_bg
+            .then(|| win.capture.as_ref().map(|c| c.srv()))
+            .flatten();
+        let dark = 0.2126 * theme.tint_color[0]
+            + 0.7152 * theme.tint_color[1]
+            + 0.0722 * theme.tint_color[2]
+            < 0.46;
+        let tint = if dark {
+            [0.09, 0.11, 0.16, 0.30]
+        } else {
+            [0.94, 0.96, 1.0, 0.42]
+        };
+        let mut rects = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
+        let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
+        rects[0] = [
+            pad_px + OSD_W_DIP * 0.5 * s,
+            pad_px + OSD_H_DIP * 0.5 * s + lift_px,
+            OSD_W_DIP * 0.5 * s * scale_k,
+            OSD_H_DIP * 0.5 * s * scale_k,
+        ];
+        flags[0] = [24.0 * s * scale_k, 0.0, 0.0, 0.0];
+        rctx.render_engine.render_liquid_bubbles(
+            &rctx.gpu.device,
+            &rctx.gpu.context,
+            &LiquidBubblesRequest {
+                rtv: win.dcomp.rtv(),
+                width: sw,
+                height: sh,
+                bg_srv,
+                bg_generation: win.capture.as_ref().map_or(0, |c| c.generation),
+                uniforms: LiquidBubblesUniforms {
+                    surface_size: [sw as f32, sh as f32],
+                    count: 1.0,
+                    alpha,
+                    tint_color: tint,
+                    rim_color: [1.0, 1.0, 1.0, 0.76],
+                    time_sec,
+                    has_live_bg: if has_bg { 1.0 } else { 0.0 },
+                    cursor_px: [sw as f32 * 0.5, sh as f32 * 0.5],
+                    rects,
+                    radii_flags: flags,
+                },
+                icons: &[],
+            },
+        );
+        draw_osd_overlay(
+            win,
+            alpha,
+            lift_px,
+            dark,
+            self.bar_spring.value,
+            self.volume,
+            self.muted,
+            rctx,
+        );
+        let _ = win.dcomp.present_immediate();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_osd_overlay(
+    win: &OsdWindow,
+    alpha: f32,
+    lift_px: f32,
+    dark: bool,
+    bar_val: f32,
+    volume: f32,
+    muted: bool,
+    rctx: &RenderContext,
+) {
+    let Some(ref overlay) = rctx.overlay else {
+        return;
+    };
+    let Ok(surface) = win.dcomp.backbuffer_surface() else {
+        return;
+    };
+    let s = win.scale;
+    let fg = if dark {
+        [1.0, 1.0, 1.0, 0.96 * alpha]
+    } else {
+        [0.09, 0.11, 0.16, 0.96 * alpha]
+    };
+    let ratio = bar_val.clamp(0.0, 1.0);
+    let track_x = 46.0 * s;
+    let track_w = 124.0 * s;
+    let fill_w = (track_w * ratio).max(if ratio > 0.01 { 6.0 * s } else { 0.0 });
+    let mut cmds = vec![
+        OverlayDrawCmd::RoundedPill {
+            x: track_x,
+            y: 23.5 * s,
+            w: track_w,
+            h: 7.0 * s,
+            radius: 3.5 * s,
+            fill: [fg[0], fg[1], fg[2], 0.22 * alpha],
+            border: [0.0; 4],
+        },
+        OverlayDrawCmd::RoundedPill {
+            x: track_x,
+            y: 23.5 * s,
+            w: fill_w,
+            h: 7.0 * s,
+            radius: 3.5 * s,
+            fill: fg,
+            border: [0.0; 4],
+        },
+        OverlayDrawCmd::Text {
+            text: if muted {
+                "Mute".to_owned()
+            } else {
+                format!("{:.0}%", volume * 100.0)
+            },
+            x: 174.0 * s,
+            y: 16.0 * s,
+            w: 42.0 * s,
+            h: 22.0 * s,
+            color: fg,
+            size_px: 11.4 * s,
+            bold: true,
+            align: OverlayTextAlign::Right,
+        },
+    ];
+    push_speaker_icon(26.0 * s, 27.0 * s, s * 0.92, volume, muted, fg, &mut cmds);
+    offset_overlay_cmds(
+        &mut cmds,
+        FLOATING_SHADOW_PAD * s,
+        FLOATING_SHADOW_PAD * s + lift_px,
+    );
+    overlay.draw_on_surface(&surface, &cmds);
+}
+
+fn create_osd_window(
+    mon: &MonitorInfo,
+    guard: &mut VelorAppState,
+    rctx: &RenderContext,
+) -> Result<OsdWindow, String> {
+    let scale = mon.scale_factor().factor();
+    let w_px = (OSD_W_DIP * scale).round() as i32;
+    let h_px = (OSD_H_DIP * scale).round() as i32;
+    let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
+    let inner_left = mon.bounds.left + (mon.bounds.width() - w_px) / 2;
+    let inner_top = mon.bounds.bottom - (148.0 * scale).round() as i32;
+    let bounds = PhysicalRect {
+        left: inner_left - pad_px,
+        top: inner_top - pad_px,
+        right: inner_left + w_px + pad_px,
+        bottom: inner_top + h_px + pad_px,
+    };
+    let (tx, ev_rx) = std::sync::mpsc::channel();
+    let host = HostWindow::create_no_activate(bounds, rctx.use_capture, tx)?;
+    let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
+    let mut capture = DesktopCaptureRoi::new(
+        &rctx.gpu.device,
+        bounds.width().max(1) as u32,
+        bounds.height().max(1) as u32,
+    )
+    .ok();
+    if !rctx.use_capture
+        && let Some(ref mut cap) = capture
+    {
+        capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
+    }
+    Ok(OsdWindow {
+        host,
+        ev_rx,
+        dcomp,
+        capture,
+        bounds,
+        scale,
+    })
+}

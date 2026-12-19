@@ -116,6 +116,7 @@ pub fn drain_host_events(
                 }
             }
             HostWindowEvent::LeftDown(px, py) => {
+                guard.dismiss_popups_requested = true;
                 let (lx, ly) = to_dip(px, py);
                 handle_left_down(&mut guard, current_frame, lx, ly);
                 rctx.scheduler.request_redraw();
@@ -135,17 +136,20 @@ pub fn drain_host_events(
                 local_y,
                 screen_x,
                 screen_y,
-            } => open_dock_right_click(
-                i18n,
-                primary_monitor,
-                current_frame,
-                &mut guard,
-                theme,
-                rctx,
-                popup,
-                to_dip(local_x, local_y),
-                (screen_x, screen_y),
-            ),
+            } => {
+                guard.dismiss_popups_requested = true;
+                open_dock_right_click(
+                    i18n,
+                    primary_monitor,
+                    current_frame,
+                    &mut guard,
+                    theme,
+                    rctx,
+                    popup,
+                    to_dip(local_x, local_y),
+                    (screen_x, screen_y),
+                );
+            }
             HostWindowEvent::ExternalDragOver(px, py) => {
                 let (lx, ly) = to_dip(px, py);
                 on_external_drag_over(&mut guard, current_frame, lx, ly, rctx);

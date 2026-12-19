@@ -1,5 +1,6 @@
 pub mod audio_mixer;
 pub mod battery;
+pub mod brightness;
 pub mod clock;
 pub mod keyboard_layout;
 pub mod media_smtc;

@@ -3,7 +3,7 @@ use i18n::I18nService;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 use crate::macos_icons::{push_search_icon, push_sidebar_badge, push_traffic_lights};
-use crate::settings_controls::ThemePalette;
+use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
 
 #[allow(clippy::too_many_arguments)]
 pub fn push_settings_chrome(
@@ -431,4 +431,43 @@ fn push_mini_desktop_chrome(
             fill: *col,
         });
     }
+}
+
+pub fn push_settings_hover_highlight(
+    hit: Option<&ControlRegion>,
+    dark: bool,
+    s: f32,
+    alpha: f32,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    if let Some(hit) = hit
+        && !matches!(
+            hit.action,
+            ControlAction::SliderIconSize
+                | ControlAction::SliderMag
+                | ControlAction::SliderSpacing
+                | ControlAction::SliderGlowIntensity
+                | ControlAction::SelectTheme(_)
+                | ControlAction::SelectWallpaper(_)
+        )
+    {
+        let hcol = if dark {
+            [1.0, 1.0, 1.0, 0.05 * alpha]
+        } else {
+            [0.0, 0.0, 0.0, 0.04 * alpha]
+        };
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x: hit.x * s,
+            y: hit.y * s,
+            w: hit.w * s,
+            h: hit.h * s,
+            radius: 8.0 * s,
+            fill: hcol,
+            border: [0.0; 4],
+        });
+    }
+}
+
+pub fn is_dark_luma(tint: [f32; 4]) -> bool {
+    0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
 }

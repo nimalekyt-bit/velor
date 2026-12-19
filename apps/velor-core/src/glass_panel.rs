@@ -427,6 +427,27 @@ pub fn build_tray_chrome_cmds(p: TrayChromeParams) -> Vec<OverlayDrawCmd> {
     cmds
 }
 
+pub fn compute_top_popover_bounds(
+    mon: core_types::PhysicalRect,
+    anchor_x: i32,
+    scale: f32,
+    pop_w: f32,
+    inner_h: f32,
+) -> core_types::PhysicalRect {
+    let w_px = (pop_w * scale).round() as i32;
+    let h_px = (inner_h * scale).round() as i32;
+    let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
+    let inner_left =
+        (anchor_x - w_px / 2).clamp(mon.left + 8, (mon.right - w_px - 8).max(mon.left + 8));
+    let inner_top = mon.top + (34.0 * scale).round() as i32;
+    core_types::PhysicalRect {
+        left: inner_left - pad_px,
+        top: inner_top - pad_px,
+        right: inner_left + w_px + pad_px,
+        bottom: inner_top + h_px + pad_px,
+    }
+}
+
 pub fn upload_tray_icons_local(
     entries: &[tray_widgets::system_tray_bridge::TrayIconEntry],
     gpu: &GpuDevice,

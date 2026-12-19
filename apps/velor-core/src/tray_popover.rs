@@ -13,10 +13,12 @@ use tray_widgets::system_tray_bridge::{SystemTrayBridge, TrayClickKind, TrayIcon
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 use win_platform::window_tracker::cursor_screen_pos;
 
+use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
     FLOATING_SHADOW_PAD, GlassPanelParams, TrayChromeParams, build_tray_chrome_cmds,
-    offset_overlay_cmds, render_glass_panel_with_icons, upload_tray_icons_local,
+    compute_top_popover_bounds, offset_overlay_cmds, render_glass_panel_with_icons,
+    upload_tray_icons_local,
 };
 use crate::state::VelorAppState;
 
@@ -66,7 +68,7 @@ impl TrayPopover {
         let scale = mon.scale_factor().factor();
         let rows = entries.len().div_ceil(COLS).clamp(1, 5);
         let inner_h = GRID_Y0 + rows as f32 * CELL_PITCH + 28.0;
-        let bounds = compute_popover_bounds(mon.bounds, anchor_screen_x, scale, inner_h);
+        let bounds = compute_top_popover_bounds(mon.bounds, anchor_screen_x, scale, POP_W, inner_h);
 
         let (tx, ev_rx) = std::sync::mpsc::channel();
         let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
@@ -83,8 +85,7 @@ impl TrayPopover {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
-        let mut open_spring = Spring::new(0.80);
-        open_spring.set_target(1.0);
+        let open_spring = new_bloom_spring();
         Ok(Self {
             host,
             ev_rx,
@@ -111,6 +112,17 @@ impl TrayPopover {
         })
     }
 
+    pub const fn is_closing(&self) -> bool {
+        self.closing
+    }
+
+    pub fn request_close(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.needs_redraw = true;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update_and_render(
         &mut self,
@@ -128,11 +140,12 @@ impl TrayPopover {
         }
         self.process_events(bridge, rctx);
 
-        let target = if self.closing { 0.0 } else { 1.0 };
-        self.open_spring.set_target(target);
-        let mut active = self
-            .open_spring
-            .step(dt, guard.config.animation_preset.tuning().into());
+        let mut active = step_popup_bloom(
+            &mut self.open_spring,
+            self.closing,
+            dt,
+            guard.config.animation_preset,
+        );
         let glide = SpringParams {
             stiffness: 360.0,
             damping: 29.0,
@@ -144,7 +157,7 @@ impl TrayPopover {
                 self.hover_init = false;
             }
         }
-        if self.closing && self.open_spring.value <= 0.14 {
+        if self.closing && self.open_spring.value <= 0.025 {
             self.host.hide();
             return true;
         }
@@ -176,8 +189,13 @@ impl TrayPopover {
         let next_h = GRID_Y0 + rows as f32 * CELL_PITCH + 28.0;
         if (next_h - self.inner_h).abs() > 1.0 {
             self.inner_h = next_h;
-            self.bounds =
-                compute_popover_bounds(self.mon_bounds, self.anchor_x, self.scale, next_h);
+            self.bounds = compute_top_popover_bounds(
+                self.mon_bounds,
+                self.anchor_x,
+                self.scale,
+                POP_W,
+                next_h,
+            );
             self.host.set_bounds(self.bounds);
             let (w, h) = (
                 self.bounds.width().max(1) as u32,
@@ -363,6 +381,7 @@ impl TrayPopover {
         );
         let s = self.scale;
         let pad_px = FLOATING_SHADOW_PAD * s;
+        let slide_y = -(1.0 - alpha) * 14.0 * s;
         let icons: Vec<IconDrawItem<'_>> = self
             .entries
             .iter()
@@ -373,7 +392,7 @@ impl TrayPopover {
                 let (tx, ty) = tile_origin(idx);
                 let off = (TILE_SZ - ICON_SZ) * 0.5;
                 Some(IconDrawItem::plain(
-                    [pad_px + (tx + off) * s, pad_px + (ty + off) * s],
+                    [pad_px + (tx + off) * s, pad_px + (ty + off) * s + slide_y],
                     [ICON_SZ * s, ICON_SZ * s],
                     if self.hovered_idx == Some(idx) {
                         0.45
@@ -402,7 +421,7 @@ impl TrayPopover {
                 specular_strength: 0.22,
                 tint_color: tint,
                 rim_color: [1.0, 1.0, 1.0, 0.18],
-                size_k: 0.91 + 0.09 * alpha,
+                size_k: 0.89 + 0.11 * alpha,
                 alpha,
                 time_sec,
             },
@@ -459,7 +478,11 @@ impl TrayPopover {
             refresh_hovered: self.refresh_hovered,
             hover_pill,
         });
-        offset_overlay_cmds(&mut cmds, FLOATING_SHADOW_PAD * s, FLOATING_SHADOW_PAD * s);
+        offset_overlay_cmds(
+            &mut cmds,
+            FLOATING_SHADOW_PAD * s,
+            FLOATING_SHADOW_PAD * s - (1.0 - alpha) * 14.0 * s,
+        );
         overlay.draw_on_surface(&surface, &cmds);
     }
 }
@@ -468,26 +491,6 @@ fn tile_origin(idx: usize) -> (f32, f32) {
     let col = (idx % COLS) as f32;
     let row = (idx / COLS) as f32;
     (GRID_X0 + col * CELL_PITCH, GRID_Y0 + row * CELL_PITCH)
-}
-
-fn compute_popover_bounds(
-    mon: PhysicalRect,
-    anchor_x: i32,
-    scale: f32,
-    inner_h: f32,
-) -> PhysicalRect {
-    let w_px = (POP_W * scale).round() as i32;
-    let h_px = (inner_h * scale).round() as i32;
-    let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
-    let inner_left =
-        (anchor_x - w_px / 2).clamp(mon.left + 8, (mon.right - w_px - 8).max(mon.left + 8));
-    let inner_top = mon.top + (34.0 * scale).round() as i32;
-    PhysicalRect {
-        left: inner_left - pad_px,
-        top: inner_top - pad_px,
-        right: inner_left + w_px + pad_px,
-        bottom: inner_top + h_px + pad_px,
-    }
 }
 
 fn tray_footer_label(pop: &TrayPopover, i18n: &I18nService) -> String {

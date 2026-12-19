@@ -25,10 +25,12 @@ use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_popup::GlassPopupMenu;
 use crate::multi_monitor::MultiMonitorManager;
 use crate::onboarding::should_show_onboarding;
+use crate::osd_popup::VolumeOsdPopup;
 use crate::preview_manager::PreviewManager;
 use crate::settings_window::SettingsWindow;
 use crate::spotlight::SpotlightPopup;
 use crate::state::VelorAppState;
+use crate::theme_morph::ThemeMorpher;
 use crate::top_bar::{TopBarAction, TopBarController, TopZone};
 use crate::tray_popover::TrayPopover;
 
@@ -43,6 +45,8 @@ pub struct UiSurfaces {
     pub calendar: Option<CalendarPopover>,
     pub settings: Option<SettingsWindow>,
     pub tray_popover: Option<TrayPopover>,
+    pub volume_osd: VolumeOsdPopup,
+    pub theme_morph: ThemeMorpher,
     pub tray_bridge: SystemTrayBridge,
     pub work_area: WorkAreaReservation,
     pub prev_work_sig: Option<(LayoutMode, TaskbarMode, bool, bool)>,
@@ -71,6 +75,8 @@ impl UiSurfaces {
             calendar: None,
             settings: None,
             tray_popover: None,
+            volume_osd: VolumeOsdPopup::new(),
+            theme_morph: ThemeMorpher::new(),
             tray_bridge: SystemTrayBridge::start(!smoke_test),
             work_area: WorkAreaReservation::default(),
             prev_work_sig: None,
@@ -274,7 +280,10 @@ pub fn step_secondary_surfaces(
         rctx,
         surfaces,
     );
-    (preview_active || popups_active, exit_req)
+    let osd_active = surfaces
+        .volume_osd
+        .tick(smoke_test, dt, time_sec, mon, guard, theme, rctx);
+    (preview_active || popups_active || osd_active, exit_req)
 }
 
 fn dispatch_top_bar_action(
@@ -289,6 +298,7 @@ fn dispatch_top_bar_action(
     surfaces.popup_monitor = Some(mon.clone());
     match act {
         TopBarAction::OpenMenu(zone, sx, sy) => {
+            dismiss_transient_popups(surfaces);
             let items = match zone {
                 TopZone::File => build_file_popup_items(i18n),
                 TopZone::View => build_view_popup_items(i18n, guard),
@@ -298,29 +308,38 @@ fn dispatch_top_bar_action(
             surfaces.popup = GlassPopupMenu::open(mon, sx, sy, items, theme, guard, rctx).ok();
         }
         TopBarAction::OpenDockMenu(sx, sy) => {
+            dismiss_transient_popups(surfaces);
             let items = build_dock_items(i18n, guard);
             surfaces.popup = GlassPopupMenu::open(mon, sx, sy, items, theme, guard, rctx).ok();
         }
-        TopBarAction::ToggleControlCenter => {
-            guard.toggle_control_center_requested = true;
-        }
-        TopBarAction::ToggleSpotlight => {
-            guard.toggle_spotlight_requested = true;
-        }
-        TopBarAction::ToggleCalendar => {
-            guard.toggle_calendar_requested = true;
-        }
-        TopBarAction::ToggleTray(anchor_x) => {
-            guard.toggle_tray_requested = Some(anchor_x);
-        }
+        TopBarAction::ToggleControlCenter => guard.toggle_control_center_requested = true,
+        TopBarAction::ToggleSpotlight => guard.toggle_spotlight_requested = true,
+        TopBarAction::ToggleCalendar => guard.toggle_calendar_requested = true,
+        TopBarAction::ToggleTray(anchor_x) => guard.toggle_tray_requested = Some(anchor_x),
+        TopBarAction::DismissPopups => dismiss_all_popups(surfaces),
     }
 }
 
-fn close_transient_popups(surfaces: &mut UiSurfaces) {
-    surfaces.control_center = None;
-    surfaces.spotlight = None;
-    surfaces.calendar = None;
-    surfaces.tray_popover = None;
+fn dismiss_transient_popups(surfaces: &mut UiSurfaces) {
+    if let Some(ref mut p) = surfaces.control_center {
+        p.request_close();
+    }
+    if let Some(ref mut p) = surfaces.spotlight {
+        p.request_close();
+    }
+    if let Some(ref mut p) = surfaces.calendar {
+        p.request_close();
+    }
+    if let Some(ref mut p) = surfaces.tray_popover {
+        p.request_close();
+    }
+}
+
+fn dismiss_all_popups(surfaces: &mut UiSurfaces) {
+    dismiss_transient_popups(surfaces);
+    if let Some(ref mut p) = surfaces.popup {
+        p.request_close();
+    }
 }
 
 fn handle_open_requests(
@@ -331,14 +350,21 @@ fn handle_open_requests(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
+    if guard.dismiss_popups_requested {
+        guard.dismiss_popups_requested = false;
+        dismiss_all_popups(surfaces);
+    }
     let target_mon = surfaces
         .popup_monitor
         .clone()
         .unwrap_or_else(|| mon.clone());
     if guard.toggle_control_center_requested {
         guard.toggle_control_center_requested = false;
-        let was = surfaces.control_center.is_some();
-        close_transient_popups(surfaces);
+        let was = surfaces
+            .control_center
+            .as_ref()
+            .is_some_and(|p| !p.is_closing());
+        dismiss_all_popups(surfaces);
         if !was {
             surfaces.control_center =
                 ControlCenterPopup::open(&target_mon, theme, guard, rctx).ok();
@@ -346,23 +372,26 @@ fn handle_open_requests(
     }
     if guard.toggle_spotlight_requested {
         guard.toggle_spotlight_requested = false;
-        let was = surfaces.spotlight.is_some();
-        close_transient_popups(surfaces);
+        let was = surfaces.spotlight.as_ref().is_some_and(|p| !p.is_closing());
+        dismiss_all_popups(surfaces);
         if !was {
             surfaces.spotlight = SpotlightPopup::open(&target_mon, guard, rctx, i18n).ok();
         }
     }
     if guard.toggle_calendar_requested {
         guard.toggle_calendar_requested = false;
-        let was = surfaces.calendar.is_some();
-        close_transient_popups(surfaces);
+        let was = surfaces.calendar.as_ref().is_some_and(|p| !p.is_closing());
+        dismiss_all_popups(surfaces);
         if !was {
             surfaces.calendar = CalendarPopover::open(&target_mon, guard, rctx).ok();
         }
     }
     if let Some(anchor_raw) = guard.toggle_tray_requested.take() {
-        let was = surfaces.tray_popover.is_some();
-        close_transient_popups(surfaces);
+        let was = surfaces
+            .tray_popover
+            .as_ref()
+            .is_some_and(|p| !p.is_closing());
+        dismiss_all_popups(surfaces);
         if !was {
             let anchor_x = if anchor_raw < 0 {
                 target_mon.bounds.right - (180.0 * target_mon.scale_factor().factor()) as i32

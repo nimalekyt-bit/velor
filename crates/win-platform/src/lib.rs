@@ -1,4 +1,5 @@
 pub mod appbar;
+pub mod clipboard;
 pub mod context_menu;
 pub mod desktop_icons;
 pub mod desktop_snapshot;

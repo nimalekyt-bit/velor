@@ -161,6 +161,9 @@ spotlight-cmd = Command
 spotlight-open = Running
 spotlight-app = Application
 cal-today = Today
+cc-display = Display
+spotlight-calc = Calculator
+spotlight-copy-hint = Enter to copy
 
 
 

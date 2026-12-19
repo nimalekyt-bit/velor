@@ -1,17 +1,21 @@
 use config::ThemeConfig;
 use core_types::{MonitorInfo, PhysicalRect};
 use i18n::I18nService;
-use physics::Spring;
+use physics::{Spring, SpringParams};
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::materials::{LiquidBubblesRequest, LiquidBubblesUniforms, MAX_GLASS_BUBBLES};
 use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
 use std::sync::mpsc::Receiver;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
+use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
 use crate::macos_icons::push_search_icon;
-use crate::spotlight_catalog::{SpotEntry, build_catalog, execute_entry};
+use crate::spotlight_catalog::{
+    SpotEntry, build_catalog, eval_math_expr, execute_entry, make_calc_entry, push_spot_row,
+    score_catalog, spot_row_at_y,
+};
 use crate::state::VelorAppState;
 
 const SPOT_W_DIP: f32 = 560.0;
@@ -29,9 +33,11 @@ pub struct SpotlightPopup {
     scale: f32,
     open_spring: Spring,
     height_spring: Spring,
+    sel_y: Spring,
     closing: bool,
     query: String,
     catalog: Vec<SpotEntry>,
+    calc_entry: Option<SpotEntry>,
     matches: Vec<usize>,
     selected: usize,
     hovered: Option<usize>,
@@ -74,8 +80,7 @@ impl SpotlightPopup {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
-        let mut open_spring = Spring::new(0.84);
-        open_spring.set_target(1.0);
+        let open_spring = new_bloom_spring();
         let catalog = build_catalog(guard, i18n);
         let mut pop = Self {
             host,
@@ -86,9 +91,11 @@ impl SpotlightPopup {
             scale,
             open_spring,
             height_spring: Spring::new(SPOT_EMPTY_H_DIP),
+            sel_y: Spring::new(SPOT_EMPTY_H_DIP + 6.0),
             closing: false,
             query: String::new(),
             catalog,
+            calc_entry: None,
             matches: Vec::new(),
             selected: 0,
             hovered: None,
@@ -96,8 +103,33 @@ impl SpotlightPopup {
             last_caret_phase: 0,
             needs_redraw: true,
         };
-        pop.recompute_matches();
+        pop.recompute_matches(i18n);
         Ok(pop)
+    }
+
+    pub const fn is_closing(&self) -> bool {
+        self.closing
+    }
+
+    pub fn request_close(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.needs_redraw = true;
+        }
+    }
+
+    fn visible_count(&self) -> usize {
+        self.matches.len() + usize::from(self.calc_entry.is_some())
+    }
+
+    fn entry_at_row(&self, row: usize) -> Option<&SpotEntry> {
+        if let Some(ref calc) = self.calc_entry {
+            if row == 0 {
+                return Some(calc);
+            }
+            return self.matches.get(row - 1).map(|&i| &self.catalog[i]);
+        }
+        self.matches.get(row).map(|&i| &self.catalog[i])
     }
 
     pub fn update_and_render(
@@ -112,25 +144,38 @@ impl SpotlightPopup {
         let mut dirty = false;
         while let Ok(ev) = self.ev_rx.try_recv() {
             dirty = true;
-            self.handle_event(ev, guard, theme);
+            self.handle_event(ev, i18n, guard, theme);
         }
-        let target_h = if self.matches.is_empty() {
+        let vis_n = self.visible_count();
+        let target_h = if vis_n == 0 {
             SPOT_EMPTY_H_DIP
         } else {
-            SPOT_EMPTY_H_DIP + 12.0 + self.matches.len() as f32 * SPOT_ROW_H_DIP
+            SPOT_EMPTY_H_DIP + 12.0 + vis_n as f32 * SPOT_ROW_H_DIP
         };
         let tuning = guard.config.animation_preset.tuning().into();
-        self.open_spring
-            .set_target(if self.closing { 0.0 } else { 1.0 });
-        dirty |= self.open_spring.step(dt, tuning);
+        dirty |= step_popup_bloom(
+            &mut self.open_spring,
+            self.closing,
+            dt,
+            guard.config.animation_preset,
+        );
         self.height_spring.set_target(target_h);
         dirty |= self.height_spring.step(dt, tuning);
+        self.sel_y
+            .set_target(SPOT_EMPTY_H_DIP + 6.0 + self.selected as f32 * SPOT_ROW_H_DIP);
+        dirty |= self.sel_y.step(
+            dt,
+            SpringParams {
+                stiffness: 380.0,
+                damping: 30.0,
+            },
+        );
         let phase = (time_sec * 2.0) as i32 % 2;
         if !self.query.is_empty() && phase != self.last_caret_phase {
             self.last_caret_phase = phase;
             dirty = true;
         }
-        if self.closing && self.open_spring.value <= 0.14 {
+        if self.closing && self.open_spring.value <= 0.025 {
             self.host.hide();
             return true;
         }
@@ -150,23 +195,25 @@ impl SpotlightPopup {
     fn handle_event(
         &mut self,
         ev: HostWindowEvent,
+        i18n: &I18nService,
         guard: &mut VelorAppState,
         theme: &mut ThemeConfig,
     ) {
         match ev {
             HostWindowEvent::KeyChar(ch) => {
                 self.query.push(ch);
-                self.recompute_matches();
+                self.recompute_matches(i18n);
             }
             HostWindowEvent::KeyDown(vk) => match vk {
                 0x08 => {
                     self.query.pop();
-                    self.recompute_matches();
+                    self.recompute_matches(i18n);
                 }
                 0x26 => self.selected = self.selected.saturating_sub(1),
                 0x28 | 0x09 => {
-                    if !self.matches.is_empty() {
-                        self.selected = (self.selected + 1).min(self.matches.len() - 1);
+                    let count = self.visible_count();
+                    if count > 0 {
+                        self.selected = (self.selected + 1).min(count - 1);
                     }
                 }
                 0x0D => self.activate_index(self.selected, guard, theme),
@@ -176,7 +223,14 @@ impl SpotlightPopup {
                 let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                 let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
                 self.cursor_local = Some((lx, ly));
-                self.hovered = row_at_y(lx, ly, self.matches.len());
+                self.hovered = spot_row_at_y(
+                    lx,
+                    ly,
+                    SPOT_W_DIP,
+                    SPOT_EMPTY_H_DIP,
+                    SPOT_ROW_H_DIP,
+                    self.visible_count(),
+                );
                 if let Some(idx) = self.hovered {
                     self.selected = idx;
                 }
@@ -188,7 +242,14 @@ impl SpotlightPopup {
             HostWindowEvent::LeftClick(px, py) => {
                 let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                 let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
-                if let Some(idx) = row_at_y(lx, ly, self.matches.len()) {
+                if let Some(idx) = spot_row_at_y(
+                    lx,
+                    ly,
+                    SPOT_W_DIP,
+                    SPOT_EMPTY_H_DIP,
+                    SPOT_ROW_H_DIP,
+                    self.visible_count(),
+                ) {
                     self.activate_index(idx, guard, theme);
                 }
             }
@@ -197,47 +258,23 @@ impl SpotlightPopup {
         }
     }
 
-    fn recompute_matches(&mut self) {
-        let q = self.query.trim().to_lowercase();
-        let mut scored: Vec<(i32, usize)> = Vec::new();
-        for (idx, item) in self.catalog.iter().enumerate() {
-            if q.is_empty() {
-                if matches!(
-                    item.target,
-                    crate::spotlight_catalog::EntryTarget::VelorSettings
-                        | crate::spotlight_catalog::EntryTarget::ControlCenter
-                        | crate::spotlight_catalog::EntryTarget::NextTheme
-                        | crate::spotlight_catalog::EntryTarget::Terminal
-                        | crate::spotlight_catalog::EntryTarget::Window(_)
-                ) {
-                    scored.push((idx as i32, idx));
-                }
-                continue;
-            }
-            let title_l = item.title.to_lowercase();
-            let sub_l = item.subtitle.to_lowercase();
-            if title_l.starts_with(&q) {
-                scored.push((0, idx));
-            } else if title_l.contains(&q) {
-                scored.push((1, idx));
-            } else if sub_l.contains(&q) {
-                scored.push((2, idx));
-            }
-        }
-        scored.sort_by_key(|&(score, idx)| (score, idx));
-        self.matches = scored
-            .into_iter()
-            .map(|(_, idx)| idx)
-            .take(SPOT_MAX_ROWS)
-            .collect();
+    fn recompute_matches(&mut self, i18n: &I18nService) {
+        self.calc_entry =
+            eval_math_expr(&self.query).map(|ans| make_calc_entry(&self.query, &ans, i18n));
+        let max_cat = if self.calc_entry.is_some() {
+            SPOT_MAX_ROWS - 1
+        } else {
+            SPOT_MAX_ROWS
+        };
+        self.matches = score_catalog(&self.catalog, &self.query, max_cat);
         self.selected = 0;
     }
 
     fn activate_index(&mut self, row: usize, guard: &mut VelorAppState, theme: &mut ThemeConfig) {
-        let Some(&cat_idx) = self.matches.get(row) else {
+        let Some(entry) = self.entry_at_row(row) else {
             return;
         };
-        execute_entry(&self.catalog[cat_idx].target, guard, theme);
+        execute_entry(&entry.target, guard, theme);
         self.closing = true;
     }
 
@@ -245,7 +282,7 @@ impl SpotlightPopup {
         &self,
         time_sec: f32,
         i18n: &I18nService,
-        _guard: &VelorAppState,
+        guard: &VelorAppState,
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) {
@@ -254,10 +291,7 @@ impl SpotlightPopup {
             .height_spring
             .value
             .clamp(SPOT_EMPTY_H_DIP, SPOT_MAX_H_DIP);
-        let dark = 0.2126 * theme.tint_color[0]
-            + 0.7152 * theme.tint_color[1]
-            + 0.0722 * theme.tint_color[2]
-            < 0.46;
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
         let tint = if dark {
             [0.09, 0.11, 0.16, 0.24]
         } else {
@@ -265,6 +299,8 @@ impl SpotlightPopup {
         };
         let (sw, sh) = self.dcomp.size();
         let pad_px = FLOATING_SHADOW_PAD * self.scale;
+        let slide_y = -(1.0 - alpha) * 10.0 * self.scale;
+        let scale_k = 0.92 + 0.08 * alpha;
         let has_bg = self.capture.as_ref().is_some_and(|c| c.has_valid_frame);
         let bg_srv = has_bg
             .then(|| self.capture.as_ref().map(|c| c.srv()))
@@ -273,12 +309,12 @@ impl SpotlightPopup {
         let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
         rects[0] = [
             pad_px + (SPOT_W_DIP * 0.5) * self.scale,
-            pad_px + (cur_h * 0.5) * self.scale,
-            (SPOT_W_DIP * 0.5) * self.scale,
-            (cur_h * 0.5) * self.scale,
+            pad_px + (cur_h * 0.5) * self.scale + slide_y,
+            (SPOT_W_DIP * 0.5) * self.scale * scale_k,
+            (cur_h * 0.5) * self.scale * scale_k,
         ];
         flags[0] = [
-            22.0 * self.scale,
+            22.0 * self.scale * scale_k,
             0.0,
             if self.cursor_local.is_some() {
                 1.0
@@ -292,6 +328,17 @@ impl SpotlightPopup {
             .map_or([sw as f32 * 0.5, pad_px + 33.0 * self.scale], |(cx, cy)| {
                 [pad_px + cx * self.scale, pad_px + cy * self.scale]
             });
+        let row_icon_paths = self.collect_row_icons(guard, rctx);
+        let (icon_draws, icon_rows) = crate::control_center_anim::build_spot_icon_draws(
+            &row_icon_paths,
+            &rctx.icon_cache,
+            pad_px,
+            self.scale,
+            SPOT_EMPTY_H_DIP + 6.0,
+            SPOT_ROW_H_DIP,
+            slide_y,
+            alpha,
+        );
         rctx.render_engine.render_liquid_bubbles(
             &rctx.gpu.device,
             &rctx.gpu.context,
@@ -313,17 +360,43 @@ impl SpotlightPopup {
                     rects,
                     radii_flags: flags,
                 },
+                icons: &icon_draws,
             },
         );
-        self.draw_overlay(alpha, dark, time_sec, i18n, rctx);
+        self.draw_overlay(alpha, slide_y, dark, time_sec, &icon_rows, i18n, rctx);
         let _ = self.dcomp.present_immediate();
     }
 
+    fn collect_row_icons(
+        &self,
+        guard: &VelorAppState,
+        rctx: &mut RenderContext,
+    ) -> Vec<(usize, String)> {
+        let mut out = Vec::new();
+        for row_idx in 0..self.visible_count() {
+            if let Some(p) = self
+                .entry_at_row(row_idx)
+                .and_then(|e| e.icon_path.as_ref())
+            {
+                crate::spotlight_catalog::ensure_spot_icon(
+                    p,
+                    guard.config.uniform_macos_icons,
+                    rctx,
+                );
+                out.push((row_idx, p.clone()));
+            }
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw_overlay(
         &self,
         alpha: f32,
+        slide_y: f32,
         dark: bool,
         time_sec: f32,
+        icon_rows: &[usize],
         i18n: &I18nService,
         rctx: &RenderContext,
     ) {
@@ -363,9 +436,9 @@ impl SpotlightPopup {
             bold: false,
             align: OverlayTextAlign::Left,
         });
-        self.push_results_overlay(s, alpha, fg, sub, &mut cmds);
+        self.push_results_overlay(s, alpha, fg, sub, icon_rows, &mut cmds);
         let pad_px = FLOATING_SHADOW_PAD * s;
-        offset_overlay_cmds(&mut cmds, pad_px, pad_px);
+        offset_overlay_cmds(&mut cmds, pad_px, pad_px + slide_y);
         overlay.draw_on_surface(&surface, &cmds);
     }
 
@@ -375,9 +448,11 @@ impl SpotlightPopup {
         alpha: f32,
         fg: [f32; 4],
         sub: [f32; 4],
+        icon_rows: &[usize],
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
-        if self.matches.is_empty() {
+        let count = self.visible_count();
+        if count == 0 {
             return;
         }
         cmds.push(OverlayDrawCmd::Line {
@@ -388,119 +463,32 @@ impl SpotlightPopup {
             width: 1.0,
             color: [fg[0], fg[1], fg[2], 0.14 * alpha],
         });
-        for (row_idx, &cat_idx) in self.matches.iter().enumerate() {
-            let entry = &self.catalog[cat_idx];
-            push_spot_row(
-                row_idx,
-                row_idx == self.selected,
-                entry,
-                s,
-                alpha,
-                fg,
-                sub,
-                cmds,
-            );
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_spot_row(
-    row_idx: usize,
-    active: bool,
-    entry: &SpotEntry,
-    s: f32,
-    alpha: f32,
-    fg: [f32; 4],
-    sub: [f32; 4],
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    let ry = SPOT_EMPTY_H_DIP + 6.0 + row_idx as f32 * SPOT_ROW_H_DIP;
-    if active {
         cmds.push(OverlayDrawCmd::RoundedPill {
             x: 12.0 * s,
-            y: ry * s,
+            y: self.sel_y.value * s,
             w: (SPOT_W_DIP - 24.0) * s,
             h: (SPOT_ROW_H_DIP - 4.0) * s,
             radius: 10.0 * s,
             fill: [0.04, 0.52, 1.00, 0.88 * alpha],
             border: [1.0, 1.0, 1.0, 0.18 * alpha],
         });
+        for row_idx in 0..count {
+            if let Some(entry) = self.entry_at_row(row_idx) {
+                push_spot_row(
+                    row_idx,
+                    row_idx == self.selected,
+                    icon_rows.contains(&row_idx),
+                    entry,
+                    SPOT_W_DIP,
+                    SPOT_EMPTY_H_DIP,
+                    SPOT_ROW_H_DIP,
+                    s,
+                    alpha,
+                    fg,
+                    sub,
+                    cmds,
+                );
+            }
+        }
     }
-    let title_col = if active { [1.0, 1.0, 1.0, alpha] } else { fg };
-    let sub_col = if active {
-        [1.0, 1.0, 1.0, 0.78 * alpha]
-    } else {
-        sub
-    };
-    let bc = entry.badge_color;
-    cmds.extend([
-        OverlayDrawCmd::RoundedPill {
-            x: 24.0 * s,
-            y: (ry + 7.0) * s,
-            w: 28.0 * s,
-            h: 28.0 * s,
-            radius: 7.0 * s,
-            fill: [bc[0], bc[1], bc[2], 0.92 * alpha],
-            border: [1.0, 1.0, 1.0, 0.25 * alpha],
-        },
-        OverlayDrawCmd::Text {
-            text: entry
-                .title
-                .chars()
-                .next()
-                .unwrap_or('V')
-                .to_uppercase()
-                .to_string(),
-            x: 24.0 * s,
-            y: (ry + 7.0) * s,
-            w: 28.0 * s,
-            h: 28.0 * s,
-            color: [1.0, 1.0, 1.0, alpha],
-            size_px: 13.0 * s,
-            bold: true,
-            align: OverlayTextAlign::Center,
-        },
-        OverlayDrawCmd::Text {
-            text: entry.title.clone(),
-            x: 62.0 * s,
-            y: (ry + 5.0) * s,
-            w: 360.0 * s,
-            h: 20.0 * s,
-            color: title_col,
-            size_px: 13.2 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Text {
-            text: entry.subtitle.clone(),
-            x: 62.0 * s,
-            y: (ry + 23.0) * s,
-            w: 360.0 * s,
-            h: 15.0 * s,
-            color: sub_col,
-            size_px: 10.6 * s,
-            bold: false,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Text {
-            text: entry.kind_tag.clone(),
-            x: (SPOT_W_DIP - 134.0) * s,
-            y: ry * s,
-            w: 108.0 * s,
-            h: (SPOT_ROW_H_DIP - 4.0) * s,
-            color: sub_col,
-            size_px: 10.8 * s,
-            bold: false,
-            align: OverlayTextAlign::Right,
-        },
-    ]);
-}
-
-fn row_at_y(lx: f32, ly: f32, count: usize) -> Option<usize> {
-    if !(12.0..=SPOT_W_DIP - 12.0).contains(&lx) || ly < SPOT_EMPTY_H_DIP + 6.0 {
-        return None;
-    }
-    let idx = ((ly - (SPOT_EMPTY_H_DIP + 6.0)) / SPOT_ROW_H_DIP) as usize;
-    (idx < count).then_some(idx)
 }

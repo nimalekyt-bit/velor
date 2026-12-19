@@ -1,29 +1,31 @@
 use config::ThemeConfig;
-use config::schema::GlowEffect;
-use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
 use physics::Spring;
 use render_engine::DCompSurface;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
-use render_engine::materials::{LiquidBubblesRequest, LiquidBubblesUniforms};
+use render_engine::icon_atlas::IconGpuCache;
+use render_engine::materials::{IconDrawItem, LiquidBubblesRequest, LiquidBubblesUniforms};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 use tray_widgets::audio_mixer::{
     AppAudioSession, adjust_master_volume, list_audio_sessions, read_master_audio,
     set_master_volume, set_session_volume, toggle_master_mute,
 };
-use tray_widgets::media_smtc::{
-    MediaNowPlaying, read_now_playing, send_media_next, send_media_play_pause, send_media_prev,
-};
+use tray_widgets::brightness::{read_primary_brightness, set_primary_brightness};
+use tray_widgets::media_smtc::{MediaNowPlaying, read_now_playing};
 use tray_widgets::network::read_network_status;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
+use crate::control_center_anim::{
+    CcAnimState, handle_studio_click, hit_circle, is_dark_tint, new_bloom_spring, step_popup_bloom,
+    toggle_replace_taskbar,
+};
 use crate::control_center_ui::{
     CC_H_DIP, CC_W_DIP, CcDrawCtx, build_cc_bubble_layout, build_control_center_cmds, hit_cc_bubble,
 };
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
-use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,10 +43,13 @@ pub struct ControlCenterPopup {
     bounds: PhysicalRect,
     scale: f32,
     open_spring: Spring,
+    anim: CcAnimState,
     closing: bool,
     dragging_slider: Option<SliderTarget>,
+    pressed_bubble: Option<usize>,
     cursor_local: Option<(f32, f32)>,
     hover_bubble: Option<usize>,
+    brightness: Option<f32>,
     volume: f32,
     muted: bool,
     net_online: bool,
@@ -52,6 +57,8 @@ pub struct ControlCenterPopup {
     mixer_open: bool,
     sessions: Vec<AppAudioSession>,
     now_playing: Option<MediaNowPlaying>,
+    art_cache: IconGpuCache,
+    art_key: String,
     last_media_poll: Instant,
     last_eq_frame: Instant,
     needs_redraw: bool,
@@ -91,14 +98,14 @@ impl ControlCenterPopup {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
-        let mut open_spring = Spring::new(0.80);
-        open_spring.set_target(1.0);
+        let open_spring = new_bloom_spring();
         let audio = read_master_audio();
         let volume = audio.map_or(0.5, |a| a.volume_scalar);
         let muted = audio.is_some_and(|a| a.muted);
         let net_online = read_network_status().connected;
         let desktop_hidden = !win_platform::desktop_icons::are_desktop_icons_visible();
         let now_playing = read_now_playing();
+        let brightness = read_primary_brightness();
         Ok(Self {
             host,
             ev_rx,
@@ -107,10 +114,13 @@ impl ControlCenterPopup {
             bounds,
             scale,
             open_spring,
+            anim: CcAnimState::new(),
             closing: false,
             dragging_slider: None,
+            pressed_bubble: None,
             cursor_local: None,
             hover_bubble: None,
+            brightness,
             volume,
             muted,
             net_online,
@@ -118,10 +128,23 @@ impl ControlCenterPopup {
             mixer_open: false,
             sessions: Vec::new(),
             now_playing,
+            art_cache: IconGpuCache::new(4),
+            art_key: String::new(),
             last_media_poll: Instant::now(),
             last_eq_frame: Instant::now(),
             needs_redraw: true,
         })
+    }
+
+    pub const fn is_closing(&self) -> bool {
+        self.closing
+    }
+
+    pub fn request_close(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.needs_redraw = true;
+        }
     }
 
     pub fn update_and_render(
@@ -150,12 +173,16 @@ impl ControlCenterPopup {
             dirty = true;
             self.handle_event(ev, guard, theme);
         }
-        let target = if self.closing { 0.0 } else { 1.0 };
-        self.open_spring.set_target(target);
+        dirty |= step_popup_bloom(
+            &mut self.open_spring,
+            self.closing,
+            dt,
+            guard.config.animation_preset,
+        );
         dirty |= self
-            .open_spring
-            .step(dt, guard.config.animation_preset.tuning().into());
-        if self.closing && self.open_spring.value <= 0.12 {
+            .anim
+            .step(dt, self.hover_bubble, self.pressed_bubble, self.mixer_open);
+        if self.closing && self.open_spring.value <= 0.025 {
             self.host.hide();
             return true;
         }
@@ -182,6 +209,7 @@ impl ControlCenterPopup {
             HostWindowEvent::LeftDown(px, py) => {
                 let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                 let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
+                self.pressed_bubble = hit_cc_bubble(lx, ly, self.mixer_open);
                 if self.mixer_open {
                     for idx in 0..self.sessions.len().min(4) {
                         let ry = 296.0 + idx as f32 * 40.0;
@@ -211,8 +239,10 @@ impl ControlCenterPopup {
             HostWindowEvent::CursorLeft => {
                 self.cursor_local = None;
                 self.hover_bubble = None;
+                self.pressed_bubble = None;
             }
             HostWindowEvent::LeftClick(px, py) => {
+                self.pressed_bubble = None;
                 let was_slider = self.dragging_slider.take().is_some();
                 if !was_slider {
                     self.handle_click(
@@ -245,8 +275,14 @@ impl ControlCenterPopup {
         match target {
             SliderTarget::Glow => {
                 let ratio = ((lx - 56.0) / 248.0).clamp(0.0, 1.0);
-                guard.config.glow_intensity = ratio * 1.5;
-                guard.config_dirty = true;
+                if self.brightness.is_some() {
+                    if let Some(b) = set_primary_brightness(ratio) {
+                        self.brightness = Some(b);
+                    }
+                } else {
+                    guard.config.glow_intensity = ratio * 1.5;
+                    guard.config_dirty = true;
+                }
             }
             SliderTarget::Sound => {
                 let ratio = ((lx - 56.0) / 216.0).clamp(0.0, 1.0);
@@ -324,7 +360,7 @@ impl ControlCenterPopup {
     }
 
     fn render(
-        &self,
+        &mut self,
         time_sec: f32,
         i18n: &I18nService,
         guard: &VelorAppState,
@@ -344,16 +380,26 @@ impl ControlCenterPopup {
             .then(|| self.capture.as_ref().map(|c| c.srv()))
             .flatten();
         let pad_px = FLOATING_SHADOW_PAD * self.scale;
+        let mixer_t = self.anim.mixer.value.clamp(0.0, 1.0);
         let (rects, radii_flags, count) = build_cc_bubble_layout(
             self.scale,
             pad_px,
+            alpha,
             guard.config.game_guard.enabled,
             guard.config.taskbar_mode == TaskbarMode::ReplaceWindows,
             guard.config.smart_autohide,
             guard.config.window_previews_enabled,
-            self.hover_bubble,
-            self.mixer_open,
+            &self.anim.hover_vals(),
+            &self.anim.press_vals(),
+            mixer_t,
         );
+        crate::control_center_media::sync_album_art_cache(
+            self.now_playing.as_ref(),
+            &rctx.gpu,
+            &mut self.art_cache,
+            &mut self.art_key,
+        );
+        let art_icons = art_icon_items(&self.art_cache, &self.art_key, pad_px, self.scale, alpha);
         let cursor_px = self
             .cursor_local
             .map_or([sw as f32 * 0.5, sh as f32 * 0.5], |(cx, cy)| {
@@ -380,6 +426,7 @@ impl ControlCenterPopup {
                     rects,
                     radii_flags,
                 },
+                icons: &art_icons,
             },
         );
         self.draw_overlay(alpha, dark, time_sec, i18n, guard, theme, rctx);
@@ -416,6 +463,8 @@ impl ControlCenterPopup {
             sub: [fg[0], fg[1], fg[2], 0.76 * alpha],
             net_online: self.net_online,
             desktop_hidden: self.desktop_hidden,
+            brightness: self.brightness,
+            has_album_art: !self.art_key.is_empty(),
             volume: self.volume,
             muted: self.muted,
             mixer_open: self.mixer_open,
@@ -426,80 +475,34 @@ impl ControlCenterPopup {
             theme,
         });
         let pad_px = FLOATING_SHADOW_PAD * self.scale;
-        offset_overlay_cmds(&mut cmds, pad_px, pad_px);
+        offset_overlay_cmds(
+            &mut cmds,
+            pad_px,
+            pad_px - (1.0 - alpha) * 14.0 * self.scale,
+        );
         overlay.draw_on_surface(&surface, &cmds);
     }
 }
 
-fn hit_circle(lx: f32, ly: f32, cx: f32, cy: f32, r: f32) -> bool {
-    let (dx, dy) = (lx - cx, ly - cy);
-    dx * dx + dy * dy <= r * r
-}
-
-fn is_dark_tint(tint: [f32; 4]) -> bool {
-    0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
-}
-
-fn toggle_replace_taskbar(guard: &mut VelorAppState) {
-    guard.config.taskbar_mode = if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
-        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
-        TaskbarMode::KeepWindows
-    } else {
-        guard.config.layout = LayoutMode::DualBar;
-        let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
-        TaskbarMode::ReplaceWindows
+fn art_icon_items<'a>(
+    cache: &'a IconGpuCache,
+    key: &str,
+    pad_px: f32,
+    scale: f32,
+    alpha: f32,
+) -> Vec<IconDrawItem<'a>> {
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let Some(srv) = cache.get(key) else {
+        return Vec::new();
     };
-    guard.config_dirty = true;
-}
-
-fn handle_studio_click(
-    lx: f32,
-    ly: f32,
-    has_media: bool,
-    guard: &mut VelorAppState,
-    theme: &mut ThemeConfig,
-) {
-    if has_media && ly >= 114.0 {
-        if lx < 242.0 {
-            send_media_prev();
-        } else if lx < 292.0 {
-            send_media_play_pause();
-        } else {
-            send_media_next();
-        }
-        return;
-    }
-    if ly < 114.0 {
-        shift_theme(1, guard, theme);
-        return;
-    }
-    if lx < 242.0 {
-        shift_theme(-1, guard, theme);
-    } else if lx < 292.0 {
-        guard.config.glow_effect = match guard.config.glow_effect {
-            GlowEffect::Auto => GlowEffect::SoftBloom,
-            GlowEffect::SoftBloom => GlowEffect::LiquidFlow,
-            GlowEffect::LiquidFlow => GlowEffect::NeonRing,
-            GlowEffect::NeonRing => GlowEffect::AuroraPrism,
-            GlowEffect::AuroraPrism => GlowEffect::Off,
-            GlowEffect::Off => GlowEffect::Auto,
-        };
-        guard.config_dirty = true;
-    } else {
-        shift_theme(1, guard, theme);
-    }
-}
-
-fn shift_theme(delta: isize, guard: &mut VelorAppState, theme: &mut ThemeConfig) {
-    let ids = ThemeConfig::builtin_ids();
-    let len = ids.len() as isize;
-    let cur = ids
-        .iter()
-        .position(|&id| id == guard.config.active_theme)
-        .unwrap_or(0) as isize;
-    let next = (cur + delta).rem_euclid(len) as usize;
-    guard.config.active_theme = ids[next].to_owned();
-    *theme = load_active_theme(&guard.config, guard.safe_mode);
-    guard.backdrop_refresh_requested = true;
-    guard.config_dirty = true;
+    let art_slide = -(1.0 - alpha) * (12.0 + 26.0 * 0.025) * scale;
+    vec![IconDrawItem::plain(
+        [pad_px + 204.0 * scale, pad_px + 26.0 * scale + art_slide],
+        [44.0 * scale, 44.0 * scale],
+        0.0,
+        alpha,
+        srv,
+    )]
 }

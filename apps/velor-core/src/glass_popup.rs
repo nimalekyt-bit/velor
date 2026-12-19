@@ -6,6 +6,7 @@ use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
 use std::sync::mpsc::Receiver;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
+use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
     FLOATING_SHADOW_PAD, GlassPanelParams, offset_overlay_cmds, render_glass_panel,
@@ -120,8 +121,7 @@ impl GlassPopupMenu {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
         host.show_activated();
-        let mut open_spring = Spring::new(0.76);
-        open_spring.set_target(1.0);
+        let open_spring = new_bloom_spring();
         Ok(Self {
             host,
             ev_rx,
@@ -141,6 +141,13 @@ impl GlassPopupMenu {
             closing: false,
             needs_redraw: true,
         })
+    }
+
+    pub fn request_close(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.needs_redraw = true;
+        }
     }
 
     pub fn update_and_render(
@@ -197,14 +204,15 @@ impl GlassPopupMenu {
                 _ => {}
             }
         }
-        let target = if self.closing { 0.0 } else { 1.0 };
-        self.open_spring.set_target(target);
-        let mut active = self
-            .open_spring
-            .step(dt, guard.config.animation_preset.tuning().into());
+        let mut active = step_popup_bloom(
+            &mut self.open_spring,
+            self.closing,
+            dt,
+            guard.config.animation_preset,
+        );
         active |= self.step_hover_spring(dt);
 
-        if self.closing && self.open_spring.value <= 0.12 {
+        if self.closing && self.open_spring.value <= 0.025 {
             self.host.hide();
             return (chosen, true);
         }
@@ -350,7 +358,8 @@ impl GlassPopupMenu {
             );
         }
         let pad_px = FLOATING_SHADOW_PAD * s;
-        offset_overlay_cmds(&mut cmds, pad_px, pad_px);
+        let slide_y = -(1.0 - alpha) * 8.0 * s;
+        offset_overlay_cmds(&mut cmds, pad_px, pad_px + slide_y);
         overlay.draw_on_surface(&surface, &cmds);
     }
 }

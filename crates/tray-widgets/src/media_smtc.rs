@@ -1,18 +1,28 @@
+use std::sync::{Mutex, OnceLock};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionMediaProperties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
+use windows::Storage::Streams::DataReader;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
     VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+type ArtResult = (Option<(u32, u32, Vec<u8>)>, Option<[f32; 3]>);
+type CachedArt = (String, String, ArtResult);
+
+static ART_CACHE: OnceLock<Mutex<Option<CachedArt>>> = OnceLock::new();
+
+#[derive(Debug, Clone)]
 pub struct MediaNowPlaying {
     pub title: String,
     pub artist: String,
     pub is_playing: bool,
+    pub art_rgba: Option<(u32, u32, Vec<u8>)>,
+    pub art_accent: Option<[f32; 3]>,
 }
 
 #[must_use]
@@ -34,11 +44,61 @@ pub fn read_now_playing() -> Option<MediaNowPlaying> {
         .GetPlaybackInfo()
         .and_then(|info| info.PlaybackStatus())
         .is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+    let (art_rgba, art_accent) = read_cached_art(&title, &artist, &props);
     Some(MediaNowPlaying {
         title,
         artist,
         is_playing,
+        art_rgba,
+        art_accent,
     })
+}
+
+fn read_cached_art(
+    title: &str,
+    artist: &str,
+    props: &GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> ArtResult {
+    let lock = ART_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock()
+        && let Some((ct, ca, cached)) = &*guard
+        && ct == title
+        && ca == artist
+    {
+        return cached.clone();
+    }
+    let fetched = decode_smtc_thumbnail(props);
+    let res: ArtResult = match fetched {
+        Some((rgba, accent)) => (Some((96, 96, rgba)), Some(accent)),
+        None => (None, None),
+    };
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((title.to_owned(), artist.to_owned(), res.clone()));
+    }
+    res
+}
+
+fn decode_smtc_thumbnail(
+    props: &GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Option<(Vec<u8>, [f32; 3])> {
+    let thumb_ref = props.Thumbnail().ok()?;
+    let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > 4 * 1024 * 1024 {
+        return None;
+    }
+    let size_u32 = size as u32;
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    let loaded = reader.LoadAsync(size_u32).ok()?.get().ok()?;
+    if loaded == 0 {
+        return None;
+    }
+    let mut buf = vec![0_u8; loaded as usize];
+    reader.ReadBytes(&mut buf).ok()?;
+    let mut rgba = win_platform::image_decode::decode_bytes_scaled_rgba(&buf, 96, 96)?;
+    let accent = win_platform::image_decode::dominant_vibrant_rgb(&rgba);
+    win_platform::image_decode::apply_rounded_rect_mask(&mut rgba, 96, 96, 22.0);
+    Some((rgba, accent))
 }
 
 pub fn send_media_prev() {

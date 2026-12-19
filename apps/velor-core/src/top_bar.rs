@@ -45,6 +45,7 @@ pub enum TopBarAction {
     ToggleSpotlight,
     ToggleCalendar,
     ToggleTray(i32),
+    DismissPopups,
 }
 
 pub struct TopBarController {
@@ -308,6 +309,8 @@ impl TopBarController {
                     .copied()
                 {
                     self.handle_zone_click(zone, x1, x2, actions, i18n);
+                } else {
+                    actions.push(TopBarAction::DismissPopups);
                 }
             }
             HostWindowEvent::RightClick {
@@ -344,6 +347,7 @@ impl TopBarController {
             }
             TopZone::Search => actions.push(TopBarAction::ToggleSpotlight),
             TopZone::Keyboard => {
+                actions.push(TopBarAction::DismissPopups);
                 cycle_keyboard_layout();
                 self.poll_widgets(i18n);
             }
