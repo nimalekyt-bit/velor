@@ -26,7 +26,7 @@ win-key-velor = Open Velor launcher
 win-key-custom = Launch third-party launcher
 
 onboarding-title = Welcome to Velor
-onboarding-subtitle = Pick your preferred layout and style. Everything remains customizable anytime.
+onboarding-subtitle = Pick your layout and style — customizable anytime.
 onboarding-items-count = { $count ->
     [one] { $count } window open
    *[other] { $count } windows open
@@ -169,6 +169,13 @@ stack-empty = Folder is empty
 stack-open-folder = Open in Explorer
 menu-recent-tag = Recent
 onboarding-start = Start Velor
+onboarding-lang-label = Language
+onboarding-style-label = Appearance
+onboarding-taskbar-label = Taskbar Mode
+onboarding-replace-title = Replace Windows Taskbar
+onboarding-replace-desc = Full macOS look + Watchdog safety
+onboarding-keep-title = Keep Windows Taskbar
+onboarding-keep-desc = Run Velor Dock alongside Windows
 settings-auto-day-night = Auto Day / Night Theme
 settings-import-theme = Import .velortheme
 settings-export-theme = Export .velortheme

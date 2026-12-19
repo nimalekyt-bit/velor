@@ -26,7 +26,7 @@ win-key-velor = Открывать лаунчер Velor
 win-key-custom = Запускать сторонний лаунчер
 
 onboarding-title = Добро пожаловать в Velor
-onboarding-subtitle = Выберите удобную раскладку и стиль. Все настройки можно изменить позже.
+onboarding-subtitle = Выберите стиль и режим — всё можно изменить позже.
 onboarding-items-count = { $count ->
     [one] { $count } окно открыто
     [few] { $count } окна открыто
@@ -170,6 +170,13 @@ stack-empty = Папка пуста
 stack-open-folder = Открыть в Проводнике
 menu-recent-tag = Недавнее
 onboarding-start = Запустить Velor
+onboarding-lang-label = Язык интерфейса
+onboarding-style-label = Стиль оформления
+onboarding-taskbar-label = Режим панели задач
+onboarding-replace-title = Заменить панель Windows
+onboarding-replace-desc = Полный вид macOS + защита Watchdog
+onboarding-keep-title = Оставить панель Windows
+onboarding-keep-desc = Работать вместе с панелью Windows
 settings-auto-day-night = Авто-тема День / Ночь
 settings-import-theme = Импорт .velortheme
 settings-export-theme = Экспорт .velortheme

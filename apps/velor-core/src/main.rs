@@ -1,3 +1,4 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
 mod actions;
@@ -25,6 +26,8 @@ mod macos_icon_glyphs;
 mod macos_icons;
 mod multi_monitor;
 mod onboarding;
+mod onboarding_cards;
+mod onboarding_ui;
 mod onboarding_window;
 mod osd_popup;
 mod preview_manager;

@@ -27,8 +27,17 @@ OutputBaseFilename=velor-setup-v{#AppVersion}-x64
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+DisableWelcomePage=no
+SetupIconFile=..\assets\branding\velor.ico
+WizardImageFile=..\assets\branding\wizard_banner.bmp
+WizardSmallImageFile=..\assets\branding\wizard_small.bmp
+WizardImageStretch=yes
 UninstallDisplayIcon={app}\{#AppExeName}
 CloseApplications=yes
+VersionInfoVersion=0.1.0.0
+VersionInfoCompany={#AppPublisher}
+VersionInfoDescription=Velor Setup — Native macOS-Style Shell for Windows
+VersionInfoProductName={#AppName}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -56,5 +65,5 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/IM velor.exe /F"; Flags: runhidden skipifdoesntexist
-Filename: "{app}\velor-watchdog.exe"; Parameters: "--restore-now"; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{sys}\taskkill.exe"; Parameters: "/IM velor.exe /F"; Flags: runhidden skipifdoesntexist; RunOnceId: "StopVelor"
+Filename: "{app}\velor-watchdog.exe"; Parameters: "--restore-now"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RestoreTaskbar"
