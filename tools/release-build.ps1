@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Version = "0.1.0",
     [string]$Channel = "stable",
     [switch]$SkipChecks
@@ -56,3 +56,24 @@ $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant
 Write-Host "Release archive ready: $zipPath" -ForegroundColor Green
 Write-Host "Archive SHA-256: $zipHash" -ForegroundColor Green
 Write-Host "Manifest ready: $manifestPath" -ForegroundColor Green
+
+$isccCandidates = @(
+    (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+)
+$iscc = $isccCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if ($iscc) {
+    Write-Host "=== Compiling Inno Setup installer ===" -ForegroundColor Cyan
+    & $iscc "/DAppVersion=$Version" (Join-Path $root "installer\velor-setup.iss")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $setupPath = Join-Path $root "dist\velor-setup-v$Version-x64.exe"
+    if (Test-Path $setupPath) {
+        $setupHash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        Write-Host "Installer ready: $setupPath" -ForegroundColor Green
+        Write-Host "Installer SHA-256: $setupHash" -ForegroundColor Green
+    }
+} else {
+    Write-Host "Inno Setup (ISCC.exe) not found — skipped .exe installer build." -ForegroundColor Yellow
+}

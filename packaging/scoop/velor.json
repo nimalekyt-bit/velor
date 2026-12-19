@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/velor-shell/velor/releases/download/v0.1.0/velor-v0.1.0-windows-x64.zip",
-      "hash": "REPLACE_WITH_RELEASE_SHA256"
+      "hash": "e084b70997743e2e26c3ed3946480db22b3a71154d073b942219a6d9e7cd8768"
     }
   },
   "bin": [

@@ -2,7 +2,9 @@
 ; Build with: iscc installer\velor-setup.iss
 
 #define AppName "Velor"
-#define AppVersion "0.1.0"
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
 #define AppPublisher "Velor Project"
 #define AppUrl "https://github.com/velor-shell/velor"
 #define AppExeName "velor.exe"
