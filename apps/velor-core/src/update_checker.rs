@@ -7,7 +7,7 @@ use crate::settings_controls::{
     CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_half_action_button,
 };
 
-const RELEASES_API_URL: &str = "https://api.github.com/repos/velor-shell/velor/releases/latest";
+const RELEASES_API_URL: &str = "https://api.github.com/repos/nimalekyt-bit/velor/releases/latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateCheckState {

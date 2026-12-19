@@ -6,7 +6,7 @@
   #define AppVersion "0.1.0"
 #endif
 #define AppPublisher "Velor Project"
-#define AppUrl "https://github.com/velor-shell/velor"
+#define AppUrl "https://github.com/nimalekyt-bit/velor"
 #define AppExeName "velor.exe"
 
 [Setup]

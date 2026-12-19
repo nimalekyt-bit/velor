@@ -3,9 +3,9 @@ PackageIdentifier: Velor.Velor
 PackageVersion: 0.1.0
 PackageLocale: en-US
 Publisher: Velor Project
-PublisherUrl: https://github.com/velor-shell/velor
+PublisherUrl: https://github.com/nimalekyt-bit/velor
 PackageName: Velor
-PackageUrl: https://github.com/velor-shell/velor
+PackageUrl: https://github.com/nimalekyt-bit/velor
 License: MIT
 ShortDescription: Native GPU-accelerated macOS-grade dock and taskbar shell for Windows 10/11.
 Description: >-
