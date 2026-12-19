@@ -30,6 +30,7 @@ mod onboarding_cards;
 mod onboarding_ui;
 mod onboarding_window;
 mod osd_popup;
+mod popup_dismiss;
 mod preview_manager;
 mod preview_popup;
 mod runtime;

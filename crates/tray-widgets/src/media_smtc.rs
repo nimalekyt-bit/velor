@@ -1,11 +1,13 @@
-use std::sync::{Mutex, OnceLock};
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Instant;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionMediaProperties,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 use windows::Storage::Streams::DataReader;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
     VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
@@ -25,12 +27,128 @@ pub struct MediaNowPlaying {
     pub art_accent: Option<[f32; 3]>,
 }
 
+enum MediaCmd {
+    Refresh,
+    Prev,
+    PlayPause,
+    Next,
+}
+
+struct MediaWorker {
+    cached: Mutex<Option<MediaNowPlaying>>,
+    last_refresh: Mutex<Option<Instant>>,
+    queue: Mutex<VecDeque<MediaCmd>>,
+    cv: Condvar,
+}
+
+fn worker() -> &'static Arc<MediaWorker> {
+    static WORKER: OnceLock<Arc<MediaWorker>> = OnceLock::new();
+    WORKER.get_or_init(|| {
+        let w = Arc::new(MediaWorker {
+            cached: Mutex::new(None),
+            last_refresh: Mutex::new(None),
+            queue: Mutex::new(VecDeque::from([MediaCmd::Refresh])),
+            cv: Condvar::new(),
+        });
+        let bg = Arc::clone(&w);
+        let _ = std::thread::Builder::new()
+            .name("velor-smtc-mta".to_owned())
+            .spawn(move || run_mta_loop(&bg));
+        w
+    })
+}
+
+fn enqueue(cmd: MediaCmd) {
+    let w = worker();
+    if let Ok(mut q) = w.queue.lock() {
+        if matches!(cmd, MediaCmd::Refresh) && q.iter().any(|c| matches!(c, MediaCmd::Refresh)) {
+            return;
+        }
+        q.push_back(cmd);
+    }
+    w.cv.notify_one();
+}
+
+fn run_mta_loop(w: &MediaWorker) {
+    // SAFETY: Initializing dedicated background thread as MTA so WinRT .get() never deadlocks UI STA.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    loop {
+        let next = w.queue.lock().ok().and_then(|mut q| {
+            while q.is_empty() {
+                q = match w.cv.wait(q) {
+                    Ok(g) => g,
+                    Err(_) => return None,
+                };
+            }
+            q.pop_front()
+        });
+        let Some(cmd) = next else {
+            continue;
+        };
+        match cmd {
+            MediaCmd::Refresh => {
+                let np = read_now_playing_blocking();
+                if let Ok(mut g) = w.cached.lock() {
+                    *g = np;
+                }
+            }
+            MediaCmd::Prev => {
+                if !try_session_cmd(|s| s.TrySkipPreviousAsync().and_then(|op| op.get())) {
+                    tap_media_key(VK_MEDIA_PREV_TRACK);
+                }
+                enqueue(MediaCmd::Refresh);
+            }
+            MediaCmd::PlayPause => {
+                if !try_session_cmd(|s| s.TryTogglePlayPauseAsync().and_then(|op| op.get())) {
+                    tap_media_key(VK_MEDIA_PLAY_PAUSE);
+                }
+                enqueue(MediaCmd::Refresh);
+            }
+            MediaCmd::Next => {
+                if !try_session_cmd(|s| s.TrySkipNextAsync().and_then(|op| op.get())) {
+                    tap_media_key(VK_MEDIA_NEXT_TRACK);
+                }
+                enqueue(MediaCmd::Refresh);
+            }
+        }
+    }
+}
+
 #[must_use]
 pub fn read_now_playing() -> Option<MediaNowPlaying> {
-    // SAFETY: WinRT SMTC query in an initialized apartment; returns None if unavailable.
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let w = worker();
+    let should_refresh = w.last_refresh.lock().ok().is_some_and(|mut t| match *t {
+        None => {
+            *t = Some(Instant::now());
+            true
+        }
+        Some(prev) if prev.elapsed().as_millis() >= 1000 => {
+            *t = Some(Instant::now());
+            true
+        }
+        _ => false,
+    });
+    if should_refresh {
+        enqueue(MediaCmd::Refresh);
     }
+    w.cached.lock().ok().and_then(|g| g.clone())
+}
+
+pub fn send_media_prev() {
+    enqueue(MediaCmd::Prev);
+}
+
+pub fn send_media_play_pause() {
+    enqueue(MediaCmd::PlayPause);
+}
+
+pub fn send_media_next() {
+    enqueue(MediaCmd::Next);
+}
+
+fn read_now_playing_blocking() -> Option<MediaNowPlaying> {
     let op = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?;
     let mgr = op.get().ok()?;
     let session = mgr.GetCurrentSession().ok()?;
@@ -101,33 +219,12 @@ fn decode_smtc_thumbnail(
     Some((rgba, accent))
 }
 
-pub fn send_media_prev() {
-    if !try_session_cmd(|s| s.TrySkipPreviousAsync().and_then(|op| op.get())) {
-        tap_media_key(VK_MEDIA_PREV_TRACK);
-    }
-}
-
-pub fn send_media_play_pause() {
-    if !try_session_cmd(|s| s.TryTogglePlayPauseAsync().and_then(|op| op.get())) {
-        tap_media_key(VK_MEDIA_PLAY_PAUSE);
-    }
-}
-
-pub fn send_media_next() {
-    if !try_session_cmd(|s| s.TrySkipNextAsync().and_then(|op| op.get())) {
-        tap_media_key(VK_MEDIA_NEXT_TRACK);
-    }
-}
-
 fn try_session_cmd<F>(f: F) -> bool
 where
     F: FnOnce(
         &windows::Media::Control::GlobalSystemMediaTransportControlsSession,
     ) -> windows::core::Result<bool>,
 {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
     let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
         return false;
     };

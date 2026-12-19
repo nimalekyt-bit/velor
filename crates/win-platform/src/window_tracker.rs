@@ -406,3 +406,24 @@ pub fn foreground_process_name() -> Option<String> {
             .map(str::to_lowercase)
     }
 }
+
+#[must_use]
+pub fn poll_global_mouse_and_fg() -> (bool, (i32, i32), isize, u32) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
+    // SAFETY: Non-blocking global cursor, button state, and foreground HWND/PID poll.
+    unsafe {
+        let down = GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0
+            || GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0
+            || GetAsyncKeyState(i32::from(VK_MBUTTON.0)) < 0;
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let fg = GetForegroundWindow();
+        let mut pid = 0_u32;
+        if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+        }
+        (down, (pt.x, pt.y), fg.0 as isize, pid)
+    }
+}

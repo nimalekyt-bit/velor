@@ -1,13 +1,14 @@
 use core_types::{DockPosition, PhysicalRect};
 use std::collections::HashMap;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Shell::{
     ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
     APPBARDATA, SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, IsWindowVisible, SPI_GETWORKAREA, SPI_SETWORKAREA, SPIF_SENDCHANGE,
-    SPIF_UPDATEINIFILE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    GetWindowRect, HWND_BROADCAST, IsWindowVisible, SPI_GETWORKAREA, SPI_SETWORKAREA,
+    SPIF_UPDATEINIFILE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendNotifyMessageW,
+    SystemParametersInfoW, WM_SETTINGCHANGE,
 };
 
 use crate::display_topology::enumerate_monitors;
@@ -120,15 +121,24 @@ pub fn set_primary_work_area(rect: PhysicalRect) -> bool {
         right: rect.right,
         bottom: rect.bottom,
     };
-    // SAFETY: Standard SystemParametersInfoW(SPI_SETWORKAREA) broadcasting WM_SETTINGCHANGE.
+    // SAFETY: Update rcWork without blocking SPIF_SENDCHANGE, then broadcast asynchronously.
     unsafe {
-        SystemParametersInfoW(
+        let ok = SystemParametersInfoW(
             SPI_SETWORKAREA,
             0,
             Some((&raw mut rc).cast()),
-            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            SPIF_UPDATEINIFILE,
         )
-        .is_ok()
+        .is_ok();
+        if ok {
+            let _ = SendNotifyMessageW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(SPI_SETWORKAREA.0 as usize),
+                LPARAM(0),
+            );
+        }
+        ok
     }
 }
 

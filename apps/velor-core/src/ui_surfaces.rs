@@ -50,6 +50,7 @@ pub struct UiSurfaces {
     pub tray_popover: Option<TrayPopover>,
     pub stack_popover: Option<StackPopover>,
     pub volume_osd: VolumeOsdPopup,
+    pub popup_dismiss: crate::popup_dismiss::PopupDismissGuard,
     pub theme_morph: ThemeMorpher,
     pub tray_bridge: SystemTrayBridge,
     pub work_area: WorkAreaReservation,
@@ -101,6 +102,7 @@ impl UiSurfaces {
             tray_popover: None,
             stack_popover: None,
             volume_osd: VolumeOsdPopup::new(),
+            popup_dismiss: crate::popup_dismiss::PopupDismissGuard::new(),
             theme_morph: ThemeMorpher::new(),
             tray_bridge: SystemTrayBridge::start(!smoke_test),
             work_area: WorkAreaReservation::default(),
@@ -220,6 +222,9 @@ pub fn step_secondary_surfaces(
         rctx.scheduler.request_redraw();
     }
     handle_open_requests(mon, i18n, guard, theme, rctx, surfaces);
+    if !smoke_test {
+        crate::popup_dismiss::check_and_dismiss_popups(surfaces);
+    }
     let preview_active = surfaces
         .previews
         .tick(smoke_test, dt, time_sec, mon, i18n, guard, theme, rctx);

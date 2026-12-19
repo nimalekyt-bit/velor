@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use win_platform::taskbar_hider::find_explorer_taskbar;
@@ -8,12 +8,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, HWND_BROADCAST, HWND_TOPMOST, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SW_RESTORE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SendNotifyMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SMTO_NORMAL,
+    SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP,
+    WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSEXW, WS_CHILD, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
 
@@ -52,6 +52,7 @@ pub struct SystemTrayBridge {
     visible_count: Arc<AtomicUsize>,
     last_clicked_rect: AnchorSlot,
     proxy_hwnd: Arc<Mutex<Option<isize>>>,
+    exited: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     enabled: bool,
 }
@@ -63,12 +64,14 @@ impl SystemTrayBridge {
         let visible_count = Arc::new(AtomicUsize::new(0));
         let last_clicked_rect = Arc::new(Mutex::new(None));
         let proxy_hwnd = Arc::new(Mutex::new(None));
+        let exited = Arc::new(AtomicBool::new(true));
         if !enabled {
             return Self {
                 store,
                 visible_count,
                 last_clicked_rect,
                 proxy_hwnd,
+                exited,
                 thread: None,
                 enabled: false,
             };
@@ -78,9 +81,14 @@ impl SystemTrayBridge {
         let t_count = Arc::clone(&visible_count);
         let t_rect = Arc::clone(&last_clicked_rect);
         let t_hwnd = Arc::clone(&proxy_hwnd);
+        let t_exited = Arc::new(AtomicBool::new(false));
+        let t_exited_clone = Arc::clone(&t_exited);
         let handle = std::thread::Builder::new()
             .name("velor-tray-bridge".to_owned())
-            .spawn(move || run_proxy_thread(t_store, t_count, t_rect, t_hwnd))
+            .spawn(move || {
+                run_proxy_thread(t_store, t_count, t_rect, t_hwnd);
+                t_exited_clone.store(true, Ordering::Release);
+            })
             .ok();
 
         Self {
@@ -88,6 +96,7 @@ impl SystemTrayBridge {
             visible_count,
             last_clicked_rect,
             proxy_hwnd,
+            exited: t_exited,
             thread: handle,
             enabled: true,
         }
@@ -211,7 +220,13 @@ impl Drop for SystemTrayBridge {
             }
         }
         if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(350);
+            while !self.exited.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if self.exited.load(Ordering::Acquire) {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -400,7 +415,23 @@ unsafe extern "system" fn proxy_wnd_proc(
         }
         if ctx.explorer_hwnd != 0 && ctx.explorer_hwnd != ctx.self_hwnd {
             let target = HWND(ctx.explorer_hwnd as *mut core::ffi::c_void);
-            return unsafe { SendMessageW(target, WM_COPYDATA, wparam, lparam) };
+            let mut result = 0_usize;
+            let ok = unsafe {
+                SendMessageTimeoutW(
+                    target,
+                    WM_COPYDATA,
+                    wparam,
+                    lparam,
+                    SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                    200,
+                    Some(&mut result),
+                )
+            };
+            return if ok.0 != 0 {
+                LRESULT(result as isize)
+            } else {
+                LRESULT(1)
+            };
         }
         return LRESULT(1);
     }

@@ -35,6 +35,7 @@ fn hook_state() -> &'static HookSharedState {
 pub struct DockHotkeyHook {
     enabled: Arc<AtomicBool>,
     thread_id: Arc<AtomicU32>,
+    exited: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -44,6 +45,7 @@ impl DockHotkeyHook {
         let (tx, rx) = mpsc::channel();
         let enabled_flag = Arc::new(AtomicBool::new(enabled));
         let thread_id = Arc::new(AtomicU32::new(0));
+        let exited = Arc::new(AtomicBool::new(false));
         let state = hook_state();
         state.enabled.store(enabled, Ordering::Relaxed);
         if let Ok(mut guard) = state.sender.lock() {
@@ -51,6 +53,7 @@ impl DockHotkeyHook {
         }
 
         let tid_clone = Arc::clone(&thread_id);
+        let exited_clone = Arc::clone(&exited);
         let handle = std::thread::Builder::new()
             .name("velor-kbd-hook".to_owned())
             .spawn(move || {
@@ -68,6 +71,7 @@ impl DockHotkeyHook {
                         let _ = UnhookWindowsHookEx(hhook);
                     }
                 }
+                exited_clone.store(true, Ordering::Release);
             })
             .ok();
 
@@ -75,6 +79,7 @@ impl DockHotkeyHook {
             Self {
                 enabled: enabled_flag,
                 thread_id,
+                exited,
                 handle,
             },
             rx,
@@ -102,7 +107,13 @@ impl Drop for DockHotkeyHook {
             }
         }
         if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            while !self.exited.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if self.exited.load(Ordering::Acquire) {
+                let _ = handle.join();
+            }
         }
     }
 }

@@ -144,6 +144,14 @@ impl GlassPopupMenu {
         })
     }
 
+    pub const fn is_closing(&self) -> bool {
+        self.closing
+    }
+
+    pub fn dismiss_rect(&self) -> (isize, PhysicalRect) {
+        (self.host.hwnd().0 as isize, self.bounds)
+    }
+
     pub fn request_close(&mut self) {
         if !self.closing {
             self.closing = true;
