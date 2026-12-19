@@ -280,21 +280,20 @@ pub fn build_dock_dividers(
     scale: f32,
 ) -> Vec<IndicatorDrawItem> {
     let mut list = Vec::new();
-    let has_bin = guard
+    let tail_idx = guard
         .apps
-        .last()
-        .is_some_and(|a| a.id == "velor:recycle_bin");
-    let bin_idx = guard.apps.len().saturating_sub(1);
+        .iter()
+        .position(|a| matches!(a.id.as_str(), "velor:stack_downloads" | "velor:recycle_bin"));
     let p = guard.pinned_count;
     if p > 0
-        && (!has_bin || p < bin_idx)
+        && tail_idx.is_none_or(|t| p < t)
         && let Some(d) = divider_at(p, guard, frame, island, scale)
     {
         list.push(d);
     }
-    if has_bin
-        && bin_idx > 0
-        && let Some(d) = divider_at(bin_idx, guard, frame, island, scale)
+    if let Some(ti) = tail_idx
+        && ti > 0
+        && let Some(d) = divider_at(ti, guard, frame, island, scale)
     {
         list.push(d);
     }

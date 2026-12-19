@@ -29,6 +29,9 @@ pub fn polish_macos_icon_styled(
             recycle_bin_sample(nx, ny, true)
         }));
     }
+    if exe_path == "velor:stack_downloads" {
+        return Some(render_supersampled(sz, downloads_folder_sample));
+    }
     let stem = Path::new(exe_path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -414,4 +417,44 @@ fn apply_subtle_gloss(mut icon: ExtractedIconRgba) -> ExtractedIconRgba {
         }
     }
     icon
+}
+
+fn downloads_folder_sample(nx: f32, ny: f32) -> [f32; 4] {
+    let tab_d = sd_rot_box([nx, ny], [-0.42, -0.50], 0.0, [0.36, 0.14], 0.08);
+    let back_d = sd_rot_box([nx, ny], [0.0, -0.04], 0.0, [0.78, 0.54], 0.12);
+    let back_sd = tab_d.min(back_d);
+    let front_d = sd_rot_box([nx, ny], [0.0, 0.14], 0.0, [0.79, 0.48], 0.12);
+    let shadow_d = sd_rot_box([nx, ny], [0.0, 0.65], 0.0, [0.68, 0.05], 0.04);
+
+    if front_d <= 0.0 {
+        let t = ((ny + 0.34) / 0.96).clamp(0.0, 1.0);
+        let mut r = 0.36 - 0.21 * t;
+        let mut g = 0.76 - 0.22 * t;
+        let mut b = 1.00 - 0.10 * t;
+        if ny < -0.26 {
+            let rim = ((-0.26 - ny) / 0.08).clamp(0.0, 1.0);
+            r += 0.16 * rim;
+            g += 0.12 * rim;
+        }
+        // Clean recessed macOS downward arrow glyph.
+        let shaft = nx.abs() < 0.075 && (-0.08..=0.22).contains(&ny);
+        let head = (0.09..=0.31).contains(&ny) && nx.abs() <= (0.31 - ny) * 1.15;
+        let bar = nx.abs() < 0.24 && (0.34..=0.40).contains(&ny);
+        if shaft || head || bar {
+            r = r * 0.58 + 0.05;
+            g = g * 0.58 + 0.18;
+            b = b * 0.62 + 0.34;
+        }
+        let aa = (1.0 - smoothstep(-0.025, 0.025, front_d)).clamp(0.0, 1.0);
+        return [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), aa];
+    }
+    if back_sd <= 0.0 {
+        let aa = (1.0 - smoothstep(-0.025, 0.025, back_sd)).clamp(0.0, 1.0);
+        return [0.20, 0.56, 0.90, aa];
+    }
+    if shadow_d < 0.12 {
+        let sh = (1.0 - smoothstep(0.0, 0.12, shadow_d)) * 0.24;
+        return [0.0, 0.0, 0.0, sh];
+    }
+    [0.0, 0.0, 0.0, 0.0]
 }

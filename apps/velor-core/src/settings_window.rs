@@ -18,7 +18,7 @@ use crate::glass_panel::{
 use crate::settings_controls::{ControlAction, ControlRegion, ThemePalette};
 use crate::settings_pages::{apply_control_action, build_tab_ui};
 use crate::settings_theme_cards::{
-    is_dark_luma, push_settings_chrome, push_settings_hover_highlight,
+    is_dark_luma, push_outer_rim, push_settings_chrome, push_settings_hover_highlight,
 };
 use crate::state::VelorAppState;
 
@@ -156,6 +156,16 @@ impl SettingsWindow {
             && let Some(ref mut cap) = self.capture
         {
             self.backdrop_moved = false;
+            let cx = (self.bounds.left + self.bounds.right) / 2;
+            let cy = (self.bounds.top + self.bounds.bottom) / 2;
+            if let Some(m) = guard.monitors.iter().find(|m| {
+                cx >= m.bounds.left
+                    && cx < m.bounds.right
+                    && cy >= m.bounds.top
+                    && cy < m.bounds.bottom
+            }) {
+                self.mon_bounds = m.bounds;
+            }
             capture_static_roi(self.bounds, self.mon_bounds, cap, &rctx.gpu, guard);
             dirty = true;
         }
@@ -484,27 +494,4 @@ impl SettingsWindow {
         }
         active
     }
-}
-
-fn push_outer_rim(
-    w: f32,
-    h: f32,
-    s: f32,
-    alpha: f32,
-    dark: bool,
-    cmds: &mut Vec<render_engine::OverlayDrawCmd>,
-) {
-    cmds.push(render_engine::OverlayDrawCmd::RoundedPill {
-        x: 0.0,
-        y: 0.0,
-        w: w * s,
-        h: h * s,
-        radius: 16.0 * s,
-        fill: [0.0; 4],
-        border: if dark {
-            [1.0, 1.0, 1.0, 0.16 * alpha]
-        } else {
-            [0.0, 0.0, 0.0, 0.10 * alpha]
-        },
-    });
 }

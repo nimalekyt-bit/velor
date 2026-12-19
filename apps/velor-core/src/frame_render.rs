@@ -142,12 +142,30 @@ pub fn render_single_frame(
         )
     });
     sync_tooltip_target(guard, &hovered_tip, scale);
+    draw_frame_overlays(cur_frame, theme, scale, dim_alpha, &draw_icons, guard, rctx);
+    let _ = rctx.dcomp.present();
+    guard.update_perf_metrics(dt, render_start);
+}
+
+fn draw_frame_overlays(
+    cur_frame: &LayoutFrame,
+    theme: &ThemeConfig,
+    scale: f32,
+    dim_alpha: f32,
+    draw_icons: &[PreparedIconDraw],
+    guard: &VelorAppState,
+    rctx: &RenderContext,
+) {
+    let badges: Vec<(f32, f32, u32)> = draw_icons
+        .iter()
+        .filter(|d| d.badge_count > 0)
+        .map(|d| (d.pos[0] + d.size[0], d.pos[1], d.badge_count))
+        .collect();
+    crate::dock_drop_ui::draw_dock_badges(&badges, scale, dim_alpha, rctx);
     if !guard.preview_open {
         crate::dock_drop_ui::draw_dock_tooltip(theme, scale, guard, rctx);
     }
     crate::dock_drop_ui::draw_external_drop_overlay(cur_frame, theme, scale, guard, rctx);
-    let _ = rctx.dcomp.present();
-    update_perf_metrics(guard, dt, render_start);
 }
 
 fn sync_tooltip_target(guard: &mut VelorAppState, hovered_tip: &TooltipAnchor, scale: f32) {
@@ -168,21 +186,6 @@ fn sync_tooltip_target(guard: &mut VelorAppState, hovered_tip: &TooltipAnchor, s
     }
 }
 
-fn update_perf_metrics(guard: &mut VelorAppState, dt: f32, render_start: std::time::Instant) {
-    let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
-    let inst_fps = (1.0 / dt).clamp(1.0, 480.0);
-    guard.fps_estimate = if guard.fps_estimate <= 0.1 {
-        inst_fps
-    } else {
-        guard.fps_estimate * 0.85 + inst_fps * 0.15
-    };
-    guard.gpu_frame_ms = if guard.gpu_frame_ms <= 0.001 {
-        render_ms
-    } else {
-        guard.gpu_frame_ms * 0.85 + render_ms * 0.15
-    };
-}
-
 struct PreparedIconDraw {
     key: String,
     pos: [f32; 2],
@@ -194,6 +197,7 @@ struct PreparedIconDraw {
     glow_mode: f32,
     phase_offset: f32,
     active_energy: f32,
+    badge_count: u32,
 }
 
 type TooltipAnchor = Option<(String, [f32; 2])>;
@@ -265,6 +269,7 @@ fn make_dragged_item(
         glow_mode: glow.mode,
         phase_offset: idx as f32 * 0.65,
         active_energy: 1.0,
+        badge_count: app.badge_count,
     })
 }
 
@@ -322,6 +327,7 @@ fn push_item_draw_and_ind(
         glow_mode: glow.mode,
         phase_offset: idx as f32 * 0.65,
         active_energy,
+        badge_count: app.badge_count,
     });
     if guard.hovered_index == Some(idx)
         && guard.dragging_index.is_none()

@@ -471,3 +471,26 @@ pub fn push_settings_hover_highlight(
 pub fn is_dark_luma(tint: [f32; 4]) -> bool {
     0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
 }
+
+pub fn push_outer_rim(
+    w: f32,
+    h: f32,
+    s: f32,
+    alpha: f32,
+    dark: bool,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    cmds.push(OverlayDrawCmd::RoundedPill {
+        x: 0.0,
+        y: 0.0,
+        w: w * s,
+        h: h * s,
+        radius: 16.0 * s,
+        fill: [0.0; 4],
+        border: if dark {
+            [1.0, 1.0, 1.0, 0.16 * alpha]
+        } else {
+            [0.0, 0.0, 0.0, 0.10 * alpha]
+        },
+    });
+}

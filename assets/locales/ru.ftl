@@ -165,6 +165,10 @@ cal-today = Сегодня
 cc-display = Дисплей
 spotlight-calc = Калькулятор
 spotlight-copy-hint = Enter — скопировать
+stack-downloads = Загрузки
+stack-empty = Папка пуста
+stack-open-folder = Открыть в Проводнике
+menu-recent-tag = Недавнее
 
 
 

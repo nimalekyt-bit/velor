@@ -164,6 +164,10 @@ cal-today = Today
 cc-display = Display
 spotlight-calc = Calculator
 spotlight-copy-hint = Enter to copy
+stack-downloads = Downloads
+stack-empty = Folder is empty
+stack-open-folder = Open in Explorer
+menu-recent-tag = Recent
 
 
 

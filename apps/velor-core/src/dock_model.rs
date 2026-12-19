@@ -9,6 +9,9 @@ pub fn merge_pinned_and_running(
 ) -> (Vec<AppItem>, usize) {
     let mut by_key: HashMap<String, AppItem> = HashMap::with_capacity(running.len());
     for item in running {
+        let mut item = item;
+        item.badge_count = tray_widgets::notifications::compute_app_badge_count(&item.title, false)
+            .max(item.badge_count);
         by_key.insert(item.exe_path.to_lowercase(), item);
     }
 
@@ -50,6 +53,22 @@ pub fn merge_pinned_and_running(
     rest.sort_by(|a, b| a.id.cmp(&b.id));
     result.extend(rest);
     (result, pinned_count)
+}
+
+pub fn append_downloads_stack(apps: &mut Vec<AppItem>, title: &str) {
+    if tray_widgets::stacks::default_downloads_dir().is_some() {
+        apps.push(AppItem {
+            id: "velor:stack_downloads".to_owned(),
+            title: title.to_owned(),
+            exe_path: "velor:stack_downloads".to_owned(),
+            aumid: None,
+            pinned: false,
+            primary_hwnd: None,
+            window_count: 0,
+            state: WindowState::Normal,
+            badge_count: 0,
+        });
+    }
 }
 
 pub fn append_recycle_bin(apps: &mut Vec<AppItem>, title: &str, full: bool) {

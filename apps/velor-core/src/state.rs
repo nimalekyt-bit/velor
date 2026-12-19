@@ -5,7 +5,7 @@ use i18n::I18nService;
 use ipc::RuntimeStatsSnapshot;
 use physics::Spring;
 
-use crate::dock_model::{append_recycle_bin, merge_pinned_and_running};
+use crate::dock_model::{append_downloads_stack, append_recycle_bin, merge_pinned_and_running};
 
 pub struct VelorAppState {
     pub config: VelorConfig,
@@ -28,6 +28,7 @@ pub struct VelorAppState {
     pub drop_hint_label: String,
     pub recycle_bin_full: bool,
     pub recycle_bin_title: String,
+    pub downloads_title: String,
     pub hidden_by_user: bool,
     pub auto_hidden: bool,
     pub safe_mode: bool,
@@ -45,6 +46,7 @@ pub struct VelorAppState {
     pub session_locked: bool,
     pub display_changed: bool,
     pub toggle_tray_requested: Option<i32>,
+    pub toggle_stack_requested: Option<i32>,
     pub dismiss_popups_requested: bool,
     pub tray_icon_count: usize,
     pub hide_spring: Spring,
@@ -99,6 +101,7 @@ impl VelorAppState {
             drop_hint_label: i18n.text("dock-drop-add"),
             recycle_bin_full,
             recycle_bin_title,
+            downloads_title: i18n.text("stack-downloads"),
             hidden_by_user: false,
             auto_hidden: false,
             safe_mode,
@@ -116,6 +119,7 @@ impl VelorAppState {
             session_locked: false,
             display_changed: false,
             toggle_tray_requested: None,
+            toggle_stack_requested: None,
             dismiss_popups_requested: false,
             tray_icon_count: 0,
             hide_spring,
@@ -153,6 +157,7 @@ impl VelorAppState {
         );
         let (mut merged, pinned_count) =
             merge_pinned_and_running(&self.config.pinned_apps, running);
+        append_downloads_stack(&mut merged, &self.downloads_title);
         append_recycle_bin(&mut merged, &self.recycle_bin_title, self.recycle_bin_full);
         if merged == self.apps && pinned_count == self.pinned_count {
             return false;
@@ -182,7 +187,13 @@ impl VelorAppState {
         if from == to || from >= len || to >= len {
             return;
         }
-        if self.apps[from].id == "velor:recycle_bin" || self.apps[to].id == "velor:recycle_bin" {
+        if matches!(
+            self.apps[from].id.as_str(),
+            "velor:recycle_bin" | "velor:stack_downloads"
+        ) || matches!(
+            self.apps[to].id.as_str(),
+            "velor:recycle_bin" | "velor:stack_downloads"
+        ) {
             return;
         }
         self.apps.swap(from, to);
@@ -263,6 +274,21 @@ impl VelorAppState {
     pub fn set_layout(&mut self, layout: LayoutMode) {
         self.config.layout = layout;
     }
+
+    pub fn update_perf_metrics(&mut self, dt: f32, render_start: std::time::Instant) {
+        let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
+        let inst_fps = (1.0 / dt).clamp(1.0, 480.0);
+        self.fps_estimate = if self.fps_estimate <= 0.1 {
+            inst_fps
+        } else {
+            self.fps_estimate * 0.85 + inst_fps * 0.15
+        };
+        self.gpu_frame_ms = if self.gpu_frame_ms <= 0.001 {
+            render_ms
+        } else {
+            self.gpu_frame_ms * 0.85 + render_ms * 0.15
+        };
+    }
 }
 
 fn load_initial_state(
@@ -294,6 +320,7 @@ fn load_initial_state(
     let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
     let recycle_bin_title = i18n.text("tray-recycle-bin");
     let (mut apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
+    append_downloads_stack(&mut apps, &i18n.text("stack-downloads"));
     append_recycle_bin(&mut apps, &recycle_bin_title, recycle_bin_full);
     (
         monitors,

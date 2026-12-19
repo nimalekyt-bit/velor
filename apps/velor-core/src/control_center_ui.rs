@@ -284,7 +284,7 @@ fn push_glow_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             w: track_w,
             h: 7.0 * s,
             radius: 3.5 * s,
-            fill: [1.0, 1.0, 1.0, 0.22 * ctx.alpha],
+            fill: [ctx.fg[0], ctx.fg[1], ctx.fg[2], 0.22 * ctx.alpha],
             border: [0.0; 4],
         },
         OverlayDrawCmd::RoundedPill {
@@ -293,7 +293,7 @@ fn push_glow_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             w: fill_w,
             h: 7.0 * s,
             radius: 3.5 * s,
-            fill: [0.98, 0.99, 1.0, 0.95 * ctx.alpha],
+            fill: [ctx.fg[0], ctx.fg[1], ctx.fg[2], 0.94 * ctx.alpha],
             border: [0.0; 4],
         },
         OverlayDrawCmd::Circle {
@@ -346,7 +346,7 @@ fn push_sound_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             w: track_w,
             h: 7.0 * s,
             radius: 3.5 * s,
-            fill: [1.0, 1.0, 1.0, 0.22 * ctx.alpha],
+            fill: [ctx.fg[0], ctx.fg[1], ctx.fg[2], 0.22 * ctx.alpha],
             border: [0.0; 4],
         },
         OverlayDrawCmd::RoundedPill {
@@ -355,7 +355,7 @@ fn push_sound_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             w: fill_w,
             h: 7.0 * s,
             radius: 3.5 * s,
-            fill: [0.98, 0.99, 1.0, 0.95 * ctx.alpha],
+            fill: [ctx.fg[0], ctx.fg[1], ctx.fg[2], 0.94 * ctx.alpha],
             border: [0.0; 4],
         },
         OverlayDrawCmd::Circle {

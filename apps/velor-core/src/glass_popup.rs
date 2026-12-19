@@ -19,6 +19,7 @@ pub enum PopupAction {
     ActivateWindow(WindowId),
     TogglePin(usize),
     OpenLocation(usize),
+    OpenPath(String),
     CloseWindow(usize),
     OpenRecycleBin,
     EmptyRecycleBin,

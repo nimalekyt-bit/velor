@@ -34,8 +34,9 @@ pub fn collect_wallpaper_icons<'a>(
     for preset in WALLPAPER_PRESETS {
         if cache.get(preset.id).is_none()
             && let Some(path) = resolve_bundled_wallpaper(preset.id)
-            && let Some(rgba) = decode_image_scaled_rgba(&path, pw, ph)
+            && let Some(mut rgba) = decode_image_scaled_rgba(&path, pw, ph)
         {
+            win_platform::image_decode::apply_rounded_rect_mask(&mut rgba, pw, ph, 10.0 * scale);
             let _ = cache.get_or_upload(&rctx.gpu.device, preset.id, pw, ph, &rgba);
         }
     }

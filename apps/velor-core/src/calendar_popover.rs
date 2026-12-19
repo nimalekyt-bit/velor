@@ -6,7 +6,7 @@ use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::materials::{LiquidBubblesRequest, LiquidBubblesUniforms, MAX_GLASS_BUBBLES};
 use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
 use std::sync::mpsc::Receiver;
-use tray_widgets::clock::read_local_clock;
+use tray_widgets::clock::{days_in_month, monday_weekday, month_name, read_local_clock};
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
@@ -287,72 +287,73 @@ impl CalendarPopover {
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
         let s = self.scale;
-        cmds.extend([
-            OverlayDrawCmd::Text {
-                text: format!("{:02}:{:02}:{:02}", now.hour, now.minute, now.second),
-                x: 20.0 * s,
-                y: 16.0 * s,
-                w: 180.0 * s,
-                h: 34.0 * s,
-                color: fg,
-                size_px: 26.0 * s,
-                bold: true,
-                align: OverlayTextAlign::Left,
-            },
-            OverlayDrawCmd::RoundedPill {
-                x: 222.0 * s,
-                y: 22.0 * s,
-                w: 66.0 * s,
-                h: 24.0 * s,
-                radius: 12.0 * s,
-                fill: [fg[0], fg[1], fg[2], 0.14 * alpha],
-                border: [1.0, 1.0, 1.0, 0.16 * alpha],
-            },
-            OverlayDrawCmd::Text {
-                text: i18n.text("cal-today"),
-                x: 222.0 * s,
-                y: 22.0 * s,
-                w: 66.0 * s,
-                h: 24.0 * s,
-                color: fg,
-                size_px: 11.2 * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            },
-            OverlayDrawCmd::Text {
-                text: format!("{} {}", month_name(self.view_month, is_ru), self.view_year),
-                x: 20.0 * s,
-                y: 74.0 * s,
-                w: 190.0 * s,
-                h: 24.0 * s,
-                color: fg,
-                size_px: 13.8 * s,
-                bold: true,
-                align: OverlayTextAlign::Left,
-            },
-            OverlayDrawCmd::Text {
-                text: "‹".to_owned(),
-                x: 228.0 * s,
-                y: 74.0 * s,
-                w: 24.0 * s,
-                h: 24.0 * s,
-                color: fg,
-                size_px: 17.0 * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            },
-            OverlayDrawCmd::Text {
-                text: "›".to_owned(),
-                x: 260.0 * s,
-                y: 74.0 * s,
-                w: 24.0 * s,
-                h: 24.0 * s,
-                color: fg,
-                size_px: 17.0 * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            },
-        ]);
+        let hov = self.cursor_local;
+        let today_hov =
+            hov.is_some_and(|(x, y)| (222.0..=288.0).contains(&x) && (22.0..=46.0).contains(&y));
+        let prev_hov =
+            hov.is_some_and(|(x, y)| (226.0..=254.0).contains(&x) && (74.0..=104.0).contains(&y));
+        let next_hov =
+            hov.is_some_and(|(x, y)| (258.0..=288.0).contains(&x) && (74.0..=104.0).contains(&y));
+        let hm = format!("{:02}:{:02}:{:02}", now.hour, now.minute, now.second);
+        let t_a = if today_hov { 0.26 } else { 0.14 } * alpha;
+        let sub_c = [fg[0], fg[1], fg[2], 0.65 * alpha];
+        cmds.push(cal_txt(hm, [20., 14., 180., 32.], s, fg, 26., true, false));
+        cmds.push(cal_txt(
+            now.format_date_full(is_ru),
+            [20., 48., 190., 18.],
+            s,
+            sub_c,
+            11.4,
+            false,
+            false,
+        ));
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x: 222. * s,
+            y: 22. * s,
+            w: 66. * s,
+            h: 24. * s,
+            radius: 12. * s,
+            fill: [fg[0], fg[1], fg[2], t_a],
+            border: [1., 1., 1., 0.16 * alpha],
+        });
+        cmds.push(cal_txt(
+            i18n.text("cal-today"),
+            [222., 22., 66., 24.],
+            s,
+            fg,
+            11.2,
+            true,
+            true,
+        ));
+        let m_title = format!("{} {}", month_name(self.view_month, is_ru), self.view_year);
+        cmds.push(cal_txt(
+            m_title,
+            [20., 74., 190., 24.],
+            s,
+            fg,
+            13.8,
+            true,
+            false,
+        ));
+        for (h, cx, ch, x) in [(prev_hov, 240., "‹", 228.), (next_hov, 272., "›", 260.)] {
+            if h {
+                cmds.push(OverlayDrawCmd::Circle {
+                    cx: cx * s,
+                    cy: 86. * s,
+                    r: 12. * s,
+                    fill: [fg[0], fg[1], fg[2], 0.16 * alpha],
+                });
+            }
+            cmds.push(cal_txt(
+                ch.to_owned(),
+                [x, 74., 24., 24.],
+                s,
+                fg,
+                17.,
+                true,
+                true,
+            ));
+        }
     }
 
     fn push_grid_cmds(
@@ -372,17 +373,16 @@ impl CalendarPopover {
         };
         let col_w = (CAL_W_DIP - 32.0) / 7.0;
         for (c, lbl) in wdays.iter().enumerate() {
-            cmds.push(OverlayDrawCmd::Text {
-                text: (*lbl).to_owned(),
-                x: (16.0 + c as f32 * col_w) * s,
-                y: 108.0 * s,
-                w: col_w * s,
-                h: 18.0 * s,
-                color: sub,
-                size_px: 11.0 * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            });
+            let rx = 16.0 + c as f32 * col_w;
+            cmds.push(cal_txt(
+                (*lbl).to_owned(),
+                [rx, 108., col_w, 18.],
+                s,
+                sub,
+                11.,
+                true,
+                true,
+            ));
         }
         let first_mon_idx = monday_weekday(self.view_year, self.view_month, 1);
         let days_cur = days_in_month(self.view_year, self.view_month);
@@ -416,78 +416,59 @@ impl CalendarPopover {
                     r: 12.5 * s,
                     fill: [0.04, 0.52, 1.00, 0.96 * alpha],
                 });
+            } else if self
+                .cursor_local
+                .is_some_and(|(mx, my)| mx >= x && mx < x + col_w && my >= y && my < y + 28.0)
+            {
+                cmds.push(OverlayDrawCmd::Circle {
+                    cx: (x + col_w * 0.5) * s,
+                    cy: (y + 13.0) * s,
+                    r: 12.0 * s,
+                    fill: [fg[0], fg[1], fg[2], 0.14 * alpha],
+                });
             }
-            cmds.push(OverlayDrawCmd::Text {
-                text: num.to_string(),
-                x: x * s,
-                y: y * s,
-                w: col_w * s,
-                h: 26.0 * s,
-                color: if is_today {
-                    [1.0, 1.0, 1.0, alpha]
-                } else if in_month {
-                    fg
-                } else {
-                    [sub[0], sub[1], sub[2], 0.36 * alpha]
-                },
-                size_px: 12.2 * s,
-                bold: is_today,
-                align: OverlayTextAlign::Center,
-            });
+            let tc = if is_today {
+                [1.0, 1.0, 1.0, alpha]
+            } else if in_month {
+                fg
+            } else {
+                [sub[0], sub[1], sub[2], 0.36 * alpha]
+            };
+            cmds.push(cal_txt(
+                num.to_string(),
+                [x, y, col_w, 26.],
+                s,
+                tc,
+                12.2,
+                is_today,
+                true,
+            ));
         }
     }
 }
 
-fn days_in_month(y: i32, m: u32) -> u32 {
-    match m {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
-        _ => 28,
+fn cal_txt(
+    text: String,
+    r: [f32; 4],
+    s: f32,
+    color: [f32; 4],
+    size_px: f32,
+    bold: bool,
+    center: bool,
+) -> OverlayDrawCmd {
+    OverlayDrawCmd::Text {
+        text,
+        x: r[0] * s,
+        y: r[1] * s,
+        w: r[2] * s,
+        h: r[3] * s,
+        color,
+        size_px: size_px * s,
+        bold,
+        align: if center {
+            OverlayTextAlign::Center
+        } else {
+            OverlayTextAlign::Left
+        },
     }
-}
-
-fn monday_weekday(mut y: i32, m: u32, d: u32) -> u32 {
-    let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    if m < 3 {
-        y -= 1;
-    }
-    let sun0 =
-        (y + y / 4 - y / 100 + y / 400 + t[(m - 1) as usize] + d as i32).rem_euclid(7) as u32;
-    (sun0 + 6) % 7
-}
-
-fn month_name(m: u32, is_ru: bool) -> &'static str {
-    let ru = [
-        "",
-        "Январь",
-        "Февраль",
-        "Март",
-        "Апрель",
-        "Май",
-        "Июнь",
-        "Июль",
-        "Август",
-        "Сентябрь",
-        "Октябрь",
-        "Ноябрь",
-        "Декабрь",
-    ];
-    let en = [
-        "",
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let arr = if is_ru { ru } else { en };
-    arr.get(m as usize).copied().unwrap_or("")
 }

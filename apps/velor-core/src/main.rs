@@ -37,6 +37,7 @@ mod settings_window;
 mod single_instance;
 mod spotlight;
 mod spotlight_catalog;
+mod stack_popover;
 mod state;
 mod theme_morph;
 mod top_bar;

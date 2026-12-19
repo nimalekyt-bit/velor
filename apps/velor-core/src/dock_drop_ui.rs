@@ -176,6 +176,62 @@ pub fn draw_dock_tooltip(
     overlay.draw_on_surface(&surface, &cmds);
 }
 
+pub fn draw_dock_badges(badges: &[(f32, f32, u32)], scale: f32, alpha: f32, rctx: &RenderContext) {
+    if badges.is_empty() || alpha < 0.04 {
+        return;
+    }
+    let Some(ref overlay) = rctx.overlay else {
+        return;
+    };
+    let Ok(surface) = rctx.dcomp.backbuffer_surface() else {
+        return;
+    };
+    let mut cmds = Vec::with_capacity(badges.len() * 3);
+    for &(rx, ry, count) in badges {
+        let label = if count > 99 {
+            "99+".to_owned()
+        } else {
+            count.to_string()
+        };
+        let h = 18.0 * scale;
+        let w = (10.0 + label.len() as f32 * 6.8).max(18.0) * scale;
+        let x = rx - w * 0.72;
+        let y = ry - h * 0.16;
+        cmds.extend([
+            OverlayDrawCmd::RoundedPill {
+                x: x - 1.0 * scale,
+                y: y + 1.8 * scale,
+                w: w + 2.0 * scale,
+                h: h + 0.8 * scale,
+                radius: (h + 0.8 * scale) * 0.5,
+                fill: [0.0, 0.0, 0.0, 0.36 * alpha],
+                border: [0.0; 4],
+            },
+            OverlayDrawCmd::RoundedPill {
+                x,
+                y,
+                w,
+                h,
+                radius: h * 0.5,
+                fill: [1.0, 0.23, 0.19, 0.96 * alpha],
+                border: [1.0, 1.0, 1.0, 0.72 * alpha],
+            },
+            OverlayDrawCmd::Text {
+                text: label,
+                x,
+                y: y - 0.5 * scale,
+                w,
+                h,
+                color: [1.0, 1.0, 1.0, alpha],
+                size_px: 10.6 * scale,
+                bold: true,
+                align: OverlayTextAlign::Center,
+            },
+        ]);
+    }
+    overlay.draw_on_surface(&surface, &cmds);
+}
+
 fn build_tooltip_cmds(
     theme: &ThemeConfig,
     pos: DockPosition,

@@ -31,7 +31,7 @@ pub fn handle_drag_move(
         if state
             .apps
             .get(pressed)
-            .is_some_and(|a| a.id == "velor:recycle_bin")
+            .is_some_and(|a| matches!(a.id.as_str(), "velor:recycle_bin" | "velor:stack_downloads"))
         {
             return false;
         }
@@ -82,7 +82,7 @@ pub fn handle_drag_move(
         && !state
             .apps
             .get(idx + 1)
-            .is_some_and(|a| a.id == "velor:recycle_bin")
+            .is_some_and(|a| matches!(a.id.as_str(), "velor:recycle_bin" | "velor:stack_downloads"))
         && let Some(next) = frame.items.get(idx + 1)
     {
         let next_c = if horizontal {
@@ -132,6 +132,12 @@ pub fn handle_left_click(
     {
         if app.id == "velor:recycle_bin" {
             win_platform::recycle_bin::open_recycle_bin();
+            state.trigger_launch_bounce(idx);
+            return;
+        }
+        if app.id == "velor:stack_downloads" {
+            let anchor_x = state.hovered_anchor_screen.map_or(-1, |(sx, _)| sx);
+            state.toggle_stack_requested = Some(anchor_x);
             state.trigger_launch_bounce(idx);
             return;
         }

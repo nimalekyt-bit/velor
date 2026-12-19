@@ -166,6 +166,18 @@ pub fn build_windows_popup_items(i18n: &I18nService, guard: &VelorAppState) -> V
 }
 
 fn build_app_items(i18n: &I18nService, idx: usize, app: &core_types::AppItem) -> Vec<PopupItem> {
+    if app.id == "velor:stack_downloads" {
+        let mut items = Vec::new();
+        if let Some(dir) = tray_widgets::stacks::default_downloads_dir() {
+            items.push(act(
+                PopupAction::OpenPath(dir.to_string_lossy().into_owned()),
+                i18n.text("stack-open-folder"),
+                "",
+                false,
+            ));
+        }
+        return items;
+    }
     if app.id == "velor:recycle_bin" {
         return vec![
             act(
@@ -207,6 +219,13 @@ fn build_app_items(i18n: &I18nService, idx: usize, app: &core_types::AppItem) ->
             "",
             false,
         ));
+    }
+    let recents = win_platform::jump_lists::read_recent_files_for_app(&app.exe_path, 4);
+    if !recents.is_empty() {
+        items.push(PopupItem::Separator);
+        for rec in recents {
+            items.push(act(PopupAction::OpenPath(rec.path), rec.label, "", false));
+        }
     }
     items
 }
@@ -305,6 +324,9 @@ pub fn apply_popup_action(
             if let Some(app) = guard.apps.get(idx) {
                 win_platform::window_tracker::open_file_location(&app.exe_path);
             }
+        }
+        PopupAction::OpenPath(path) => {
+            let _ = win_platform::jump_lists::open_target_default(std::path::Path::new(&path));
         }
         PopupAction::CloseWindow(idx) => {
             if let Some(hwnd) = guard.apps.get(idx).and_then(|a| a.primary_hwnd) {

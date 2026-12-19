@@ -29,6 +29,7 @@ use crate::osd_popup::VolumeOsdPopup;
 use crate::preview_manager::PreviewManager;
 use crate::settings_window::SettingsWindow;
 use crate::spotlight::SpotlightPopup;
+use crate::stack_popover::StackPopover;
 use crate::state::VelorAppState;
 use crate::theme_morph::ThemeMorpher;
 use crate::top_bar::{TopBarAction, TopBarController, TopZone};
@@ -45,6 +46,7 @@ pub struct UiSurfaces {
     pub calendar: Option<CalendarPopover>,
     pub settings: Option<SettingsWindow>,
     pub tray_popover: Option<TrayPopover>,
+    pub stack_popover: Option<StackPopover>,
     pub volume_osd: VolumeOsdPopup,
     pub theme_morph: ThemeMorpher,
     pub tray_bridge: SystemTrayBridge,
@@ -61,6 +63,7 @@ impl UiSurfaces {
             || self.calendar.is_some()
             || self.settings.is_some()
             || self.tray_popover.is_some()
+            || self.stack_popover.is_some()
     }
 
     pub fn new(smoke_test: bool) -> Self {
@@ -75,6 +78,7 @@ impl UiSurfaces {
             calendar: None,
             settings: None,
             tray_popover: None,
+            stack_popover: None,
             volume_osd: VolumeOsdPopup::new(),
             theme_morph: ThemeMorpher::new(),
             tray_bridge: SystemTrayBridge::start(!smoke_test),
@@ -190,38 +194,7 @@ pub fn shutdown_surfaces_and_restore(
     }
 }
 
-pub fn ensure_watchdog_spawned(spawned: &mut bool) {
-    use std::os::windows::process::CommandExt;
-    use std::process::Stdio;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    if *spawned {
-        return;
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let wd = dir.join("velor-watchdog.exe");
-        if !wd.exists() {
-            tracing::warn!(path = %wd.display(), "velor-watchdog.exe missing next to velor.exe");
-            return;
-        }
-        if std::process::Command::new(wd)
-            .arg("--parent-pid")
-            .arg(std::process::id().to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
-            .spawn()
-            .is_ok()
-        {
-            *spawned = true;
-        }
-    }
-}
+pub use crate::autostart::ensure_watchdog_spawned;
 
 #[allow(clippy::too_many_arguments)]
 pub fn step_secondary_surfaces(
@@ -333,6 +306,9 @@ fn dismiss_transient_popups(surfaces: &mut UiSurfaces) {
     if let Some(ref mut p) = surfaces.tray_popover {
         p.request_close();
     }
+    if let Some(ref mut p) = surfaces.stack_popover {
+        p.request_close();
+    }
 }
 
 fn dismiss_all_popups(surfaces: &mut UiSurfaces) {
@@ -402,6 +378,22 @@ fn handle_open_requests(
                 TrayPopover::open(&target_mon, anchor_x, &surfaces.tray_bridge, guard, rctx).ok();
         }
     }
+    if let Some(anchor_raw) = guard.toggle_stack_requested.take() {
+        let was = surfaces
+            .stack_popover
+            .as_ref()
+            .is_some_and(|p| !p.is_closing());
+        dismiss_all_popups(surfaces);
+        if !was {
+            let ax = if anchor_raw < 0 {
+                target_mon.bounds.right - (180.0 * target_mon.scale_factor().factor()) as i32
+            } else {
+                anchor_raw
+            };
+            surfaces.stack_popover =
+                StackPopover::open(&target_mon, ax, guard.config.position, guard, rctx).ok();
+        }
+    }
     if guard.open_settings_requested {
         guard.open_settings_requested = false;
         if let Some(ref win) = surfaces.settings {
@@ -466,12 +458,12 @@ fn step_open_popups(
     {
         surfaces.tray_popover = None;
     }
-    let any = surfaces.popup.is_some()
-        || surfaces.control_center.is_some()
-        || surfaces.spotlight.is_some()
-        || surfaces.calendar.is_some()
-        || surfaces.settings.is_some()
-        || surfaces.tray_popover.is_some();
+    if let Some(ref mut pop) = surfaces.stack_popover
+        && pop.update_and_render(dt, time_sec, i18n, guard, theme, rctx)
+    {
+        surfaces.stack_popover = None;
+    }
+    let any = surfaces.has_open_overlay();
     (any, exit_req)
 }
 
