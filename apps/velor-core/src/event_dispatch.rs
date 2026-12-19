@@ -178,6 +178,15 @@ fn handle_sys_host_event(ev: HostWindowEvent, guard: &mut VelorAppState, rctx: &
             guard.config.perf_hud_enabled = !guard.config.perf_hud_enabled;
             guard.config_dirty = true;
         }
+        HostWindowEvent::Hotkey(3) => {
+            guard.wireframe.enabled = !guard.wireframe.enabled;
+            rctx.scheduler.request_redraw();
+        }
+        HostWindowEvent::TouchReveal => {
+            guard.auto_hidden = false;
+            guard.hide_spring.set_target(1.0);
+            rctx.scheduler.request_redraw();
+        }
         HostWindowEvent::SessionLocked(locked) => {
             guard.session_locked = locked;
             if locked && let Some(ref mut cap) = rctx.capture {

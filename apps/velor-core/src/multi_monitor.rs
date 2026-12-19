@@ -124,6 +124,11 @@ impl MultiMonitorManager {
             bar.refresh_static_capture(gpu, guard);
         }
     }
+
+    pub fn clear_bars(&mut self) {
+        self.secondary_bars.clear();
+        self.force_rebuild = true;
+    }
 }
 
 fn monitors_match(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {

@@ -9,6 +9,7 @@ mod control_center;
 mod control_center_anim;
 mod control_center_media;
 mod control_center_ui;
+mod device_recovery;
 mod dock_drop_ui;
 mod dock_model;
 mod dock_springs;

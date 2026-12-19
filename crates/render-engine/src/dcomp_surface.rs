@@ -8,11 +8,18 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
-    IDXGISurface, IDXGISwapChain1,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT, DXGI_SCALING_STRETCH,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain1,
 };
 use windows::core::Interface;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresentOutcome {
+    Presented,
+    DeviceLost(String),
+    Error(String),
+}
 
 pub struct DCompSurface {
     _dcomp_device: IDCompositionDevice,
@@ -103,13 +110,24 @@ impl DCompSurface {
         unsafe { self.swap_chain.GetBuffer(0).map_err(|e| e.to_string()) }
     }
 
-    pub fn present(&self) -> Result<(), String> {
+    pub fn present_checked(&self) -> PresentOutcome {
         // SAFETY: Presenting primary composition swapchain with vsync sync interval 1.
-        unsafe {
-            self.swap_chain
-                .Present(1, DXGI_PRESENT(0))
-                .ok()
-                .map_err(|e| e.to_string())
+        let hr = unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) };
+        if hr.is_ok() {
+            return PresentOutcome::Presented;
+        }
+        let msg = hr.message();
+        if hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET {
+            PresentOutcome::DeviceLost(msg)
+        } else {
+            PresentOutcome::Error(msg)
+        }
+    }
+
+    pub fn present(&self) -> Result<(), String> {
+        match self.present_checked() {
+            PresentOutcome::Presented => Ok(()),
+            PresentOutcome::DeviceLost(e) | PresentOutcome::Error(e) => Err(e),
         }
     }
 

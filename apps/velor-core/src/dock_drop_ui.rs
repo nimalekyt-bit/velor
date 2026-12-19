@@ -134,6 +134,54 @@ fn push_drop_hint_pill(
     ]);
 }
 
+pub fn compute_dock_motion(
+    dt: f32,
+    island: core_types::DipRect,
+    scale: f32,
+    guard: &mut VelorAppState,
+) -> ([f32; 2], f32, f32) {
+    let is_idle = guard.cursor_local_dip.is_none() && !guard.external_drag_active;
+    guard.oled_care.tick(
+        dt,
+        guard.config.display.oled_care_enabled,
+        is_idle,
+        guard.config.display.oled_idle_dim,
+        guard.config.display.oled_pixel_shift_px,
+    );
+    let (mut slide, capsule_scale_k, mut dim_alpha) = crate::glow_style::compute_dock_hide_motion(
+        guard.hide_spring.value,
+        island,
+        guard.config.position,
+        scale,
+    );
+    slide[0] += guard.oled_care.shift_x_px * scale;
+    slide[1] += guard.oled_care.shift_y_px * scale;
+    dim_alpha *= guard.oled_care.dim_factor;
+    (slide, capsule_scale_k, dim_alpha)
+}
+
+pub fn sync_tooltip_target(
+    guard: &mut VelorAppState,
+    hovered_tip: &Option<(String, [f32; 2])>,
+    scale: f32,
+) {
+    if let Some((label, anchor)) = hovered_tip {
+        let target_w =
+            (label.chars().take(28).count() as f32 * 7.6 + 26.0).clamp(68.0, 236.0) * scale;
+        guard.tooltip_label.clone_from(label);
+        if !guard.tooltip_init {
+            guard.tooltip_x = physics::Spring::new(anchor[0]);
+            guard.tooltip_y = physics::Spring::new(anchor[1]);
+            guard.tooltip_w = physics::Spring::new(target_w);
+            guard.tooltip_init = true;
+        } else {
+            guard.tooltip_x.set_target(anchor[0]);
+            guard.tooltip_y.set_target(anchor[1]);
+            guard.tooltip_w.set_target(target_w);
+        }
+    }
+}
+
 pub fn draw_dock_tooltip(
     theme: &ThemeConfig,
     scale: f32,

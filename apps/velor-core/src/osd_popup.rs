@@ -57,6 +57,12 @@ impl VolumeOsdPopup {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.win = None;
+        self.visible = false;
+        self.closing = false;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,

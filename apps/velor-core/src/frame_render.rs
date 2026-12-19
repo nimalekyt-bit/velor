@@ -2,6 +2,8 @@ use config::ThemeConfig;
 use core_types::{DipRect, DockPosition, LayoutMode, MonitorInfo, PhysicalRect, WindowState};
 use physics::layout::LayoutFrame;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
+use render_engine::dcomp_surface::PresentOutcome;
+use render_engine::hdr_tonemap::HdrOutputInfo;
 use render_engine::icon_atlas::IconGpuCache;
 use render_engine::materials::IconDrawItem;
 use render_engine::{
@@ -11,8 +13,8 @@ use render_engine::{
 use win_platform::icons::extract_app_icon_styled;
 
 use crate::glow_style::{
-    ResolvedIconGlow, build_app_indicator, build_dock_dividers, compute_dock_hide_motion,
-    icon_hide_wave_offset, resolve_icon_glow,
+    ResolvedIconGlow, build_app_indicator, build_dock_dividers, icon_hide_wave_offset,
+    resolve_icon_glow,
 };
 use crate::state::VelorAppState;
 
@@ -24,6 +26,7 @@ pub struct RenderContext {
     pub capture: Option<DesktopCaptureRoi>,
     pub icon_cache: IconGpuCache,
     pub scheduler: RenderScheduler,
+    pub hdr_info: HdrOutputInfo,
     pub use_capture: bool,
 }
 
@@ -76,9 +79,8 @@ pub fn render_single_frame(
     }
     let scale = mon.scale_factor().factor();
     let island = main_dock_island(cur_frame, guard.config.layout);
-    let vis = guard.hide_spring.value;
     let (slide, capsule_scale_k, dim_alpha) =
-        compute_dock_hide_motion(vis, island, guard.config.position, scale);
+        crate::dock_drop_ui::compute_dock_motion(dt, island, scale, guard);
     let (draw_icons, indicators, hovered_tip) =
         collect_draw_items(cur_frame, theme, scale, slide, guard, rctx);
     let srv_items: Vec<IconDrawItem<'_>> = draw_icons
@@ -113,6 +115,7 @@ pub fn render_single_frame(
         time_sec,
         has_live_bg,
         guard,
+        rctx.hdr_info.specular_headroom_scale,
     );
     let bg_srv = if has_live_bg {
         rctx.capture.as_ref().map(|c| c.srv())
@@ -141,9 +144,11 @@ pub fn render_single_frame(
             mon.bounds.top + (cur_frame.surface_bounds.y * scale) as i32 + pos[1] as i32,
         )
     });
-    sync_tooltip_target(guard, &hovered_tip, scale);
+    crate::dock_drop_ui::sync_tooltip_target(guard, &hovered_tip, scale);
     draw_frame_overlays(cur_frame, theme, scale, dim_alpha, &draw_icons, guard, rctx);
-    let _ = rctx.dcomp.present();
+    if matches!(rctx.dcomp.present_checked(), PresentOutcome::DeviceLost(_)) {
+        guard.gpu_recovery_needed = true;
+    }
     guard.update_perf_metrics(dt, render_start);
 }
 
@@ -166,24 +171,6 @@ fn draw_frame_overlays(
         crate::dock_drop_ui::draw_dock_tooltip(theme, scale, guard, rctx);
     }
     crate::dock_drop_ui::draw_external_drop_overlay(cur_frame, theme, scale, guard, rctx);
-}
-
-fn sync_tooltip_target(guard: &mut VelorAppState, hovered_tip: &TooltipAnchor, scale: f32) {
-    if let Some((label, anchor)) = hovered_tip {
-        let target_w =
-            (label.chars().take(28).count() as f32 * 7.6 + 26.0).clamp(68.0, 236.0) * scale;
-        guard.tooltip_label.clone_from(label);
-        if !guard.tooltip_init {
-            guard.tooltip_x = physics::Spring::new(anchor[0]);
-            guard.tooltip_y = physics::Spring::new(anchor[1]);
-            guard.tooltip_w = physics::Spring::new(target_w);
-            guard.tooltip_init = true;
-        } else {
-            guard.tooltip_x.set_target(anchor[0]);
-            guard.tooltip_y.set_target(anchor[1]);
-            guard.tooltip_w.set_target(target_w);
-        }
-    }
 }
 
 struct PreparedIconDraw {
@@ -447,6 +434,7 @@ fn build_uniforms(
     time_sec: f32,
     has_live_bg: bool,
     guard: &VelorAppState,
+    hdr_specular_scale: f32,
 ) -> MaterialUniforms {
     let island = main_dock_island(cur_frame, guard.config.layout);
     let horizontal = matches!(
@@ -497,7 +485,7 @@ fn build_uniforms(
         squircle_power: theme.squircle_power,
         refraction_ior: theme.refraction_ior,
         chromatic_aberration: theme.chromatic_aberration,
-        specular_strength: theme.specular_strength,
+        specular_strength: theme.specular_strength * hdr_specular_scale,
         background_luma: if has_live_bg {
             guard.background_luma
         } else {

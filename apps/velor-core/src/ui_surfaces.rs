@@ -1,7 +1,6 @@
 use config::ThemeConfig;
 use core_types::{LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
 use i18n::I18nService;
-use plugins_api::UiNode;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
 use render_engine::{
@@ -12,9 +11,7 @@ use tray_widgets::system_tray_bridge::SystemTrayBridge;
 use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
 
-use crate::autostart::build_autostart_command;
 use crate::calendar_popover::CalendarPopover;
-use crate::cli::CliArgs;
 use crate::context_menus::{
     apply_popup_action, build_dock_items, build_file_popup_items, build_system_popup_items,
     build_view_popup_items, build_windows_popup_items,
@@ -24,7 +21,6 @@ use crate::event_dispatch::is_optical;
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_popup::GlassPopupMenu;
 use crate::multi_monitor::MultiMonitorManager;
-use crate::onboarding::should_show_onboarding;
 use crate::osd_popup::VolumeOsdPopup;
 use crate::preview_manager::PreviewManager;
 use crate::settings_window::SettingsWindow;
@@ -64,6 +60,20 @@ impl UiSurfaces {
             || self.settings.is_some()
             || self.tray_popover.is_some()
             || self.stack_popover.is_some()
+    }
+
+    pub fn drop_all_gpu_surfaces(&mut self) {
+        self.top_bar = None;
+        self.multi_mon.clear_bars();
+        self.previews.clear();
+        self.popup = None;
+        self.control_center = None;
+        self.spotlight = None;
+        self.calendar = None;
+        self.settings = None;
+        self.tray_popover = None;
+        self.stack_popover = None;
+        self.volume_osd.reset();
     }
 
     pub fn new(smoke_test: bool) -> Self {
@@ -107,6 +117,7 @@ pub fn init_render_context(
         bounds.height().max(1) as u32,
     )
     .ok();
+    let hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&gpu.device);
     Ok(RenderContext {
         gpu,
         dcomp,
@@ -115,43 +126,14 @@ pub fn init_render_context(
         capture,
         icon_cache: IconGpuCache::new(256),
         scheduler: RenderScheduler::new(monitor.refresh_hz),
+        hdr_info,
         use_capture,
     })
 }
 
-pub fn log_startup_info(
-    args: &CliArgs,
-    mon: &MonitorInfo,
-    guard: &VelorAppState,
-    theme: &ThemeConfig,
-    i18n: &I18nService,
-) {
-    let clock = tray_widgets::clock::read_local_clock();
-    let status_node = UiNode::Text(clock.formatted_hm);
-    let autostart_cmd = std::env::current_exe()
-        .map(|p| build_autostart_command(&p))
-        .unwrap_or_default();
-    tracing::debug!(?status_node, %autostart_cmd, "tray & autostart initialized");
-    if !args.smoke_test {
-        let mode = if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
-            "macos-replace-taskbar"
-        } else {
-            "keep-windows-taskbar"
-        };
-        println!(
-            "Velor active | {}x{} @ {}Hz (DPI {}) | theme: {} | {} | Esc: exit",
-            mon.bounds.width(),
-            mon.bounds.height(),
-            mon.refresh_hz,
-            mon.dpi,
-            theme.name,
-            mode
-        );
-        if should_show_onboarding(&guard.config) {
-            tracing::info!(title = %i18n.text("onboarding-title"), "first launch ready");
-        }
-    }
-}
+pub use crate::autostart::{
+    ensure_watchdog_spawned, log_startup_info, shutdown_surfaces_and_restore,
+};
 
 pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut UiSurfaces) {
     if smoke_test || guard.game_guard_paused {
@@ -173,28 +155,6 @@ pub fn clamp_all_active_monitors(work_area: &WorkAreaReservation) {
         win_platform::window_tracker::clamp_windows_to_work_area(work, mon_bounds);
     }
 }
-
-pub fn shutdown_surfaces_and_restore(
-    smoke_test: bool,
-    state: &std::sync::Arc<std::sync::Mutex<VelorAppState>>,
-    mut surfaces: UiSurfaces,
-    endpoint_file: &Path,
-) {
-    let should_restore = !smoke_test
-        && (state.lock().expect("lock").config.taskbar_mode == TaskbarMode::ReplaceWindows
-            || win_platform::taskbar_hider::was_taskbar_hidden());
-    if should_restore {
-        surfaces.work_area.disarm();
-    }
-    drop(surfaces);
-    let _ = std::fs::remove_file(endpoint_file);
-    if should_restore {
-        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
-        win_platform::appbar::restore_default_work_area();
-    }
-}
-
-pub use crate::autostart::ensure_watchdog_spawned;
 
 #[allow(clippy::too_many_arguments)]
 pub fn step_secondary_surfaces(

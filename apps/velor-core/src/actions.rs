@@ -7,6 +7,41 @@ use win_platform::window_host::HostWindow;
 use crate::frame_render::main_dock_island;
 use crate::state::VelorAppState;
 
+pub fn activate_dock_slot(state: &mut VelorAppState, slot_1based: usize) -> bool {
+    if slot_1based == 0 {
+        return false;
+    }
+    let Some((idx, app)) = state
+        .apps
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| !matches!(a.id.as_str(), "velor:recycle_bin" | "velor:stack_downloads"))
+        .nth(slot_1based - 1)
+        .map(|(i, a)| (i, a.clone()))
+    else {
+        return false;
+    };
+    if let Some(hwnd) = app.primary_hwnd {
+        state.flight.record(
+            "hotkey",
+            format!("slot {slot_1based} activate {}", app.title),
+        );
+        win_platform::window_tracker::activate_or_toggle_window(hwnd);
+        if let Some(b) = state.icon_bounce_y.get_mut(idx) {
+            b.velocity = 115.0;
+        }
+        return true;
+    }
+    if win_platform::window_tracker::launch_app(&app.exe_path) {
+        state
+            .flight
+            .record("hotkey", format!("slot {slot_1based} launch {}", app.title));
+        state.trigger_launch_bounce(idx);
+        return true;
+    }
+    false
+}
+
 pub fn handle_left_down(state: &mut VelorAppState, frame: &LayoutFrame, x_dip: f32, y_dip: f32) {
     let cursor = Point::new(x_dip, y_dip);
     state.pressed_index = hit_test_items(&frame.items, cursor);

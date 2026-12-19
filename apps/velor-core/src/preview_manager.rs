@@ -26,6 +26,13 @@ impl PreviewManager {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.active = None;
+        self.pending_key = None;
+        self.hover_since = None;
+        self.leave_since = None;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,

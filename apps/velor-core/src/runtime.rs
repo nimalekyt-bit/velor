@@ -26,7 +26,6 @@ use crate::top_bar::TopBarController;
 use crate::ui_surfaces::{
     UiSurfaces, clamp_all_active_monitors, ensure_watchdog_spawned, init_render_context,
     log_startup_info, shutdown_surfaces_and_restore, step_secondary_surfaces, sync_work_area,
-    update_bounds_and_capture,
 };
 
 pub fn run(
@@ -91,6 +90,7 @@ pub fn run(
         host.show();
         host.register_global_hotkeys();
     }
+    let kbd_hook = crate::device_recovery::start_dock_hotkey_hook(args.smoke_test, &state);
     run_event_loop(
         &args,
         &paths,
@@ -98,6 +98,7 @@ pub fn run(
         &host,
         &ev_rx,
         Some(&cfg_rx),
+        kbd_hook.as_ref(),
         &win_events,
         &mon,
         initial_frame,
@@ -107,6 +108,7 @@ pub fn run(
         &mut rctx,
         &mut surfaces,
     );
+    drop(kbd_hook);
 
     if let Some(ref mut srv) = ipc_server {
         srv.shutdown();
@@ -163,18 +165,8 @@ fn compute_initial_geometry(
         .cloned()
         .expect("at least one monitor present");
     let frame = build_layout_frame(&mon, &guard);
-    let abs_rect = frame_to_abs_rect(&mon, &frame);
+    let abs_rect = crate::device_recovery::frame_to_abs_rect(&mon, &frame);
     (mon, abs_rect, frame)
-}
-
-fn frame_to_abs_rect(mon: &MonitorInfo, frame: &LayoutFrame) -> PhysicalRect {
-    let phys = frame.surface_bounds.to_physical(mon.scale_factor());
-    PhysicalRect {
-        left: mon.bounds.left + phys.left,
-        top: mon.bounds.top + phys.top,
-        right: mon.bounds.left + phys.right,
-        bottom: mon.bounds.top + phys.bottom,
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -185,6 +177,7 @@ fn run_event_loop(
     host: &HostWindow,
     ev_rx: &Receiver<HostWindowEvent>,
     cfg_rx: Option<&Receiver<()>>,
+    kbd_hook: Option<&(win_platform::keyboard_hook::DockHotkeyHook, Receiver<u8>)>,
     win_events: &WinEventWatcher,
     mon: &MonitorInfo,
     mut latest_frame: LayoutFrame,
@@ -234,6 +227,7 @@ fn run_event_loop(
         last_tick = now;
 
         let mut guard = state.lock().expect("lock");
+        crate::device_recovery::poll_dock_hotkeys(kbd_hook, &mut guard, rctx);
         flush_config_and_hot_reload(
             args.live_backdrop,
             paths,
@@ -297,6 +291,15 @@ fn step_frame_and_surfaces(
     frame_counter: &mut u32,
 ) -> bool {
     let time_sec = start_time.elapsed().as_secs_f32();
+    crate::device_recovery::check_and_recover_gpu(
+        args,
+        host,
+        mon,
+        *current_bounds,
+        guard,
+        rctx,
+        surfaces,
+    );
     poll_runtime_signals(
         args.smoke_test,
         rules,
@@ -307,27 +310,19 @@ fn step_frame_and_surfaces(
         rctx,
         surfaces,
     );
-    if !args.smoke_test {
-        let overlay_open = surfaces.has_open_overlay();
-        let velor_hwnds = [host.hwnd().0 as isize];
-        if intellihide.update(now, mon, latest_frame, guard, &velor_hwnds, overlay_open) {
-            rctx.scheduler.request_redraw();
-        }
-        guard.auto_hidden = intellihide.is_auto_hidden;
-    }
-    let spring_active = guard.tick_hide_spring(dt);
-    *latest_frame = build_layout_frame(mon, guard);
-    let icon_spring_active = guard.sync_icon_springs(latest_frame, dt);
-    let next_bounds = frame_to_abs_rect(mon, latest_frame);
-    update_bounds_and_capture(
+    let (spring_active, icon_spring_active) = crate::device_recovery::update_frame_geometry(
         args.smoke_test,
+        now,
+        dt,
         host,
-        theme.material,
-        next_bounds,
-        mon.bounds,
+        mon,
+        theme,
+        intellihide,
+        latest_frame,
         current_bounds,
         guard,
         rctx,
+        surfaces,
     );
 
     let (overlay_anim, exit_req) = step_secondary_surfaces(
@@ -348,17 +343,14 @@ fn step_frame_and_surfaces(
 
     let (morphed_ref, theme_morphing) = surfaces.theme_morph.step(theme, dt);
     let morphed_theme = morphed_ref.clone();
-    let paused_frozen = sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
+    let paused_frozen =
+        crate::device_recovery::sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
-    let interactive_active = spring_active
-        || icon_spring_active
-        || overlay_anim
-        || theme_morphing
-        || guard.cursor_local_dip.is_some();
+    let active = spring_active || icon_spring_active || overlay_anim || theme_morphing;
     tick_render_or_sleep(
         args.smoke_test,
         paused_frozen,
-        interactive_active,
+        active || guard.cursor_local_dip.is_some(),
         dirty,
         now,
         dt,
@@ -435,6 +427,7 @@ fn poll_runtime_signals(
     if guard.display_changed {
         guard.display_changed = false;
         guard.monitors = win_platform::display_topology::enumerate_monitors();
+        rctx.hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&rctx.gpu.device);
         guard.backdrop_refresh_requested = true;
         sync_work_area(smoke_test, guard, surfaces);
     }
@@ -478,29 +471,4 @@ fn poll_runtime_signals(
     if (events_dirty || fallback_due) && !smoke_test && !guard.game_guard_paused {
         clamp_all_active_monitors(&surfaces.work_area);
     }
-}
-
-fn sync_game_guard_visibility(
-    smoke_test: bool,
-    host: &HostWindow,
-    guard: &mut VelorAppState,
-    rctx: &mut RenderContext,
-) -> bool {
-    if smoke_test {
-        return false;
-    }
-    if guard.game_guard_paused || guard.session_locked || guard.hidden_by_user || guard.auto_hidden
-    {
-        if guard.hide_spring.value <= 0.008 && guard.host_visible {
-            host.hide();
-            guard.host_visible = false;
-        }
-        return !guard.host_visible;
-    }
-    if !guard.host_visible {
-        host.show();
-        guard.host_visible = true;
-        rctx.scheduler.request_redraw();
-    }
-    false
 }

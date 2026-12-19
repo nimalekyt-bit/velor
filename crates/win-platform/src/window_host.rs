@@ -8,7 +8,7 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetCapture,
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_DOWN, VK_ESCAPE,
-    VK_F12, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
+    VK_F11, VK_F12, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -51,6 +51,7 @@ pub enum HostWindowEvent {
         x: i32,
         y: i32,
     },
+    TouchReveal,
     DpiChanged(u32),
     KeyChar(char),
     KeyDown(u16),
@@ -248,6 +249,12 @@ impl HostWindow {
                 MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
                 u32::from(VK_F12.0),
             );
+            let _ = RegisterHotKey(
+                self.hwnd,
+                3,
+                MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                u32::from(VK_F11.0),
+            );
         }
         let _ = crate::session_watcher::register_session_notifications(self.hwnd);
         self.has_hotkeys.store(true, Ordering::Relaxed);
@@ -276,6 +283,7 @@ impl Drop for HostWindow {
             unsafe {
                 let _ = UnregisterHotKey(self.hwnd, 1);
                 let _ = UnregisterHotKey(self.hwnd, 2);
+                let _ = UnregisterHotKey(self.hwnd, 3);
             }
             crate::session_watcher::unregister_session_notifications(self.hwnd);
         }
@@ -330,6 +338,9 @@ unsafe fn dispatch_wnd_msg(
 ) -> Option<LRESULT> {
     let x = (lparam.0 & 0xFFFF) as i16 as i32;
     let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+    if dispatch_pointer_event(hwnd, msg, wparam, tx) {
+        return Some(LRESULT(0));
+    }
     match msg {
         WM_MOUSEMOVE => {
             let mut tme = TRACKMOUSEEVENT {
@@ -403,6 +414,31 @@ unsafe fn dispatch_wnd_msg(
         _ => dispatch_key_or_sys_msg(msg, wparam, tx),
     }
     None
+}
+
+fn dispatch_pointer_event(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    tx: &Sender<HostWindowEvent>,
+) -> bool {
+    let Some(action) = crate::touch_input::decode_pointer_msg(hwnd, msg, wparam) else {
+        return false;
+    };
+    match action {
+        crate::touch_input::PointerAction::Down(px, py) => {
+            let _ = tx.send(HostWindowEvent::TouchReveal);
+            let _ = tx.send(HostWindowEvent::LeftDown(px, py));
+        }
+        crate::touch_input::PointerAction::Move(px, py) => {
+            let _ = tx.send(HostWindowEvent::TouchReveal);
+            let _ = tx.send(HostWindowEvent::CursorMoved(px, py));
+        }
+        crate::touch_input::PointerAction::Up(px, py) => {
+            let _ = tx.send(HostWindowEvent::LeftClick(px, py));
+        }
+    }
+    true
 }
 
 fn dispatch_key_or_sys_msg(msg: u32, wparam: WPARAM, tx: &Sender<HostWindowEvent>) {
