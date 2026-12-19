@@ -1,0 +1,35 @@
+{
+  "version": "0.1.0",
+  "description": "Native GPU-accelerated macOS-grade dock and taskbar shell for Windows 10/11.",
+  "homepage": "https://github.com/velor-shell/velor",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/velor-shell/velor/releases/download/v0.1.0/velor-v0.1.0-windows-x64.zip",
+      "hash": "REPLACE_WITH_RELEASE_SHA256"
+    }
+  },
+  "bin": [
+    "velor.exe",
+    "velor-watchdog.exe",
+    "velor-updater.exe"
+  ],
+  "shortcuts": [
+    [
+      "velor.exe",
+      "Velor"
+    ]
+  ],
+  "pre_uninstall": [
+    "Stop-Process -Name velor -Force -ErrorAction SilentlyContinue",
+    "if (Test-Path \"$dir\\velor-watchdog.exe\") { & \"$dir\\velor-watchdog.exe\" --restore-now }"
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/velor-shell/velor/releases/download/v$version/velor-v$version-windows-x64.zip"
+      }
+    }
+  }
+}

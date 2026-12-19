@@ -173,6 +173,11 @@ onboarding-start = Запустить Velor
 settings-auto-day-night = Авто-тема День / Ночь
 settings-import-theme = Импорт .velortheme
 settings-export-theme = Экспорт .velortheme
+settings-check-updates = Проверить обновления
+update-checking = Проверка GitHub Releases...
+update-up-to-date = Установлена последняя версия
+update-open-release = Скачать обновление
+update-error = Ошибка проверки — Повторить
 
 
 

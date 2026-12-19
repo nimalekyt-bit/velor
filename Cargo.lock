@@ -1332,6 +1332,7 @@ dependencies = [
  "render-engine",
  "tracing",
  "tray-widgets",
+ "updater",
  "win-platform",
 ]
 

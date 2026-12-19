@@ -20,6 +20,7 @@ game-guard.workspace = true
 tray-widgets.workspace = true
 render-engine.workspace = true
 plugins-api.workspace = true
+updater.workspace = true
 clap.workspace = true
 tracing.workspace = true
 

@@ -39,6 +39,8 @@ pub enum ControlAction {
     ExportThemePackage,
     ImportWindowsPins,
     ExportDiagnosticBundle,
+    CheckForUpdates,
+    OpenUpdateRelease(String),
     SetLocale(String),
 }
 

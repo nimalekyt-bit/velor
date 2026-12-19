@@ -188,6 +188,7 @@ fn build_system_tab(
         hits,
     );
     push_telemetry_card(p, i18n, guard, cmds);
+    crate::update_checker::push_update_button(&guard.updater.state(), i18n, 460.0, p, cmds, hits);
 }
 
 fn push_telemetry_card(
@@ -291,6 +292,10 @@ pub fn apply_control_action(
         ControlAction::ExportThemePackage => export_velortheme(theme),
         ControlAction::ImportWindowsPins => import_windows_pins(guard),
         ControlAction::ExportDiagnosticBundle => export_diagnostics_zip(guard),
+        ControlAction::CheckForUpdates => guard.updater.trigger_check(guard.config.update_channel),
+        ControlAction::OpenUpdateRelease(url) => {
+            let _ = win_platform::window_tracker::launch_app(url);
+        }
         ControlAction::SetLocale(loc) => {
             guard.config.locale = loc.clone();
             *i18n = I18nService::new(loc, Some(locales_dir));

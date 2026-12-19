@@ -2,6 +2,7 @@
 
 pub mod channels;
 pub mod download;
+pub mod github_release;
 pub mod manifest;
 pub mod rollback;
 pub mod verify_ed25519;

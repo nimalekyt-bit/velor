@@ -46,6 +46,7 @@ mod theme_morph;
 mod top_bar;
 mod tray_popover;
 mod ui_surfaces;
+mod update_checker;
 mod wireframe_ui;
 
 use clap::Parser;

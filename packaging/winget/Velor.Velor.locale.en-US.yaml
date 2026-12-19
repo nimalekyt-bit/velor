@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Velor.Velor
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: Velor Project
+PublisherUrl: https://github.com/velor-shell/velor
+PackageName: Velor
+PackageUrl: https://github.com/velor-shell/velor
+License: MIT
+ShortDescription: Native GPU-accelerated macOS-grade dock and taskbar shell for Windows 10/11.
+Description: >-
+  Velor is a lightweight Rust + Direct3D 11 + DirectComposition desktop shell
+  with real Liquid Glass shaders, spring physics animations, Game Guard zero-overhead
+  fullscreen pause, HDR & OLED care, stacks, jump lists, and guaranteed Windows
+  taskbar restoration.
+Tags:
+  - dock
+  - taskbar
+  - macos
+  - liquid-glass
+  - desktop-shell
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

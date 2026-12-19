@@ -7,6 +7,7 @@ pub mod display_topology;
 pub mod dpi;
 pub mod drop_target;
 pub mod file_dialogs;
+pub mod http_client;
 pub mod icons;
 pub mod image_decode;
 pub mod jump_lists;

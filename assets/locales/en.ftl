@@ -172,6 +172,11 @@ onboarding-start = Start Velor
 settings-auto-day-night = Auto Day / Night Theme
 settings-import-theme = Import .velortheme
 settings-export-theme = Export .velortheme
+settings-check-updates = Check for Updates
+update-checking = Checking GitHub Releases...
+update-up-to-date = You're on the latest version
+update-open-release = Download Update
+update-error = Update check failed — Retry
 
 
 
