@@ -45,6 +45,7 @@ pub enum ControlAction {
     ExportDiagnosticBundle,
     CheckForUpdates,
     OpenUpdateRelease(String),
+    InstallUpdate(String, String),
     SetLocale(String),
 }
 

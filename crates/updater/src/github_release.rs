@@ -11,6 +11,8 @@ pub struct GitHubAsset {
     pub name: String,
     pub browser_download_url: String,
     pub size: u64,
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +39,8 @@ pub enum UpdateCheckResult {
         manifest_url: Option<String>,
         signature_url: Option<String>,
         zip_url: Option<String>,
+        installer_url: Option<String>,
+        installer_sha256: Option<String>,
     },
 }
 
@@ -68,6 +72,15 @@ pub fn parse_github_release(
             .find(|a| pred(&a.name.to_lowercase()))
             .map(|a| a.browser_download_url.clone())
     };
+    let installer = release.assets.iter().find(|a| {
+        let n = a.name.to_lowercase();
+        n.starts_with("velor-setup") && n.ends_with(".exe")
+    });
+    let installer_url = installer.map(|a| a.browser_download_url.clone());
+    let installer_sha256 = installer
+        .and_then(|a| a.digest.as_deref())
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .map(str::to_owned);
     Ok(UpdateCheckResult::Available {
         version: candidate,
         html_url: release.html_url,
@@ -75,6 +88,8 @@ pub fn parse_github_release(
         manifest_url: find_asset(&|n| n == "manifest.json"),
         signature_url: find_asset(&|n| n == "manifest.sig"),
         zip_url: find_asset(&|n| n.ends_with(".zip")),
+        installer_url,
+        installer_sha256,
     })
 }
 

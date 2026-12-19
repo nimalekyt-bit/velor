@@ -316,6 +316,9 @@ pub fn apply_control_action(
         ControlAction::ImportWindowsPins => import_windows_pins(guard),
         ControlAction::ExportDiagnosticBundle => export_diagnostics_zip(guard),
         ControlAction::CheckForUpdates => guard.updater.trigger_check(guard.config.update_channel),
+        ControlAction::InstallUpdate(url, sha) => {
+            guard.updater.trigger_install(url.clone(), sha.clone());
+        }
         ControlAction::OpenUpdateRelease(url) => {
             let _ = win_platform::window_tracker::launch_app(url);
         }

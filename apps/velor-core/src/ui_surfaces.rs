@@ -241,7 +241,10 @@ pub fn step_secondary_surfaces(
     let osd_active = surfaces
         .volume_osd
         .tick(smoke_test, dt, time_sec, mon, guard, theme, rctx);
-    (preview_active || popups_active || osd_active, exit_req)
+    (
+        preview_active || popups_active || osd_active,
+        exit_req || guard.updater.is_launched(),
+    )
 }
 
 fn dispatch_top_bar_action(

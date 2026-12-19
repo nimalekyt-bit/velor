@@ -14,7 +14,13 @@ pub enum UpdateCheckState {
     Idle,
     Checking,
     UpToDate,
-    Available { version: String, url: String },
+    Available {
+        version: String,
+        url: String,
+        installer: Option<(String, String)>,
+    },
+    Downloading,
+    Launched,
     Failed(String),
 }
 
@@ -45,6 +51,32 @@ impl UpdateChecker {
             .unwrap_or(UpdateCheckState::Idle)
     }
 
+    #[must_use]
+    pub fn is_launched(&self) -> bool {
+        self.state() == UpdateCheckState::Launched
+    }
+
+    pub fn trigger_install(&self, url: String, sha256: String) {
+        {
+            let Ok(mut guard) = self.state.lock() else {
+                return;
+            };
+            if matches!(*guard, UpdateCheckState::Downloading) {
+                return;
+            }
+            *guard = UpdateCheckState::Downloading;
+        }
+        let shared = Arc::clone(&self.state);
+        let _ = std::thread::Builder::new()
+            .name("velor-update-install".to_owned())
+            .spawn(move || {
+                let next = run_install(&url, &sha256);
+                if let Ok(mut guard) = shared.lock() {
+                    *guard = next;
+                }
+            });
+    }
+
     pub fn trigger_check(&self, channel: UpdateChannel) {
         {
             let Ok(mut guard) = self.state.lock() else {
@@ -67,6 +99,40 @@ impl UpdateChecker {
     }
 }
 
+fn run_install(url: &str, sha256: &str) -> UpdateCheckState {
+    use std::os::windows::process::CommandExt;
+    let ua = format!("Velor-Updater/{}", env!("CARGO_PKG_VERSION"));
+    let dest = std::env::temp_dir()
+        .join("velor-update")
+        .join("velor-setup.exe");
+    let _ = std::fs::remove_file(&dest);
+    if let Err(err) = win_platform::http_client::https_download_file(url, &ua, &dest) {
+        return UpdateCheckState::Failed(err);
+    }
+    match updater::manifest::compute_sha256_hex(&dest) {
+        Ok(actual) if actual.eq_ignore_ascii_case(sha256) => {}
+        _ => {
+            let _ = std::fs::remove_file(&dest);
+            return UpdateCheckState::Failed("checksum mismatch".to_owned());
+        }
+    }
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    match std::process::Command::new(&dest)
+        .args([
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/CLOSEAPPLICATIONS",
+            "/relaunch=1",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    {
+        Ok(_) => UpdateCheckState::Launched,
+        Err(err) => UpdateCheckState::Failed(err.to_string()),
+    }
+}
+
 fn run_live_check(channel: UpdateChannel) -> UpdateCheckState {
     let ua = format!("Velor-Updater/{}", env!("CARGO_PKG_VERSION"));
     let json = match win_platform::http_client::https_get_text(RELEASES_API_URL, &ua) {
@@ -78,10 +144,15 @@ fn run_live_check(channel: UpdateChannel) -> UpdateCheckState {
             UpdateCheckState::UpToDate
         }
         Ok(updater::github_release::UpdateCheckResult::Available {
-            version, html_url, ..
+            version,
+            html_url,
+            installer_url,
+            installer_sha256,
+            ..
         }) => UpdateCheckState::Available {
             version,
             url: html_url,
+            installer: installer_url.zip(installer_sha256),
         },
         Err(err) => UpdateCheckState::Failed(err),
     }
@@ -107,9 +178,23 @@ pub fn push_update_button(
             i18n.text("update-up-to-date"),
             ControlAction::CheckForUpdates,
         ),
-        UpdateCheckState::Available { version, url } => (
-            format!("{} v{version}", i18n.text("update-open-release")),
-            ControlAction::OpenUpdateRelease(url.clone()),
+        UpdateCheckState::Available {
+            version,
+            url,
+            installer,
+        } => match installer {
+            Some((exe, sha)) => (
+                format!("{} v{version}", i18n.text("update-install")),
+                ControlAction::InstallUpdate(exe.clone(), sha.clone()),
+            ),
+            None => (
+                format!("{} v{version}", i18n.text("update-open-release")),
+                ControlAction::OpenUpdateRelease(url.clone()),
+            ),
+        },
+        UpdateCheckState::Downloading | UpdateCheckState::Launched => (
+            i18n.text("update-downloading"),
+            ControlAction::CheckForUpdates,
         ),
         UpdateCheckState::Failed(_) => (i18n.text("update-error"), ControlAction::CheckForUpdates),
     };
