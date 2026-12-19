@@ -3,7 +3,7 @@
 
 #define AppName "Velor"
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.1"
 #endif
 #define AppPublisher "Velor Project"
 #define AppUrl "https://github.com/nimalekyt-bit/velor"
@@ -34,7 +34,7 @@ WizardSmallImageFile=..\assets\branding\wizard_small.bmp
 WizardImageStretch=yes
 UninstallDisplayIcon={app}\{#AppExeName}
 CloseApplications=yes
-VersionInfoVersion=0.1.0.0
+VersionInfoVersion=0.1.1.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription=Velor Setup — Native macOS-Style Shell for Windows
 VersionInfoProductName={#AppName}

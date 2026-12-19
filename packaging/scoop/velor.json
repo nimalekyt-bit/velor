@@ -1,12 +1,12 @@
 {
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Native GPU-accelerated macOS-grade dock and taskbar shell for Windows 10/11.",
   "homepage": "https://github.com/nimalekyt-bit/velor",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/nimalekyt-bit/velor/releases/download/v0.1.0/velor-v0.1.0-windows-x64.zip",
-      "hash": "259c3ad508b2ef2de69b3a35f1c64b6fd884772c788346f2014fd9d790c513b6"
+      "url": "https://github.com/nimalekyt-bit/velor/releases/download/v0.1.1/velor-v0.1.1-windows-x64.zip",
+      "hash": "426d7cc62855e8b64fdb02bc72439851ecf7c7fb2e071e95e30d2df7124d70df"
     }
   },
   "bin": [
