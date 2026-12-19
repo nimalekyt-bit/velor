@@ -245,6 +245,17 @@ fn push_glow_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             bold: true,
             align: OverlayTextAlign::Left,
         },
+        OverlayDrawCmd::Text {
+            text: format!("{:.0}%", ratio * 100.0),
+            x: 250.0 * s,
+            y: 262.0 * s,
+            w: 76.0 * s,
+            h: 18.0 * s,
+            color: ctx.sub,
+            size_px: 11.4 * s,
+            bold: true,
+            align: OverlayTextAlign::Right,
+        },
         OverlayDrawCmd::RoundedPill {
             x: track_x,
             y: 292.0 * s,
@@ -292,6 +303,21 @@ fn push_sound_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             bold: true,
             align: OverlayTextAlign::Left,
         },
+        OverlayDrawCmd::Text {
+            text: if ctx.muted {
+                "Mute".to_owned()
+            } else {
+                format!("{:.0}%", ratio * 100.0)
+            },
+            x: 214.0 * s,
+            y: 336.0 * s,
+            w: 74.0 * s,
+            h: 18.0 * s,
+            color: ctx.sub,
+            size_px: 11.4 * s,
+            bold: true,
+            align: OverlayTextAlign::Right,
+        },
         OverlayDrawCmd::RoundedPill {
             x: track_x,
             y: 366.0 * s,
@@ -323,15 +349,13 @@ fn push_sound_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             fill: [1.0, 1.0, 1.0, 0.18 * ctx.alpha],
         },
     ]);
-    push_speaker_icon(
-        36.0 * s,
-        369.5 * s,
-        s * 0.78,
-        0.1,
-        true,
-        [ctx.fg[0], ctx.fg[1], ctx.fg[2], 0.85 * ctx.alpha],
-        cmds,
-    );
+    push_sound_icons(ctx, cmds);
+}
+
+fn push_sound_icons(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
+    let s = ctx.s;
+    let dim_fg = [ctx.fg[0], ctx.fg[1], ctx.fg[2], 0.85 * ctx.alpha];
+    push_speaker_icon(36.0 * s, 369.5 * s, s * 0.78, 0.1, true, dim_fg, cmds);
     push_speaker_icon(
         286.0 * s,
         369.5 * s,

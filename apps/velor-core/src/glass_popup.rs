@@ -228,7 +228,7 @@ impl GlassPopupMenu {
             rctx,
         );
         self.draw_items_overlay(alpha, theme, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     fn draw_items_overlay(&self, alpha: f32, theme: &ThemeConfig, rctx: &RenderContext) {

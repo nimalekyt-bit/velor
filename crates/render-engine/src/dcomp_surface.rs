@@ -104,10 +104,20 @@ impl DCompSurface {
     }
 
     pub fn present(&self) -> Result<(), String> {
-        // SAFETY: Presenting composition swapchain with vsync sync interval 1.
+        // SAFETY: Presenting primary composition swapchain with vsync sync interval 1.
         unsafe {
             self.swap_chain
                 .Present(1, DXGI_PRESENT(0))
+                .ok()
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    pub fn present_immediate(&self) -> Result<(), String> {
+        // SAFETY: DirectComposition flip-model swapchains composite atomically on VBlank without tearing.
+        unsafe {
+            self.swap_chain
+                .Present(0, DXGI_PRESENT(0))
                 .ok()
                 .map_err(|e| e.to_string())
         }

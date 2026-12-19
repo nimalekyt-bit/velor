@@ -36,6 +36,8 @@ pub struct SpotlightPopup {
     selected: usize,
     hovered: Option<usize>,
     cursor_local: Option<(f32, f32)>,
+    last_caret_phase: i32,
+    needs_redraw: bool,
 }
 
 impl SpotlightPopup {
@@ -91,6 +93,8 @@ impl SpotlightPopup {
             selected: 0,
             hovered: None,
             cursor_local: None,
+            last_caret_phase: 0,
+            needs_redraw: true,
         };
         pop.recompute_matches();
         Ok(pop)
@@ -105,7 +109,9 @@ impl SpotlightPopup {
         theme: &mut ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
+        let mut dirty = false;
         while let Ok(ev) = self.ev_rx.try_recv() {
+            dirty = true;
             self.handle_event(ev, guard, theme);
         }
         let target_h = if self.matches.is_empty() {
@@ -116,20 +122,28 @@ impl SpotlightPopup {
         let tuning = guard.config.animation_preset.tuning().into();
         self.open_spring
             .set_target(if self.closing { 0.0 } else { 1.0 });
-        self.open_spring.step(dt, tuning);
+        dirty |= self.open_spring.step(dt, tuning);
         self.height_spring.set_target(target_h);
-        self.height_spring.step(dt, tuning);
-
+        dirty |= self.height_spring.step(dt, tuning);
+        let phase = (time_sec * 2.0) as i32 % 2;
+        if !self.query.is_empty() && phase != self.last_caret_phase {
+            self.last_caret_phase = phase;
+            dirty = true;
+        }
         if self.closing && self.open_spring.value <= 0.14 {
             self.host.hide();
             return true;
         }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture
+            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
         {
-            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds);
+            dirty = true;
         }
-        self.render(time_sec, i18n, guard, theme, rctx);
+        if self.needs_redraw || dirty {
+            self.needs_redraw = false;
+            self.render(time_sec, i18n, guard, theme, rctx);
+        }
         false
     }
 
@@ -301,7 +315,7 @@ impl SpotlightPopup {
             },
         );
         self.draw_overlay(alpha, dark, time_sec, i18n, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     fn draw_overlay(

@@ -275,7 +275,7 @@ impl WindowPreviewPopup {
             rctx,
         );
         self.draw_overlay(alpha, dark, i18n, theme, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     fn draw_overlay(

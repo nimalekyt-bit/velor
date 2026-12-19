@@ -300,10 +300,12 @@ pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
         match cmd {
             OverlayDrawCmd::RoundedPill { x, y, .. }
             | OverlayDrawCmd::GradientPill { x, y, .. }
-            | OverlayDrawCmd::Text { x, y, .. } => {
+            | OverlayDrawCmd::Text { x, y, .. }
+            | OverlayDrawCmd::PushClipRounded { x, y, .. } => {
                 *x += dx;
                 *y += dy;
             }
+            OverlayDrawCmd::PopClip => {}
             OverlayDrawCmd::Circle { cx, cy, .. }
             | OverlayDrawCmd::StrokeCircle { cx, cy, .. }
             | OverlayDrawCmd::Arc { cx, cy, .. } => {

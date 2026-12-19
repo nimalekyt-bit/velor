@@ -61,6 +61,7 @@ pub fn handle_drag_move(
     };
 
     let cursor_axis = if horizontal { lx } else { ly };
+    let mut swapped = false;
     if idx > 0
         && let Some(prev) = frame.items.get(idx - 1)
     {
@@ -73,8 +74,15 @@ pub fn handle_drag_move(
             state.swap_apps_live(idx, idx - 1);
             state.dragging_index = Some(idx - 1);
             state.pressed_index = Some(idx - 1);
+            swapped = true;
         }
-    } else if idx + 1 < frame.items.len()
+    }
+    if !swapped
+        && idx + 1 < frame.items.len()
+        && !state
+            .apps
+            .get(idx + 1)
+            .is_some_and(|a| a.id == "velor:recycle_bin")
         && let Some(next) = frame.items.get(idx + 1)
     {
         let next_c = if horizontal {
@@ -132,6 +140,9 @@ pub fn handle_left_click(
                 .flight
                 .record("action", format!("activate {}", app.title));
             win_platform::window_tracker::activate_or_toggle_window(hwnd);
+            if let Some(b) = state.icon_bounce_y.get_mut(idx) {
+                b.velocity = 115.0;
+            }
         } else if win_platform::window_tracker::launch_app(&app.exe_path) {
             state
                 .flight

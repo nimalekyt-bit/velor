@@ -1,6 +1,8 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
-    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_GRADIENT_STOP,
+    D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
@@ -8,20 +10,19 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
     D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory, ID2D1Device, ID2D1DeviceContext,
-    ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
+    ID2D1Device, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+    DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
-use windows::core::{Interface, w};
+use windows::core::Interface;
+
+use crate::d2d_helpers::{create_cached_text_format, d2d_color, detect_ui_font, push_rounded_clip};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayTextAlign {
@@ -92,6 +93,14 @@ pub enum OverlayDrawCmd {
         width: f32,
         color: [f32; 4],
     },
+    PushClipRounded {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+    },
+    PopClip,
 }
 
 pub struct D2DOverlayRenderer {
@@ -100,6 +109,9 @@ pub struct D2DOverlayRenderer {
     ctx: ID2D1DeviceContext,
     dwrite: IDWriteFactory,
     round_stroke: Option<ID2D1StrokeStyle>,
+    solid_brush: ID2D1SolidColorBrush,
+    font_family: String,
+    fmt_cache: RefCell<HashMap<(u16, bool, u8), IDWriteTextFormat>>,
 }
 
 impl D2DOverlayRenderer {
@@ -113,8 +125,13 @@ impl D2DOverlayRenderer {
             let ctx = d2d_device
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
                 .map_err(|e| e.to_string())?;
+            ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let dwrite: IDWriteFactory =
                 DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).map_err(|e| e.to_string())?;
+            let font_family = detect_ui_font(&dwrite);
+            let solid_brush = ctx
+                .CreateSolidColorBrush(&d2d_color([1.0, 1.0, 1.0, 1.0]), None)
+                .map_err(|e| e.to_string())?;
             let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
                 startCap: D2D1_CAP_STYLE_ROUND,
                 endCap: D2D1_CAP_STYLE_ROUND,
@@ -127,6 +144,9 @@ impl D2DOverlayRenderer {
                 ctx,
                 dwrite,
                 round_stroke,
+                solid_brush,
+                font_family,
+                fmt_cache: RefCell::new(HashMap::new()),
             })
         }
     }
@@ -152,8 +172,26 @@ impl D2DOverlayRenderer {
             };
             self.ctx.SetTarget(&bmp);
             self.ctx.BeginDraw();
+            let mut clip_depth = 0_usize;
             for cmd in commands {
-                self.execute_cmd(cmd);
+                match cmd {
+                    OverlayDrawCmd::PushClipRounded { x, y, w, h, radius } => {
+                        if push_rounded_clip(&self.factory, &self.ctx, *x, *y, *w, *h, *radius) {
+                            clip_depth += 1;
+                        }
+                    }
+                    OverlayDrawCmd::PopClip => {
+                        if clip_depth > 0 {
+                            self.ctx.PopLayer();
+                            clip_depth -= 1;
+                        }
+                    }
+                    other => self.execute_cmd(other),
+                }
+            }
+            while clip_depth > 0 {
+                self.ctx.PopLayer();
+                clip_depth -= 1;
             }
             let _ = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None);
@@ -162,6 +200,7 @@ impl D2DOverlayRenderer {
 
     unsafe fn execute_cmd(&self, cmd: &OverlayDrawCmd) {
         match cmd {
+            OverlayDrawCmd::PushClipRounded { .. } | OverlayDrawCmd::PopClip => {}
             OverlayDrawCmd::RoundedPill {
                 x,
                 y,
@@ -235,14 +274,13 @@ impl D2DOverlayRenderer {
     }
 
     unsafe fn draw_line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, color: [f32; 4]) {
-        if color[3] > 0.005
-            && let Ok(brush) = self.solid_brush(color)
-        {
+        if color[3] > 0.005 {
+            let brush = self.set_brush(color);
             unsafe {
                 self.ctx.DrawLine(
                     D2D_POINT_2F { x: x1, y: y1 },
                     D2D_POINT_2F { x: x2, y: y2 },
-                    &brush,
+                    brush,
                     width,
                     self.round_stroke.as_ref(),
                 );
@@ -262,19 +300,18 @@ impl D2DOverlayRenderer {
         if color[3] <= 0.005 {
             return;
         }
-        if let Ok(brush) = self.solid_brush(color) {
-            let e = D2D1_ELLIPSE {
-                point: D2D_POINT_2F { x: cx, y: cy },
-                radiusX: r,
-                radiusY: r,
-            };
-            unsafe {
-                if filled {
-                    self.ctx.FillEllipse(&e, &brush);
-                } else {
-                    self.ctx
-                        .DrawEllipse(&e, &brush, width, self.round_stroke.as_ref());
-                }
+        let brush = self.set_brush(color);
+        let e = D2D1_ELLIPSE {
+            point: D2D_POINT_2F { x: cx, y: cy },
+            radiusX: r,
+            radiusY: r,
+        };
+        unsafe {
+            if filled {
+                self.ctx.FillEllipse(&e, brush);
+            } else {
+                self.ctx
+                    .DrawEllipse(&e, brush, width, self.round_stroke.as_ref());
             }
         }
     }
@@ -326,15 +363,13 @@ impl D2DOverlayRenderer {
                 {
                     self.ctx.FillRoundedRectangle(&rr, &brush);
                 }
-            } else if top[3] > 0.005
-                && let Ok(brush) = self.solid_brush(top)
-            {
-                self.ctx.FillRoundedRectangle(&rr, &brush);
+            } else if top[3] > 0.005 {
+                let brush = self.set_brush(top);
+                self.ctx.FillRoundedRectangle(&rr, brush);
             }
-            if border[3] > 0.005
-                && let Ok(brush) = self.solid_brush(border)
-            {
-                self.ctx.DrawRoundedRectangle(&rr, &brush, 1.0, None);
+            if border[3] > 0.005 {
+                let brush = self.set_brush(border);
+                self.ctx.DrawRoundedRectangle(&rr, brush, 1.0, None);
             }
         }
     }
@@ -370,7 +405,10 @@ impl D2DOverlayRenderer {
             let Ok(sink) = geom.Open() else {
                 return;
             };
-            sink.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.BeginFigure(
+                p0,
+                windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_HOLLOW,
+            );
             sink.AddArc(&D2D1_ARC_SEGMENT {
                 point: p1,
                 size: D2D_SIZE_F {
@@ -385,12 +423,11 @@ impl D2DOverlayRenderer {
                     D2D1_ARC_SIZE_SMALL
                 },
             });
-            sink.EndFigure(D2D1_FIGURE_END_OPEN);
-            if sink.Close().is_ok()
-                && let Ok(brush) = self.solid_brush(color)
-            {
+            sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_OPEN);
+            if sink.Close().is_ok() {
+                let brush = self.set_brush(color);
                 self.ctx
-                    .DrawGeometry(&geom, &brush, width, self.round_stroke.as_ref());
+                    .DrawGeometry(&geom, brush, width, self.round_stroke.as_ref());
             }
         }
     }
@@ -409,9 +446,9 @@ impl D2DOverlayRenderer {
         align: OverlayTextAlign,
     ) {
         if color[3] > 0.005
-            && let Ok(fmt) = self.text_format(size_px, bold, align)
-            && let Ok(brush) = self.solid_brush(color)
+            && let Some(fmt) = self.cached_text_format(size_px, bold, align)
         {
+            let brush = self.set_brush(color);
             let wide: Vec<u16> = text.encode_utf16().collect();
             let rect = D2D_RECT_F {
                 left: x,
@@ -424,7 +461,7 @@ impl D2DOverlayRenderer {
                     &wide,
                     &fmt,
                     &rect,
-                    &brush,
+                    brush,
                     D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
@@ -432,57 +469,30 @@ impl D2DOverlayRenderer {
         }
     }
 
-    fn solid_brush(&self, c: [f32; 4]) -> windows::core::Result<ID2D1SolidColorBrush> {
-        unsafe { self.ctx.CreateSolidColorBrush(&d2d_color(c), None) }
+    fn set_brush(&self, c: [f32; 4]) -> &ID2D1SolidColorBrush {
+        unsafe { self.solid_brush.SetColor(&d2d_color(c)) };
+        &self.solid_brush
     }
 
-    fn text_format(
+    fn cached_text_format(
         &self,
         size_px: f32,
         bold: bool,
         align: OverlayTextAlign,
-    ) -> windows::core::Result<IDWriteTextFormat> {
-        let weight = if bold {
-            DWRITE_FONT_WEIGHT_SEMI_BOLD
-        } else {
-            DWRITE_FONT_WEIGHT_NORMAL
-        };
-        unsafe {
-            let fmt = self.dwrite.CreateTextFormat(
-                w!("Segoe UI"),
-                None,
-                weight,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                size_px.max(8.0),
-                w!("en-us"),
-            )?;
-            let dwrite_align = match align {
-                OverlayTextAlign::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-                OverlayTextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                OverlayTextAlign::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
-            };
-            let _ = fmt.SetTextAlignment(dwrite_align);
-            let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            if let Ok(ellipsis) = self.dwrite.CreateEllipsisTrimmingSign(&fmt) {
-                let trim = DWRITE_TRIMMING {
-                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    delimiter: 0,
-                    delimiterCount: 0,
-                };
-                let _ = fmt.SetTrimming(&trim, Some(&ellipsis));
-            }
-            Ok(fmt)
+    ) -> Option<IDWriteTextFormat> {
+        let key = ((size_px.max(8.0) * 4.0).round() as u16, bold, align as u8);
+        if let Some(fmt) = self.fmt_cache.borrow().get(&key) {
+            return Some(fmt.clone());
         }
-    }
-}
-
-const fn d2d_color(c: [f32; 4]) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: c[0],
-        g: c[1],
-        b: c[2],
-        a: c[3],
+        let fmt = create_cached_text_format(
+            &self.dwrite,
+            &self.font_family,
+            f32::from(key.0) * 0.25,
+            bold,
+            key.2,
+        )
+        .ok()?;
+        self.fmt_cache.borrow_mut().insert(key, fmt.clone());
+        Some(fmt)
     }
 }

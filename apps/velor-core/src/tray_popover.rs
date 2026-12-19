@@ -345,7 +345,7 @@ impl TrayPopover {
             &mut rctx.render_engine,
         );
         self.draw_overlay(alpha, i18n, theme, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     fn draw_overlay(

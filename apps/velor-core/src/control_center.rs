@@ -53,6 +53,7 @@ pub struct ControlCenterPopup {
     sessions: Vec<AppAudioSession>,
     now_playing: Option<MediaNowPlaying>,
     last_media_poll: Instant,
+    needs_redraw: bool,
 }
 
 impl ControlCenterPopup {
@@ -117,6 +118,7 @@ impl ControlCenterPopup {
             sessions: Vec::new(),
             now_playing,
             last_media_poll: Instant::now(),
+            needs_redraw: true,
         })
     }
 
@@ -129,19 +131,23 @@ impl ControlCenterPopup {
         theme: &mut ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
+        let mut dirty = self.now_playing.as_ref().is_some_and(|n| n.is_playing);
         if self.last_media_poll.elapsed().as_millis() >= 1200 {
             self.last_media_poll = Instant::now();
             self.now_playing = read_now_playing();
             if self.mixer_open {
                 self.sessions = list_audio_sessions();
             }
+            dirty = true;
         }
         while let Ok(ev) = self.ev_rx.try_recv() {
+            dirty = true;
             self.handle_event(ev, guard, theme);
         }
         let target = if self.closing { 0.0 } else { 1.0 };
         self.open_spring.set_target(target);
-        self.open_spring
+        dirty |= self
+            .open_spring
             .step(dt, guard.config.animation_preset.tuning().into());
         if self.closing && self.open_spring.value <= 0.12 {
             self.host.hide();
@@ -149,10 +155,14 @@ impl ControlCenterPopup {
         }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture
+            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
         {
-            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds);
+            dirty = true;
         }
-        self.render(time_sec, i18n, guard, theme, rctx);
+        if self.needs_redraw || dirty {
+            self.needs_redraw = false;
+            self.render(time_sec, i18n, guard, theme, rctx);
+        }
         false
     }
 
@@ -366,7 +376,7 @@ impl ControlCenterPopup {
             },
         );
         self.draw_overlay(alpha, dark, time_sec, i18n, guard, theme, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     #[allow(clippy::too_many_arguments)]

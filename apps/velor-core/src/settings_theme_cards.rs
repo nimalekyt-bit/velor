@@ -74,21 +74,13 @@ fn push_chrome_surfaces(
         [1.0, 1.0, 1.0, 0.45 * alpha]
     };
     let pills = [
-        (
-            0.0,
-            0.0,
-            206.0 * s,
-            win_h * s,
-            14.0 * s,
-            side_fill,
-            [0.0; 4],
-        ),
+        (0.0, 0.0, 206.0 * s, win_h * s, 0.0, side_fill, [0.0; 4]),
         (
             206.0 * s,
             0.0,
             (win_w - 206.0) * s,
             win_h * s,
-            14.0 * s,
+            0.0,
             content_fill,
             [0.0; 4],
         ),
@@ -97,7 +89,7 @@ fn push_chrome_surfaces(
             0.0,
             (win_w - 206.0) * s,
             52.0 * s,
-            12.0 * s,
+            0.0,
             toolbar_fill,
             [0.0; 4],
         ),
@@ -129,6 +121,13 @@ fn push_chrome_surfaces(
             [1.0, 1.0, 1.0, 0.16 * alpha],
         ),
     ];
+    cmds.push(OverlayDrawCmd::PushClipRounded {
+        x: 0.0,
+        y: 0.0,
+        w: win_w * s,
+        h: win_h * s,
+        radius: 16.0 * s,
+    });
     push_chrome_primitives(win_w, win_h, s, divider_col, &pills, cmds);
 }
 

@@ -219,6 +219,7 @@ fn run_event_loop(
     let start_time = Instant::now();
     let mut last_tick = Instant::now();
     let mut last_win_poll = Instant::now();
+    let mut last_idle_glow = Instant::now();
     let mut last_self_save: Option<Instant> = None;
     let mut frame_counter = 0_u32;
     let mut intellihide = IntelliHideController::new();
@@ -269,6 +270,7 @@ fn run_event_loop(
             dt,
             start_time,
             &mut last_win_poll,
+            &mut last_idle_glow,
             win_events,
             &mut intellihide,
             host,
@@ -296,6 +298,7 @@ fn step_frame_and_surfaces(
     dt: f32,
     start_time: Instant,
     last_win_poll: &mut Instant,
+    last_idle_glow: &mut Instant,
     win_events: &WinEventWatcher,
     intellihide: &mut IntelliHideController,
     host: &HostWindow,
@@ -360,29 +363,23 @@ fn step_frame_and_surfaces(
 
     let paused_frozen = sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
-    let active = !args.smoke_test
-        && !guard.game_guard_paused
-        && (spring_active
-            || icon_spring_active
-            || overlay_anim
-            || guard.cursor_local_dip.is_some()
-            || (!guard.hidden_by_user
-                && !guard.auto_hidden
-                && crate::glow_style::is_animated_glow(&guard.config, theme)));
-    if paused_frozen {
-        std::thread::sleep(Duration::from_millis(50));
-    } else if args.smoke_test
-        || rctx.scheduler.update_activity(
-            active,
-            dirty,
-            guard.cursor_local_dip.is_some(),
-            guard.game_guard_paused,
-        )
-    {
-        render_single_frame(mon, latest_frame, theme, time_sec, dt, guard, rctx);
-    } else {
-        std::thread::sleep(Duration::from_millis(12));
-    }
+    let interactive_active =
+        spring_active || icon_spring_active || overlay_anim || guard.cursor_local_dip.is_some();
+    tick_render_or_sleep(
+        args.smoke_test,
+        paused_frozen,
+        interactive_active,
+        dirty,
+        now,
+        dt,
+        time_sec,
+        last_idle_glow,
+        mon,
+        latest_frame,
+        guard,
+        theme,
+        rctx,
+    );
     *frame_counter += 1;
     if args.smoke_test && *frame_counter >= 3 {
         let summary = guard.perf_metrics(dirty).format_summary();
@@ -390,6 +387,46 @@ fn step_frame_and_surfaces(
         return true;
     }
     false
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tick_render_or_sleep(
+    smoke_test: bool,
+    paused_frozen: bool,
+    interactive_active: bool,
+    dirty: usize,
+    now: Instant,
+    dt: f32,
+    time_sec: f32,
+    last_idle_glow: &mut Instant,
+    mon: &MonitorInfo,
+    latest_frame: &LayoutFrame,
+    guard: &mut VelorAppState,
+    theme: &ThemeConfig,
+    rctx: &mut RenderContext,
+) {
+    let idle_glow_due = !guard.hidden_by_user
+        && !guard.auto_hidden
+        && crate::glow_style::is_animated_glow(&guard.config, theme)
+        && now.duration_since(*last_idle_glow).as_millis() >= 33;
+    let active = !smoke_test && !guard.game_guard_paused && (interactive_active || idle_glow_due);
+    if paused_frozen {
+        std::thread::sleep(Duration::from_millis(50));
+    } else if smoke_test
+        || rctx.scheduler.update_activity(
+            active,
+            dirty,
+            guard.cursor_local_dip.is_some(),
+            guard.game_guard_paused,
+        )
+    {
+        if idle_glow_due && !interactive_active {
+            *last_idle_glow = now;
+        }
+        render_single_frame(mon, latest_frame, theme, time_sec, dt, guard, rctx);
+    } else {
+        std::thread::sleep(Duration::from_millis(12));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

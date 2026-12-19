@@ -69,6 +69,7 @@ pub fn render_single_frame(
     guard: &mut VelorAppState,
     rctx: &mut RenderContext,
 ) {
+    let render_start = std::time::Instant::now();
     if guard.icon_cache_dirty {
         guard.icon_cache_dirty = false;
         rctx.icon_cache.clear();
@@ -144,8 +145,22 @@ pub fn render_single_frame(
     }
     crate::dock_drop_ui::draw_external_drop_overlay(cur_frame, theme, scale, guard, rctx);
     let _ = rctx.dcomp.present();
-    guard.fps_estimate = 1.0 / dt;
-    guard.gpu_frame_ms = dt * 1000.0;
+    update_perf_metrics(guard, dt, render_start);
+}
+
+fn update_perf_metrics(guard: &mut VelorAppState, dt: f32, render_start: std::time::Instant) {
+    let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
+    let inst_fps = (1.0 / dt).clamp(1.0, 480.0);
+    guard.fps_estimate = if guard.fps_estimate <= 0.1 {
+        inst_fps
+    } else {
+        guard.fps_estimate * 0.85 + inst_fps * 0.15
+    };
+    guard.gpu_frame_ms = if guard.gpu_frame_ms <= 0.001 {
+        render_ms
+    } else {
+        guard.gpu_frame_ms * 0.85 + render_ms * 0.15
+    };
 }
 
 struct PreparedIconDraw {

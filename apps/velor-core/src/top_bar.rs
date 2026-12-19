@@ -239,7 +239,12 @@ impl TopBarController {
             self.handle_event(ev, &mut actions, i18n);
         }
 
-        if self.last_poll.elapsed().as_millis() >= 900 || guard.config.perf_hud_enabled {
+        let poll_ms = if guard.config.perf_hud_enabled {
+            500
+        } else {
+            900
+        };
+        if self.last_poll.elapsed().as_millis() >= poll_ms {
             self.last_poll = Instant::now();
             self.poll_widgets(i18n);
         }
@@ -387,7 +392,7 @@ impl TopBarController {
             rctx,
         );
         self.draw_overlay(theme, guard, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     fn draw_overlay(&self, theme: &ThemeConfig, guard: &VelorAppState, rctx: &RenderContext) {

@@ -28,6 +28,8 @@ pub struct CalendarPopover {
     view_year: i32,
     view_month: u32,
     cursor_local: Option<(f32, f32)>,
+    last_sec: u16,
+    needs_redraw: bool,
 }
 
 impl CalendarPopover {
@@ -78,6 +80,8 @@ impl CalendarPopover {
             view_year: i32::from(now.year),
             view_month: u32::from(now.month),
             cursor_local: None,
+            last_sec: now.second,
+            needs_redraw: true,
         })
     }
 
@@ -90,7 +94,9 @@ impl CalendarPopover {
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
+        let mut dirty = false;
         while let Ok(ev) = self.ev_rx.try_recv() {
+            dirty = true;
             match ev {
                 HostWindowEvent::CursorMoved(px, py) => {
                     self.cursor_local = Some((
@@ -108,9 +114,15 @@ impl CalendarPopover {
                 _ => {}
             }
         }
+        let sec = read_local_clock().second;
+        if sec != self.last_sec {
+            self.last_sec = sec;
+            dirty = true;
+        }
         self.open_spring
             .set_target(if self.closing { 0.0 } else { 1.0 });
-        self.open_spring
+        dirty |= self
+            .open_spring
             .step(dt, guard.config.animation_preset.tuning().into());
         if self.closing && self.open_spring.value <= 0.14 {
             self.host.hide();
@@ -118,10 +130,14 @@ impl CalendarPopover {
         }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture
+            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
         {
-            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds);
+            dirty = true;
         }
-        self.render(time_sec, i18n, theme, rctx);
+        if self.needs_redraw || dirty {
+            self.needs_redraw = false;
+            self.render(time_sec, i18n, theme, rctx);
+        }
         false
     }
 
@@ -218,7 +234,7 @@ impl CalendarPopover {
             },
         );
         self.draw_overlay(alpha, dark, i18n, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     fn draw_overlay(&self, alpha: f32, dark: bool, i18n: &I18nService, rctx: &RenderContext) {

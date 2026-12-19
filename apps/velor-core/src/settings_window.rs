@@ -38,6 +38,7 @@ pub struct SettingsWindow {
     lights_hovered: bool,
     dragging_window: Option<(i32, i32)>,
     dragging_slider: Option<ControlAction>,
+    needs_redraw: bool,
     hits: Vec<ControlRegion>,
 }
 
@@ -93,6 +94,7 @@ impl SettingsWindow {
             lights_hovered: false,
             dragging_window: None,
             dragging_slider: None,
+            needs_redraw: true,
             hits: Vec::new(),
         })
     }
@@ -112,14 +114,14 @@ impl SettingsWindow {
         theme: &mut ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
-        self.process_events(locales_dir, i18n, guard, theme);
+        let had_event = self.process_events(locales_dir, i18n, guard, theme);
         let target = if self.closing { 0.0 } else { 1.0 };
         self.open_spring.set_target(target);
         let tuning = guard.config.animation_preset.tuning().into();
-        self.open_spring.step(dt, tuning);
+        let mut dirty = had_event || self.open_spring.step(dt, tuning);
         self.tab_pill_y
             .set_target(142.0 + self.active_tab as f32 * 34.0);
-        self.tab_pill_y.step(dt, tuning);
+        dirty |= self.tab_pill_y.step(dt, tuning);
 
         if self.closing && self.open_spring.value <= 0.14 {
             self.host.hide();
@@ -127,10 +129,14 @@ impl SettingsWindow {
         }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture
+            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
         {
-            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds);
+            dirty = true;
         }
-        self.render(time_sec, i18n, guard, theme, rctx);
+        if self.needs_redraw || dirty {
+            self.needs_redraw = false;
+            self.render(time_sec, i18n, guard, theme, rctx);
+        }
         false
     }
 
@@ -140,8 +146,10 @@ impl SettingsWindow {
         i18n: &mut I18nService,
         guard: &mut VelorAppState,
         theme: &mut ThemeConfig,
-    ) {
+    ) -> bool {
+        let mut had_any = false;
         while let Ok(ev) = self.ev_rx.try_recv() {
+            had_any = true;
             match ev {
                 HostWindowEvent::LeftDown(px, py) => {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
@@ -217,6 +225,7 @@ impl SettingsWindow {
                 _ => {}
             }
         }
+        had_any
     }
 
     fn handle_click(
@@ -318,7 +327,7 @@ impl SettingsWindow {
             &mut rctx.render_engine,
         );
         self.draw_overlay(alpha, i18n, guard, theme, rctx);
-        let _ = self.dcomp.present();
+        let _ = self.dcomp.present_immediate();
     }
 
     fn draw_overlay(
@@ -386,6 +395,20 @@ impl SettingsWindow {
             alpha,
             &mut cmds,
         );
+        cmds.push(render_engine::OverlayDrawCmd::PopClip);
+        cmds.push(render_engine::OverlayDrawCmd::RoundedPill {
+            x: 0.0,
+            y: 0.0,
+            w: WIN_W * s,
+            h: WIN_H * s,
+            radius: 16.0 * s,
+            fill: [0.0; 4],
+            border: if dark {
+                [1.0, 1.0, 1.0, 0.16 * alpha]
+            } else {
+                [0.0, 0.0, 0.0, 0.10 * alpha]
+            },
+        });
         let pad_px = FLOATING_SHADOW_PAD * s;
         offset_overlay_cmds(&mut cmds, pad_px, pad_px);
         overlay.draw_on_surface(&surface, &cmds);
