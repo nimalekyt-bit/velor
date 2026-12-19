@@ -59,13 +59,44 @@ fn build_appearance_tab(
             action: ControlAction::SelectTheme((*id).to_owned()),
         });
     }
-    push_grouped_card(390.0, 44.0, p, cmds);
+    push_grouped_card(376.0, 72.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-uniform-icons"),
         guard.config.uniform_macos_icons,
-        390.0,
-        44.0,
+        376.0,
+        36.0,
         ControlAction::ToggleUniformIcons,
+        p,
+        cmds,
+        hits,
+    );
+    push_row_divider(412.0, p, cmds);
+    push_group_toggle(
+        i18n.text("settings-auto-day-night"),
+        guard.config.auto_profiles.day_night_enabled,
+        412.0,
+        36.0,
+        ControlAction::ToggleAutoDayNight,
+        p,
+        cmds,
+        hits,
+    );
+    push_half_action_button(
+        i18n.text("settings-import-theme"),
+        CONTENT_X,
+        458.0,
+        258.0,
+        ControlAction::ImportThemePackage,
+        p,
+        cmds,
+        hits,
+    );
+    push_half_action_button(
+        i18n.text("settings-export-theme"),
+        CONTENT_X + 270.0,
+        458.0,
+        258.0,
+        ControlAction::ExportThemePackage,
         p,
         cmds,
         hits,
@@ -256,6 +287,8 @@ pub fn apply_control_action(
             guard.config.glow_custom_color = *rgb;
         }
         ControlAction::SliderGlowIntensity => guard.config.glow_intensity = ratio * 1.5,
+        ControlAction::ImportThemePackage => import_velortheme(guard, theme),
+        ControlAction::ExportThemePackage => export_velortheme(theme),
         ControlAction::ImportWindowsPins => import_windows_pins(guard),
         ControlAction::ExportDiagnosticBundle => export_diagnostics_zip(guard),
         ControlAction::SetLocale(loc) => {
@@ -321,7 +354,41 @@ fn apply_toggle_action(action: &ControlAction, guard: &mut VelorAppState) {
         ControlAction::TogglePerfHud => {
             guard.config.perf_hud_enabled = !guard.config.perf_hud_enabled;
         }
+        ControlAction::ToggleAutoDayNight => {
+            guard.config.auto_profiles.day_night_enabled =
+                !guard.config.auto_profiles.day_night_enabled;
+        }
         _ => {}
+    }
+}
+
+fn import_velortheme(guard: &mut VelorAppState, theme: &mut ThemeConfig) {
+    let Some(path) = win_platform::file_dialogs::pick_velortheme_open_file() else {
+        return;
+    };
+    let paths = config::VelorPaths::discover();
+    match config::theme_package::import_theme_package(
+        &path,
+        &paths.themes_dir,
+        env!("CARGO_PKG_VERSION"),
+    ) {
+        Ok(loaded) => {
+            guard.config.active_theme = loaded.id.clone();
+            *theme = loaded;
+            guard.backdrop_refresh_requested = true;
+            guard.config_dirty = true;
+        }
+        Err(err) => tracing::warn!(%err, "failed to import .velortheme"),
+    }
+}
+
+fn export_velortheme(theme: &ThemeConfig) {
+    let default_name = format!("{}.velortheme", theme.id);
+    let Some(path) = win_platform::file_dialogs::pick_velortheme_save_file(&default_name) else {
+        return;
+    };
+    if let Err(err) = config::theme_package::export_theme_package(theme, &path) {
+        tracing::warn!(%err, "failed to export .velortheme");
     }
 }
 

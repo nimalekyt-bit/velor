@@ -34,6 +34,9 @@ pub enum ControlAction {
     ToggleAllMonitorWindows,
     TogglePerfHud,
     ToggleVirtualDesktopFilter,
+    ToggleAutoDayNight,
+    ImportThemePackage,
+    ExportThemePackage,
     ImportWindowsPins,
     ExportDiagnosticBundle,
     SetLocale(String),
@@ -75,6 +78,7 @@ pub const fn action_toggle_id(action: &ControlAction) -> Option<u8> {
         ControlAction::ToggleAllMonitorWindows => Some(11),
         ControlAction::TogglePerfHud => Some(12),
         ControlAction::ToggleVirtualDesktopFilter => Some(13),
+        ControlAction::ToggleAutoDayNight => Some(14),
         _ => None,
     }
 }

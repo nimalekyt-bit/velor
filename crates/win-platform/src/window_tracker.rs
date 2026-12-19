@@ -385,3 +385,24 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     list.push((hwnd, title, exe_path, is_minimized));
     BOOL(1)
 }
+
+#[must_use]
+pub fn foreground_process_name() -> Option<String> {
+    // SAFETY: Reading PID of the current foreground window and resolving its executable name.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return None;
+        }
+        let mut pid = 0_u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let exe = query_process_image_path(pid)?;
+        std::path::Path::new(&exe)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_lowercase)
+    }
+}

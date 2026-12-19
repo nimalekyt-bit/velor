@@ -101,6 +101,36 @@ impl Default for DisplaySettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppThemeRule {
+    pub process_name: String,
+    pub theme_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoProfileConfig {
+    pub day_night_enabled: bool,
+    pub day_start_hour: u8,
+    pub night_start_hour: u8,
+    pub day_theme: String,
+    pub night_theme: String,
+    #[serde(default)]
+    pub app_rules: Vec<AppThemeRule>,
+}
+
+impl Default for AutoProfileConfig {
+    fn default() -> Self {
+        Self {
+            day_night_enabled: false,
+            day_start_hour: 7,
+            night_start_hour: 20,
+            day_theme: "liquid_glass_light".to_owned(),
+            night_theme: "liquid_glass_dark".to_owned(),
+            app_rules: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameGuardConfig {
     pub enabled: bool,
     pub per_monitor: bool,
@@ -171,6 +201,8 @@ pub struct VelorConfig {
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
+    #[serde(default)]
+    pub auto_profiles: AutoProfileConfig,
 }
 
 fn default_true() -> bool {
@@ -224,6 +256,7 @@ impl Default for VelorConfig {
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),
+            auto_profiles: AutoProfileConfig::default(),
         }
     }
 }

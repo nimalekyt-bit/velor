@@ -11,6 +11,7 @@ use tray_widgets::system_tray_bridge::SystemTrayBridge;
 use win_platform::appbar::WorkAreaReservation;
 use win_platform::window_host::HostWindow;
 
+use crate::auto_profiles::AutoProfileController;
 use crate::calendar_popover::CalendarPopover;
 use crate::context_menus::{
     apply_popup_action, build_dock_items, build_file_popup_items, build_system_popup_items,
@@ -21,6 +22,8 @@ use crate::event_dispatch::is_optical;
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_popup::GlassPopupMenu;
 use crate::multi_monitor::MultiMonitorManager;
+use crate::onboarding::should_show_onboarding;
+use crate::onboarding_window::OnboardingWindow;
 use crate::osd_popup::VolumeOsdPopup;
 use crate::preview_manager::PreviewManager;
 use crate::settings_window::SettingsWindow;
@@ -41,6 +44,9 @@ pub struct UiSurfaces {
     pub spotlight: Option<SpotlightPopup>,
     pub calendar: Option<CalendarPopover>,
     pub settings: Option<SettingsWindow>,
+    pub onboarding: Option<OnboardingWindow>,
+    pub onboarding_checked: bool,
+    pub auto_profiles: AutoProfileController,
     pub tray_popover: Option<TrayPopover>,
     pub stack_popover: Option<StackPopover>,
     pub volume_osd: VolumeOsdPopup,
@@ -58,6 +64,7 @@ impl UiSurfaces {
             || self.spotlight.is_some()
             || self.calendar.is_some()
             || self.settings.is_some()
+            || self.onboarding.is_some()
             || self.tray_popover.is_some()
             || self.stack_popover.is_some()
     }
@@ -71,6 +78,7 @@ impl UiSurfaces {
         self.spotlight = None;
         self.calendar = None;
         self.settings = None;
+        self.onboarding = None;
         self.tray_popover = None;
         self.stack_popover = None;
         self.volume_osd.reset();
@@ -87,6 +95,9 @@ impl UiSurfaces {
             spotlight: None,
             calendar: None,
             settings: None,
+            onboarding: None,
+            onboarding_checked: false,
+            auto_profiles: AutoProfileController::new(),
             tray_popover: None,
             stack_popover: None,
             volume_osd: VolumeOsdPopup::new(),
@@ -199,6 +210,15 @@ pub fn step_secondary_surfaces(
         dispatch_top_bar_action(&sec_mon, act, i18n, guard, theme, rctx, surfaces);
     }
 
+    if !smoke_test && !surfaces.onboarding_checked {
+        surfaces.onboarding_checked = true;
+        if should_show_onboarding(&guard.config) {
+            surfaces.onboarding = OnboardingWindow::open(mon, guard, rctx).ok();
+        }
+    }
+    if surfaces.auto_profiles.tick(guard, theme) {
+        rctx.scheduler.request_redraw();
+    }
     handle_open_requests(mon, i18n, guard, theme, rctx, surfaces);
     let preview_active = surfaces
         .previews
@@ -404,6 +424,11 @@ fn step_open_popups(
         && win.update_and_render(dt, time_sec, locales_dir, i18n, guard, theme, rctx)
     {
         surfaces.settings = None;
+    }
+    if let Some(ref mut ob) = surfaces.onboarding
+        && ob.update_and_render(dt, time_sec, locales_dir, i18n, guard, theme, rctx)
+    {
+        surfaces.onboarding = None;
     }
     if let Some(ref mut pop) = surfaces.tray_popover
         && pop.update_and_render(

@@ -146,6 +146,7 @@ pub fn render_single_frame(
     });
     crate::dock_drop_ui::sync_tooltip_target(guard, &hovered_tip, scale);
     draw_frame_overlays(cur_frame, theme, scale, dim_alpha, &draw_icons, guard, rctx);
+    crate::wireframe_ui::draw_wireframe_overlay(cur_frame, scale, guard, rctx);
     if matches!(rctx.dcomp.present_checked(), PresentOutcome::DeviceLost(_)) {
         guard.gpu_recovery_needed = true;
     }

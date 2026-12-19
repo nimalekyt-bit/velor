@@ -482,6 +482,7 @@ impl SettingsWindow {
             (11, guard.config.display.show_windows_all_monitors),
             (12, guard.config.perf_hud_enabled),
             (13, guard.config.virtual_desktop_filter),
+            (14, guard.config.auto_profiles.day_night_enabled),
         ];
         for (id, on) in targets {
             let t = if on { 1.0 } else { 0.0 };

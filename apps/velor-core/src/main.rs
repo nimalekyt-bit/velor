@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod auto_profiles;
 mod autostart;
 mod calendar_popover;
 mod cli;
@@ -24,6 +25,7 @@ mod macos_icon_glyphs;
 mod macos_icons;
 mod multi_monitor;
 mod onboarding;
+mod onboarding_window;
 mod osd_popup;
 mod preview_manager;
 mod preview_popup;
@@ -44,6 +46,7 @@ mod theme_morph;
 mod top_bar;
 mod tray_popover;
 mod ui_surfaces;
+mod wireframe_ui;
 
 use clap::Parser;
 use config::VelorPaths;
@@ -61,6 +64,12 @@ fn main() {
 
     let default_filter = args.log_filter.as_deref().unwrap_or("info");
     let _log_guard = init_logging(&paths.logs_dir, default_filter);
+    if !args.smoke_test {
+        diagnostics::crash_dump::install_crash_handlers(paths.data_dir.join("crashes"), || {
+            let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+            win_platform::appbar::restore_default_work_area();
+        });
+    }
     let safe_mode = SafeModeTracker::evaluate_on_startup(&paths.data_dir, args.safe_mode);
 
     let cfg = load_config_with_recovery(&paths.config_file()).unwrap_or_default();

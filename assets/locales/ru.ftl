@@ -169,6 +169,10 @@ stack-downloads = Загрузки
 stack-empty = Папка пуста
 stack-open-folder = Открыть в Проводнике
 menu-recent-tag = Недавнее
+onboarding-start = Запустить Velor
+settings-auto-day-night = Авто-тема День / Ночь
+settings-import-theme = Импорт .velortheme
+settings-export-theme = Экспорт .velortheme
 
 
 

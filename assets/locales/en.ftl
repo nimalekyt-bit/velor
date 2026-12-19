@@ -168,6 +168,10 @@ stack-downloads = Downloads
 stack-empty = Folder is empty
 stack-open-folder = Open in Explorer
 menu-recent-tag = Recent
+onboarding-start = Start Velor
+settings-auto-day-night = Auto Day / Night Theme
+settings-import-theme = Import .velortheme
+settings-export-theme = Export .velortheme
 
 
 

@@ -48,5 +48,7 @@ pub fn load_active_theme(cfg: &config::VelorConfig, safe_mode: bool) -> ThemeCon
     if safe_mode {
         return ThemeConfig::builtin("hypr_minimal").unwrap_or_default();
     }
-    ThemeConfig::builtin(&cfg.active_theme).unwrap_or_default()
+    let paths = config::VelorPaths::discover();
+    config::theme_package::load_theme_by_id(&cfg.active_theme, &paths.themes_dir)
+        .unwrap_or_default()
 }
