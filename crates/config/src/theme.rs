@@ -54,6 +54,9 @@ impl ThemeConfig {
             "aura_glow" => include_str!("../../../assets/themes/aura_glow.toml"),
             "sunset_amber" => include_str!("../../../assets/themes/sunset_amber.toml"),
             "emerald_aurora" => include_str!("../../../assets/themes/emerald_aurora.toml"),
+            "tahoe_sapphire" => include_str!("../../../assets/themes/tahoe_sapphire.toml"),
+            "cyber_neon" => include_str!("../../../assets/themes/cyber_neon.toml"),
+            "rose_quartz" => include_str!("../../../assets/themes/rose_quartz.toml"),
             _ => return Err(ThemeError::UnknownBuiltin(id.to_owned())),
         };
         Ok(toml::from_str(raw)?)
@@ -76,6 +79,9 @@ impl ThemeConfig {
             "aura_glow",
             "sunset_amber",
             "emerald_aurora",
+            "tahoe_sapphire",
+            "cyber_neon",
+            "rose_quartz",
         ]
     }
 }

@@ -12,6 +12,6 @@ UpgradeBehavior: install
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/nimalekyt-bit/velor/releases/download/v0.1.0/velor-setup-v0.1.0-x64.exe
-    InstallerSha256: 235AEB291C4AB554C50C9E739BCF736E54DD928A3E70009AA3A20F38C5D3F31B
+    InstallerSha256: D659FEC131385A8EB1DF69E51FA2148588ECBE7DC7E7A7489D667AC9D93BCA5F
 ManifestType: installer
 ManifestVersion: 1.6.0

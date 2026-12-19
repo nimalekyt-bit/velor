@@ -8,7 +8,7 @@ use windows::Win32::System::Ole::{
     RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::core::{Result, implement};
 
 use crate::window_host::HostWindowEvent;
@@ -155,6 +155,13 @@ fn collect_hdrop_paths(hdrop: HDROP) -> Vec<String> {
             }
         }
     }
+    paths
+}
+
+pub(crate) unsafe fn collect_dropped_paths(hdrop: HDROP) -> Vec<String> {
+    let paths = collect_hdrop_paths(hdrop);
+    // SAFETY: Caller hands over ownership of WM_DROPFILES HDROP handle.
+    unsafe { DragFinish(hdrop) };
     paths
 }
 

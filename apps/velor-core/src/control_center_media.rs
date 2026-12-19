@@ -12,6 +12,7 @@ pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDraw
         GlowEffect::LiquidFlow => "glow-flow",
         GlowEffect::NeonRing => "glow-neon",
         GlowEffect::AuroraPrism => "glow-prism",
+        GlowEffect::PulseWave => "glow-pulse",
         GlowEffect::Off => "glow-off",
     };
     let (title, subtitle, orb_top, orb_bot) = if let Some(np) = ctx.now_playing {

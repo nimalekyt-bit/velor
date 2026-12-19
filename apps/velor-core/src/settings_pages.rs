@@ -46,36 +46,36 @@ fn build_appearance_tab(
         let Ok(t) = ThemeConfig::builtin(id) else {
             continue;
         };
-        let col = (i % 3) as f32;
-        let row = (i / 3) as f32;
-        let (x, y, w) = (CONTENT_X + col * 180.0, 68.0 + row * 102.0, 168.0);
+        let col = (i % 4) as f32;
+        let row = (i / 4) as f32;
+        let (x, y, w) = (CONTENT_X + col * 134.67, 66.0 + row * 84.0, 124.0);
         let active = guard.config.active_theme == *id;
         push_theme_preview_card(x, y, w, id, &t, active, p, cmds);
         hits.push(ControlRegion {
             x,
             y,
             w,
-            h: 92.0,
+            h: 76.0,
             action: ControlAction::SelectTheme((*id).to_owned()),
         });
     }
-    push_grouped_card(376.0, 72.0, p, cmds);
+    push_grouped_card(326.0, 74.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-uniform-icons"),
         guard.config.uniform_macos_icons,
-        376.0,
-        36.0,
+        326.0,
+        37.0,
         ControlAction::ToggleUniformIcons,
         p,
         cmds,
         hits,
     );
-    push_row_divider(412.0, p, cmds);
+    push_row_divider(363.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-auto-day-night"),
         guard.config.auto_profiles.day_night_enabled,
-        412.0,
-        36.0,
+        363.0,
+        37.0,
         ControlAction::ToggleAutoDayNight,
         p,
         cmds,
@@ -84,7 +84,7 @@ fn build_appearance_tab(
     push_half_action_button(
         i18n.text("settings-import-theme"),
         CONTENT_X,
-        458.0,
+        416.0,
         258.0,
         ControlAction::ImportThemePackage,
         p,
@@ -94,7 +94,7 @@ fn build_appearance_tab(
     push_half_action_button(
         i18n.text("settings-export-theme"),
         CONTENT_X + 270.0,
-        458.0,
+        416.0,
         258.0,
         ControlAction::ExportThemePackage,
         p,
@@ -234,6 +234,7 @@ fn push_telemetry_card(
     ]);
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn apply_control_action(
     action: &ControlAction,
     lx: f32,
@@ -288,6 +289,28 @@ pub fn apply_control_action(
             guard.config.glow_custom_color = *rgb;
         }
         ControlAction::SliderGlowIntensity => guard.config.glow_intensity = ratio * 1.5,
+        ControlAction::SliderGlowHue => {
+            let r = ((lx - crate::glow_picker::PICKER_X) / crate::glow_picker::PICKER_W)
+                .clamp(0.0, 1.0);
+            let (_, sat, _) = crate::glow_picker::rgb_to_hsv(guard.config.glow_custom_color);
+            guard.config.glow_color_mode = GlowColorMode::Custom;
+            guard.config.glow_custom_color = crate::glow_picker::hsv_to_rgb(r, sat.max(0.18), 1.0);
+        }
+        ControlAction::SliderGlowSat => {
+            let r = ((lx - crate::glow_picker::PICKER_X) / crate::glow_picker::PICKER_W)
+                .clamp(0.0, 1.0);
+            let (hue, _, _) = crate::glow_picker::rgb_to_hsv(guard.config.glow_custom_color);
+            guard.config.glow_color_mode = GlowColorMode::Custom;
+            guard.config.glow_custom_color = crate::glow_picker::hsv_to_rgb(hue, r, 1.0);
+        }
+        ControlAction::SliderGlowRadius => {
+            let r = ((lx - (CONTENT_X + 16.0)) / 238.0).clamp(0.0, 1.0);
+            guard.config.glow_radius = 0.5 + r * 1.1;
+        }
+        ControlAction::SliderGlowSpeed => {
+            let r = ((lx - (CONTENT_X + 274.0)) / 238.0).clamp(0.0, 1.0);
+            guard.config.glow_speed = 0.2 + r * 2.3;
+        }
         ControlAction::ImportThemePackage => import_velortheme(guard, theme),
         ControlAction::ExportThemePackage => export_velortheme(theme),
         ControlAction::ImportWindowsPins => import_windows_pins(guard),

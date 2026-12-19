@@ -311,6 +311,10 @@ fn handle_open_requests(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
+    if guard.dismiss_transient_requested {
+        guard.dismiss_transient_requested = false;
+        dismiss_transient_popups(surfaces);
+    }
     if guard.dismiss_popups_requested {
         guard.dismiss_popups_requested = false;
         dismiss_all_popups(surfaces);

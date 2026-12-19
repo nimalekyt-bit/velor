@@ -22,6 +22,7 @@ pub struct ResolvedIconGlow {
     pub color1: [f32; 4],
     pub color2: [f32; 4],
     pub mode: f32,
+    pub params: [f32; 4],
 }
 
 #[must_use]
@@ -32,10 +33,12 @@ pub fn effective_glow_mode(cfg: &VelorConfig, theme: &ThemeConfig) -> f32 {
         GlowEffect::LiquidFlow => 2.0,
         GlowEffect::NeonRing => 3.0,
         GlowEffect::AuroraPrism => 4.0,
+        GlowEffect::PulseWave => 5.0,
         GlowEffect::Auto => match theme.id.as_str() {
-            "liquid_glass_dark" | "liquid_glass_light" | "sunset_amber" => 2.0,
+            "liquid_glass_dark" | "liquid_glass_light" | "sunset_amber" | "tahoe_sapphire" => 2.0,
             "aura_glow" | "emerald_aurora" => 4.0,
-            "hypr_minimal" => 3.0,
+            "hypr_minimal" | "cyber_neon" => 3.0,
+            "rose_quartz" => 5.0,
             "oled_stealth" | "macos_frosted" | "windows_mica_clean" => 1.0,
             _ => match theme.material {
                 MaterialKind::LiquidGlass => 2.0,
@@ -63,6 +66,9 @@ fn theme_glow_pair(theme: &ThemeConfig) -> ([f32; 3], [f32; 3]) {
         "oled_stealth" => ([0.44, 0.74, 0.98], [0.58, 0.68, 0.84]),
         "macos_frosted" => ([0.48, 0.78, 1.00], [0.92, 0.96, 1.00]),
         "windows_mica_clean" => ([0.18, 0.62, 0.98], [0.34, 0.84, 1.00]),
+        "tahoe_sapphire" => ([0.16, 0.68, 1.00], [0.68, 0.92, 1.00]),
+        "cyber_neon" => ([0.98, 0.24, 0.88], [0.10, 0.94, 1.00]),
+        "rose_quartz" => ([1.00, 0.44, 0.70], [1.00, 0.82, 0.88]),
         _ => (
             [
                 theme.accent_color[0],
@@ -94,9 +100,15 @@ pub fn resolve_icon_glow(
             color1: [0.0; 4],
             color2: [0.0; 4],
             mode: 0.0,
+            params: [1.0, 1.0, 0.0, 0.0],
         };
     }
     let (theme_c1, theme_c2) = theme_glow_pair(theme);
+    let custom_pure = if cfg.glow_color_mode == GlowColorMode::Custom {
+        1.0
+    } else {
+        0.0
+    };
     let (c1, c2) = match cfg.glow_color_mode {
         GlowColorMode::Theme => (theme_c1, theme_c2),
         GlowColorMode::IconAdaptive => {
@@ -120,6 +132,12 @@ pub fn resolve_icon_glow(
             if cfg.glow_idle_flow { 1.0 } else { 0.0 },
         ],
         mode,
+        params: [
+            cfg.glow_radius.clamp(0.5, 1.6),
+            cfg.glow_speed.clamp(0.2, 2.5),
+            custom_pure,
+            0.0,
+        ],
     }
 }
 

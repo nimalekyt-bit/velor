@@ -142,7 +142,8 @@ pub fn handle_studio_click(
             GlowEffect::SoftBloom => GlowEffect::LiquidFlow,
             GlowEffect::LiquidFlow => GlowEffect::NeonRing,
             GlowEffect::NeonRing => GlowEffect::AuroraPrism,
-            GlowEffect::AuroraPrism => GlowEffect::Off,
+            GlowEffect::AuroraPrism => GlowEffect::PulseWave,
+            GlowEffect::PulseWave => GlowEffect::Off,
             GlowEffect::Off => GlowEffect::Auto,
         };
         guard.config_dirty = true;

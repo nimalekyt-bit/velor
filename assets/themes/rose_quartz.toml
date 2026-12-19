@@ -1,0 +1,14 @@
+schema_version = 1
+id = "rose_quartz"
+name = "Rose Quartz"
+material = "liquid_glass"
+corner_radius = 24.0
+squircle_power = 4.0
+blur_radius = 28.0
+refraction_ior = 1.44
+chromatic_aberration = 0.018
+specular_strength = 0.86
+tint_color = [0.26, 0.11, 0.20, 0.38]
+rim_color = [1.00, 0.82, 0.90, 0.74]
+accent_color = [0.98, 0.44, 0.68, 1.00]
+adaptive_contrast = true

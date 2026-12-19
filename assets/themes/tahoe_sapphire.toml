@@ -1,0 +1,14 @@
+schema_version = 1
+id = "tahoe_sapphire"
+name = "Tahoe Sapphire"
+material = "liquid_glass"
+corner_radius = 26.0
+squircle_power = 4.4
+blur_radius = 26.0
+refraction_ior = 1.48
+chromatic_aberration = 0.022
+specular_strength = 0.96
+tint_color = [0.06, 0.16, 0.34, 0.36]
+rim_color = [0.68, 0.90, 1.00, 0.78]
+accent_color = [0.20, 0.72, 1.00, 1.00]
+adaptive_contrast = true

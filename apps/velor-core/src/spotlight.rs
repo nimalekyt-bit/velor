@@ -175,7 +175,7 @@ impl SpotlightPopup {
             },
         );
         let phase = (time_sec * 2.0) as i32 % 2;
-        if !self.query.is_empty() && phase != self.last_caret_phase {
+        if phase != self.last_caret_phase {
             self.last_caret_phase = phase;
             dirty = true;
         }
@@ -212,6 +212,12 @@ impl SpotlightPopup {
                 0x08 => {
                     self.query.pop();
                     self.recompute_matches(i18n);
+                }
+                0x2E => {
+                    if !self.query.is_empty() {
+                        self.query.clear();
+                        self.recompute_matches(i18n);
+                    }
                 }
                 0x26 => self.selected = self.selected.saturating_sub(1),
                 0x28 | 0x09 => {
@@ -419,16 +425,23 @@ impl SpotlightPopup {
         let sub = [fg[0], fg[1], fg[2], 0.65 * alpha];
         let mut cmds = Vec::with_capacity(64);
         push_search_icon(32.0 * s, 33.0 * s, s * 1.35, fg, &mut cmds);
-        let caret = if (time_sec * 2.0) as i32 % 2 == 0 {
-            "|"
-        } else {
-            ""
-        };
+        let caret_on = (time_sec * 2.0) as i32 % 2 == 0;
+        let caret = if caret_on { "|" } else { "" };
         let (disp, qcol) = if self.query.is_empty() {
             (i18n.text("spotlight-placeholder"), sub)
         } else {
             (format!("{}{}", self.query, caret), fg)
         };
+        if self.query.is_empty() && caret_on {
+            cmds.push(OverlayDrawCmd::Line {
+                x1: 56.0 * s,
+                y1: 21.0 * s,
+                x2: 56.0 * s,
+                y2: 45.0 * s,
+                width: 1.8 * s,
+                color: [0.24, 0.68, 1.0, 0.92 * alpha],
+            });
+        }
         cmds.push(OverlayDrawCmd::Text {
             text: disp,
             x: 58.0 * s,

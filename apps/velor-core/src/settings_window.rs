@@ -182,6 +182,7 @@ impl SettingsWindow {
         false
     }
 
+    #[allow(clippy::too_many_lines)]
     fn process_events(
         &mut self,
         locales_dir: &Path,
@@ -209,6 +210,10 @@ impl SettingsWindow {
                                 | ControlAction::SliderMag
                                 | ControlAction::SliderSpacing
                                 | ControlAction::SliderGlowIntensity
+                                | ControlAction::SliderGlowHue
+                                | ControlAction::SliderGlowSat
+                                | ControlAction::SliderGlowRadius
+                                | ControlAction::SliderGlowSpeed
                         )
                     {
                         self.dragging_slider = Some(hit.action.clone());

@@ -2,7 +2,9 @@ use config::schema::{AnimationPreset, GlowColorMode, GlowEffect};
 use i18n::I18nService;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
-use crate::glow_style::GLOW_SWATCHES;
+use crate::glow_picker::{
+    push_half_slider, push_hue_bar, push_live_swatch_and_dots, push_sat_bar, rgb_to_hsv,
+};
 use crate::settings_controls::{
     CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_group_toggle,
     push_grouped_card, push_heading, push_row_divider, push_segmented, push_slider,
@@ -25,7 +27,7 @@ pub fn build_animations_tab(
         ("Reduce".to_owned(), AnimationPreset::ReduceMotion),
     ];
     push_segmented(
-        64.0,
+        60.0,
         &presets,
         |pr| guard.config.animation_preset == *pr,
         ControlAction::SetPreset,
@@ -33,15 +35,14 @@ pub fn build_animations_tab(
         cmds,
         hits,
     );
-
     cmds.push(OverlayDrawCmd::Text {
         text: i18n.text("settings-glow-effect"),
         x: CONTENT_X * s,
-        y: 108.0 * s,
+        y: 100.0 * s,
         w: CONTENT_W * s,
-        h: 18.0 * s,
+        h: 17.0 * s,
         color: p.sub,
-        size_px: 11.8 * s,
+        size_px: 11.4 * s,
         bold: true,
         align: OverlayTextAlign::Left,
     });
@@ -51,10 +52,11 @@ pub fn build_animations_tab(
         (i18n.text("glow-flow"), GlowEffect::LiquidFlow),
         (i18n.text("glow-neon"), GlowEffect::NeonRing),
         (i18n.text("glow-prism"), GlowEffect::AuroraPrism),
+        (i18n.text("glow-pulse"), GlowEffect::PulseWave),
         (i18n.text("glow-off"), GlowEffect::Off),
     ];
     push_segmented(
-        130.0,
+        120.0,
         &effects,
         |eff| guard.config.glow_effect == *eff,
         ControlAction::SetGlowEffect,
@@ -62,16 +64,14 @@ pub fn build_animations_tab(
         cmds,
         hits,
     );
-
     build_glow_color_card(p, i18n, guard, cmds, hits);
-    build_glow_intensity_card(p, i18n, guard, cmds, hits);
-
-    push_grouped_card(402.0, 44.0, p, cmds);
+    build_glow_tuning_card(p, i18n, guard, cmds, hits);
+    push_grouped_card(468.0, 38.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-screenshot-friendly"),
         guard.config.screenshot_friendly,
-        402.0,
-        44.0,
+        468.0,
+        38.0,
         ControlAction::ToggleScreenshotFriendly,
         p,
         cmds,
@@ -87,20 +87,23 @@ fn build_glow_color_card(
     hits: &mut Vec<ControlRegion>,
 ) {
     let s = p.s;
-    push_grouped_card(176.0, 98.0, p, cmds);
+    push_grouped_card(164.0, 134.0, p, cmds);
     cmds.push(OverlayDrawCmd::Text {
         text: i18n.text("settings-glow-color"),
         x: (CONTENT_X + 14.0) * s,
-        y: 188.0 * s,
+        y: 175.0 * s,
         w: 150.0 * s,
         h: 22.0 * s,
         color: p.fg,
-        size_px: 12.6 * s,
+        size_px: 12.2 * s,
         bold: true,
         align: OverlayTextAlign::Left,
     });
     push_glow_mode_chips(p, i18n, guard, cmds, hits);
-    push_glow_swatches(p, guard, cmds, hits);
+    let (hue, sat, _) = rgb_to_hsv(guard.config.glow_custom_color);
+    push_hue_bar(hue, 214.0, i18n, p, cmds, hits);
+    push_sat_bar(hue, sat, 254.0, i18n, p, cmds, hits);
+    push_live_swatch_and_dots(214.0, guard, p, cmds, hits);
 }
 
 fn push_glow_mode_chips(
@@ -136,9 +139,9 @@ fn push_glow_mode_chips(
     };
     cmds.push(OverlayDrawCmd::RoundedPill {
         x: seg_x * s,
-        y: 183.0 * s,
+        y: 171.0 * s,
         w: seg_w * s,
-        h: 32.0 * s,
+        h: 30.0 * s,
         radius: 8.5 * s,
         fill: bg,
         border: bg_b,
@@ -149,9 +152,9 @@ fn push_glow_mode_chips(
         if active {
             cmds.push(OverlayDrawCmd::RoundedPill {
                 x: (cx + 2.5) * s,
-                y: 185.5 * s,
+                y: 173.5 * s,
                 w: (cell_w - 5.0) * s,
-                h: 27.0 * s,
+                h: 25.0 * s,
                 radius: 6.5 * s,
                 fill: act_bg,
                 border: act_b,
@@ -160,107 +163,76 @@ fn push_glow_mode_chips(
         cmds.push(OverlayDrawCmd::Text {
             text: label.clone(),
             x: cx * s,
-            y: 183.0 * s,
+            y: 171.0 * s,
             w: cell_w * s,
-            h: 32.0 * s,
+            h: 30.0 * s,
             color: p.fg,
-            size_px: 11.4 * s,
+            size_px: 11.2 * s,
             bold: active,
             align: OverlayTextAlign::Center,
         });
         hits.push(ControlRegion {
             x: cx,
-            y: 183.0,
+            y: 171.0,
             w: cell_w,
-            h: 32.0,
+            h: 30.0,
             action: ControlAction::SetGlowColorMode(*mode),
         });
     }
 }
 
-fn push_glow_swatches(
-    p: ThemePalette<'_>,
-    guard: &VelorAppState,
-    cmds: &mut Vec<OverlayDrawCmd>,
-    hits: &mut Vec<ControlRegion>,
-) {
-    let s = p.s;
-    let swatch_y = 244.0;
-    let step = (CONTENT_W - 56.0) / (GLOW_SWATCHES.len() - 1) as f32;
-    let ring_col = if p.dark {
-        [1.0, 1.0, 1.0, 0.96 * p.alpha]
-    } else {
-        [0.08, 0.12, 0.22, 0.92 * p.alpha]
-    };
-    for (idx, &rgb) in GLOW_SWATCHES.iter().enumerate() {
-        let cx = CONTENT_X + 28.0 + idx as f32 * step;
-        let selected = guard.config.glow_color_mode == GlowColorMode::Custom
-            && (guard.config.glow_custom_color[0] - rgb[0]).abs() < 0.03
-            && (guard.config.glow_custom_color[1] - rgb[1]).abs() < 0.03
-            && (guard.config.glow_custom_color[2] - rgb[2]).abs() < 0.03;
-        cmds.extend([
-            OverlayDrawCmd::Circle {
-                cx: cx * s,
-                cy: swatch_y * s,
-                r: 15.5 * s,
-                fill: [
-                    rgb[0],
-                    rgb[1],
-                    rgb[2],
-                    if selected { 0.36 } else { 0.18 } * p.alpha,
-                ],
-            },
-            OverlayDrawCmd::Circle {
-                cx: cx * s,
-                cy: swatch_y * s,
-                r: 10.5 * s,
-                fill: [rgb[0], rgb[1], rgb[2], p.alpha],
-            },
-        ]);
-        if selected {
-            cmds.push(OverlayDrawCmd::StrokeCircle {
-                cx: cx * s,
-                cy: swatch_y * s,
-                r: 13.5 * s,
-                width: 2.0 * s,
-                color: ring_col,
-            });
-        }
-        hits.push(ControlRegion {
-            x: cx - 16.0,
-            y: swatch_y - 16.0,
-            w: 32.0,
-            h: 32.0,
-            action: ControlAction::SetGlowCustomColor(rgb),
-        });
-    }
-}
-
-fn build_glow_intensity_card(
+fn build_glow_tuning_card(
     p: ThemePalette<'_>,
     i18n: &I18nService,
     guard: &VelorAppState,
     cmds: &mut Vec<OverlayDrawCmd>,
     hits: &mut Vec<ControlRegion>,
 ) {
-    push_grouped_card(286.0, 104.0, p, cmds);
+    push_grouped_card(308.0, 150.0, p, cmds);
     let intensity_ratio = (guard.config.glow_intensity / 1.5).clamp(0.0, 1.0);
     push_slider(
         i18n.text("settings-glow-intensity"),
         format!("{:.0}%", guard.config.glow_intensity * 100.0),
-        296.0,
+        316.0,
         intensity_ratio,
         ControlAction::SliderGlowIntensity,
         p,
         cmds,
         hits,
     );
-    push_row_divider(346.0, p, cmds);
+    push_row_divider(362.0, p, cmds);
+    let rad_ratio = ((guard.config.glow_radius - 0.5) / 1.1).clamp(0.0, 1.0);
+    let spd_ratio = ((guard.config.glow_speed - 0.2) / 2.3).clamp(0.0, 1.0);
+    push_half_slider(
+        i18n.text("settings-glow-radius"),
+        format!("{:.0}%", guard.config.glow_radius * 100.0),
+        CONTENT_X + 16.0,
+        371.0,
+        238.0,
+        rad_ratio,
+        ControlAction::SliderGlowRadius,
+        p,
+        cmds,
+        hits,
+    );
+    push_half_slider(
+        i18n.text("settings-glow-speed"),
+        format!("{:.1}×", guard.config.glow_speed),
+        CONTENT_X + 274.0,
+        371.0,
+        238.0,
+        spd_ratio,
+        ControlAction::SliderGlowSpeed,
+        p,
+        cmds,
+        hits,
+    );
+    push_row_divider(418.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-glow-idle-flow"),
         guard.config.glow_idle_flow,
-        346.0,
-        44.0,
+        418.0,
+        40.0,
         ControlAction::ToggleGlowIdleFlow,
         p,
         cmds,

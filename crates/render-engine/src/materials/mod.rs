@@ -60,6 +60,7 @@ pub struct IconQuadUniforms {
     pub time_sec: f32,
     pub phase_offset: f32,
     pub active_energy: f32,
+    pub glow_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -83,6 +84,7 @@ pub struct IconDrawItem<'a> {
     pub glow_mode: f32,
     pub phase_offset: f32,
     pub active_energy: f32,
+    pub glow_params: [f32; 4],
     pub srv: &'a ID3D11ShaderResourceView,
 }
 
@@ -105,6 +107,7 @@ impl<'a> IconDrawItem<'a> {
             glow_mode: 0.0,
             phase_offset: 0.0,
             active_energy: 0.0,
+            glow_params: [1.0, 1.0, 0.0, 0.0],
             srv,
         }
     }
@@ -446,6 +449,7 @@ impl PanelRenderEngine {
                     time_sec,
                     phase_offset: icon.phase_offset,
                     active_energy: icon.active_energy,
+                    glow_params: icon.glow_params,
                 };
                 update_cb(context, &self.quad_cb, &q);
                 context.PSSetShaderResources(0, Some(&[Some(icon.srv.clone())]));

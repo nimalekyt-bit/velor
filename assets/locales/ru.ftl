@@ -185,6 +185,12 @@ update-checking = Проверка GitHub Releases...
 update-up-to-date = Установлена последняя версия
 update-open-release = Скачать обновление
 update-error = Ошибка проверки — Повторить
+glow-pulse = Пульс
+settings-glow-radius = Радиус свечения
+settings-glow-speed = Скорость анимации
+settings-glow-hue = Оттенок цвета
+settings-glow-sat = Насыщенность
+tray-hover-hint = ЛКМ — открыть • ПКМ — меню
 
 
 

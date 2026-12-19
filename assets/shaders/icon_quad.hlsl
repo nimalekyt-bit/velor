@@ -14,6 +14,7 @@ cbuffer QuadUniforms : register(b0)
     float TimeSec;
     float PhaseOffset;
     float ActiveEnergy;
+    float4 GlowParams; // x: radius (0.5..1.6), y: speed (0.2..2.5), z: custom_pure (0/1), w: reserved
 };
 
 struct VSOut
@@ -100,70 +101,95 @@ float4 ps_main(VSOut i) : SV_TARGET
 
     if (GlowMode > 0.5 && GlowColor.a > 0.005)
     {
-        float4 m2 = sample_mip_falloff(i.uv, 2.2);
-        float4 m4 = sample_mip_falloff(i.uv, 3.8);
-        float4 m5 = sample_mip_falloff(i.uv, 5.0);
+        float rad = clamp(GlowParams.x > 0.1 ? GlowParams.x : 1.0, 0.5, 1.6);
+        float spd = clamp(GlowParams.y > 0.05 ? GlowParams.y : 1.0, 0.2, 2.5);
+        float t = TimeSec * spd;
+        float2 guv = (i.uv - 0.5) / rad + 0.5;
+        float4 m2 = sample_mip_falloff(guv, 2.2);
+        float4 m4 = sample_mip_falloff(guv, 3.8);
+        float4 m5 = sample_mip_falloff(guv, 5.0);
         float3 iconChroma = boost_chroma(m4.rgb / max(m4.a, 0.08));
 
         // Glass deck reflection pool under the icon base.
         float2 floorUv = float2(i.uv.x, 1.0 - saturate((i.uv.y - 0.80) * 1.45));
         float4 floorSample = sample_mip_falloff(floorUv, 3.8);
-        float2 floorD = (i.uv - float2(0.5, 0.98)) * float2(1.45, 2.5);
+        float2 floorD = (i.uv - float2(0.5, 0.98)) * float2(1.45 / rad, 2.5 / rad);
         float floorEllip = exp(-dot(floorD, floorD)) * smoothstep(0.62, 1.02, i.uv.y);
         float floorPool = floorEllip * (0.45 + 0.55 * floorSample.a);
 
-        float tightRim = saturate(tight_edge_alpha(i.uv, 0.018) * 1.35 - tex.a) * (1.0 - tex.a);
-        float coreFil = saturate(tight_edge_alpha(i.uv, 0.016) * 1.42 - tex.a) * (1.0 - tex.a);
+        float tightRim = saturate(tight_edge_alpha(i.uv, 0.018 * rad) * 1.35 - tex.a) * (1.0 - tex.a);
+        float coreFil = saturate(tight_edge_alpha(i.uv, 0.016 * (0.85 + 0.15 * rad)) * 1.45 - tex.a) * (1.0 - tex.a);
 
-        float wave = 0.5 + 0.5 * sin(TimeSec * 2.1 - PhaseOffset + (i.uv.x * 2.6 + i.uv.y * 1.8));
-        float breathe = 0.88 + 0.12 * sin(TimeSec * 1.9 - PhaseOffset);
-        float idleFloor = (GlowColor2.a > 0.5 ? 0.24 : 0.0) * (0.35 + 0.65 * ActiveEnergy) * breathe;
-        float energy = saturate(max(idleFloor, hoverE + ActiveEnergy * 0.24)) * GlowColor.a;
+        float wave = 0.5 + 0.5 * sin(t * 2.1 - PhaseOffset + (i.uv.x * 2.6 + i.uv.y * 1.8));
+        float breathe = 0.86 + 0.14 * sin(t * 1.9 - PhaseOffset);
+        float idleFloor = (GlowColor2.a > 0.5 ? 0.28 : 0.0) * (0.35 + 0.65 * ActiveEnergy) * breathe;
+        float energy = saturate(max(idleFloor, hoverE + ActiveEnergy * 0.26)) * GlowColor.a;
 
-        float3 baseGlowCol = lerp(GlowColor.rgb, iconChroma, 0.42);
+        // Keep user-picked custom colors vibrant & true without muddying them with icon chroma.
+        float iconMix = GlowParams.z > 0.5 ? 0.08 : 0.36;
+        float3 baseGlowCol = lerp(GlowColor.rgb, iconChroma, iconMix);
         float3 glowCol = baseGlowCol;
         float glowPower = 0.0;
         float sheen = 0.0;
 
         if (GlowMode < 1.5)
         {
-            glowCol = lerp(baseGlowCol, GlowColor2.rgb, 0.26 * wave);
-            float corona = m2.a * 0.55 + m4.a * 0.65 + m5.a * 0.40;
-            glowPower = corona * 0.68 + floorPool * 0.52;
+            // SoftBloom: silky dual-stage Gaussian optical halo + subtle warm bloom.
+            glowCol = lerp(baseGlowCol, GlowColor2.rgb, 0.24 * wave);
+            float corona = m2.a * 0.58 + m4.a * 0.72 + m5.a * 0.44;
+            glowPower = corona * 0.74 + floorPool * 0.56;
         }
         else if (GlowMode < 2.5)
         {
+            // LiquidFlow: silky dual-tone caustic stream rotating around silhouette.
             float ang = atan2(i.uv.y - 0.5, i.uv.x - 0.5);
-            float caustic = 0.5 + 0.5 * cos(ang * 2.0 - TimeSec * 2.4 + PhaseOffset);
-            glowCol = lerp(baseGlowCol, GlowColor2.rgb, 0.65 * caustic + 0.25 * wave);
-            float corona = (m2.a * 0.52 + m4.a * 0.58 + m5.a * 0.34) * (0.72 + 0.52 * caustic);
-            glowPower = corona * 0.70 + tightRim * (0.28 + 0.48 * hoverE) + floorPool * 0.44;
-            float scanPos = frac(TimeSec * 0.55 - PhaseOffset * 0.12) * 2.2 - 0.6;
-            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 42.0);
-            sheen = band * hoverE * 0.22 * tex.a;
+            float caustic = 0.5 + 0.5 * cos(ang * 2.0 - t * 2.4 + PhaseOffset);
+            float harmonic = 0.5 + 0.5 * sin(ang * 3.0 + t * 1.7 - PhaseOffset);
+            glowCol = lerp(baseGlowCol, GlowColor2.rgb, 0.55 * caustic + 0.25 * harmonic);
+            float corona = (m2.a * 0.56 + m4.a * 0.64 + m5.a * 0.38) * (0.72 + 0.54 * caustic);
+            glowPower = corona * 0.74 + tightRim * (0.32 + 0.52 * hoverE) + floorPool * 0.48;
+            float scanPos = frac(t * 0.52 - PhaseOffset * 0.12) * 2.2 - 0.6;
+            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 40.0);
+            sheen = band * hoverE * 0.24 * tex.a;
         }
         else if (GlowMode < 3.5)
         {
-            glowCol = lerp(baseGlowCol, GlowColor2.rgb, 0.45 * wave);
-            glowCol = lerp(glowCol, float3(1.0, 1.0, 1.0), 0.45 * coreFil);
-            glowPower = coreFil * 0.96 + (m2.a * 0.65 + m4.a * 0.40) * 0.52 + floorPool * 0.38;
+            // NeonRing: razor-clean glowing perimeter ring + orbital highlight comet.
+            float ang = atan2(i.uv.y - 0.5, i.uv.x - 0.5);
+            float comet = pow(0.5 + 0.5 * cos(ang - t * 3.0 + PhaseOffset), 4.0);
+            glowCol = lerp(baseGlowCol, GlowColor2.rgb, 0.48 * comet);
+            glowCol = lerp(glowCol, float3(1.0, 1.0, 1.0), 0.42 * coreFil * (0.55 + 0.45 * comet));
+            glowPower = coreFil * (0.98 + 0.38 * comet) + (m2.a * 0.68 + m4.a * 0.44) * 0.54 + floorPool * 0.42;
+        }
+        else if (GlowMode < 4.5)
+        {
+            // AuroraPrism: smooth multi-band iridescent veil shimmering around contour.
+            float3 prism = 0.5 + 0.5 * cos(6.28318 * (wave * 0.68 + i.uv.x * 0.46 + float3(0.0, 0.33, 0.67)));
+            glowCol = lerp(lerp(baseGlowCol, GlowColor2.rgb, wave), prism, GlowParams.z > 0.5 ? 0.34 : 0.66);
+            float corona = m2.a * 0.56 + m4.a * 0.66 + m5.a * 0.40;
+            glowPower = corona * 0.72 + tightRim * (0.34 + 0.46 * hoverE) + floorPool * 0.46;
+            float scanPos = frac(t * 0.46 - PhaseOffset * 0.14) * 2.2 - 0.6;
+            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 34.0);
+            sheen = band * (0.08 + hoverE * 0.20) * tex.a;
         }
         else
         {
-            float3 prism = 0.5 + 0.5 * cos(6.28318 * (wave * 0.65 + i.uv.x * 0.45 + float3(0.0, 0.33, 0.67)));
-            glowCol = lerp(lerp(baseGlowCol, GlowColor2.rgb, wave), prism, 0.62);
-            float corona = m2.a * 0.54 + m4.a * 0.62 + m5.a * 0.36;
-            glowPower = corona * 0.68 + tightRim * (0.30 + 0.42 * hoverE) + floorPool * 0.44;
-            float scanPos = frac(TimeSec * 0.45 - PhaseOffset * 0.14) * 2.2 - 0.6;
-            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 36.0);
-            sheen = band * (0.07 + hoverE * 0.18) * tex.a;
+            // PulseWave: concentric expanding luminous ripple synced to animation speed.
+            float d = length((i.uv - 0.5) * float2(1.0, 1.0));
+            float phase = frac(t * 0.72 - PhaseOffset * 0.18);
+            float ringR = 0.28 + phase * 0.48 * rad;
+            float ripple = exp(-pow((d - ringR) * 7.5, 2.0)) * (1.0 - phase);
+            float corePulse = 0.68 + 0.32 * sin(t * 2.8 - PhaseOffset);
+            glowCol = lerp(baseGlowCol, GlowColor2.rgb, phase * 0.65);
+            glowPower = (m2.a * 0.52 + m4.a * 0.58) * 0.68 * corePulse + ripple * 0.92 + tightRim * 0.42 + floorPool * 0.48;
+            sheen = (0.04 + 0.14 * hoverE) * corePulse * tex.a;
         }
 
         // True premultiplied optical additive light outside silhouette (no chalky grey fog).
         float outside = 1.0 - tex.a;
-        glowRgb = glowCol * (glowPower * energy * 0.80 * outside);
-        glowA = saturate(glowPower * energy * 0.16) * outside;
-        iconRgb += glowCol * (sheen + hoverE * 0.06 * tex.a);
+        glowRgb = glowCol * (glowPower * energy * 0.86 * outside);
+        glowA = saturate(glowPower * energy * 0.18) * outside;
+        iconRgb += glowCol * (sheen + hoverE * 0.08 * tex.a);
     }
 
     float3 outRgb = saturate(iconRgb + glowRgb) * Opacity;

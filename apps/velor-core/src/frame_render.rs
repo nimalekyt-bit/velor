@@ -96,6 +96,7 @@ pub fn render_single_frame(
                 glow_mode: item.glow_mode,
                 phase_offset: item.phase_offset,
                 active_energy: item.active_energy,
+                glow_params: item.glow_params,
                 srv,
             })
         })
@@ -185,6 +186,7 @@ struct PreparedIconDraw {
     glow_mode: f32,
     phase_offset: f32,
     active_energy: f32,
+    glow_params: [f32; 4],
     badge_count: u32,
 }
 
@@ -257,6 +259,7 @@ fn make_dragged_item(
         glow_mode: glow.mode,
         phase_offset: idx as f32 * 0.65,
         active_energy: 1.0,
+        glow_params: glow.params,
         badge_count: app.badge_count,
     })
 }
@@ -315,6 +318,7 @@ fn push_item_draw_and_ind(
         glow_mode: glow.mode,
         phase_offset: idx as f32 * 0.65,
         active_energy,
+        glow_params: glow.params,
         badge_count: app.badge_count,
     });
     if guard.hovered_index == Some(idx)

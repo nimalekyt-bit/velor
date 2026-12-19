@@ -1,11 +1,13 @@
 use config::ThemeConfig;
-use core_types::{MaterialKind, MonitorInfo, PhysicalRect};
+use core_types::{MonitorInfo, PhysicalRect};
 use i18n::I18nService;
 use physics::{Spring, SpringParams};
 use render_engine::DCompSurface;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
-use render_engine::materials::IconDrawItem;
+use render_engine::materials::{
+    IconDrawItem, LiquidBubblesRequest, LiquidBubblesUniforms, MAX_GLASS_BUBBLES,
+};
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
@@ -16,19 +18,13 @@ use win_platform::window_tracker::cursor_screen_pos;
 use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
-    FLOATING_SHADOW_PAD, GlassPanelParams, TrayChromeParams, build_tray_chrome_cmds,
-    compute_top_popover_bounds, offset_overlay_cmds, render_glass_panel_with_icons,
-    upload_tray_icons_local,
+    FLOATING_SHADOW_PAD, compute_top_popover_bounds, offset_overlay_cmds, upload_tray_icons_local,
 };
 use crate::state::VelorAppState;
-
-const POP_W: f32 = 212.0;
-const COLS: usize = 5;
-const CELL_PITCH: f32 = 36.0;
-const TILE_SZ: f32 = 32.0;
-const ICON_SZ: f32 = 18.0;
-const GRID_X0: f32 = 16.0;
-const GRID_Y0: f32 = 36.0;
+use crate::tray_chrome::{
+    CELL_PITCH, COLS, FOOTER_PAD, GRID_Y0, ICON_SZ, POP_W, TILE_SZ, TrayChromeParams,
+    build_tray_chrome_cmds, tile_origin, tray_footer_label,
+};
 
 pub struct TrayPopover {
     host: HostWindow,
@@ -67,7 +63,7 @@ impl TrayPopover {
         let entries = bridge.snapshot();
         let scale = mon.scale_factor().factor();
         let rows = entries.len().div_ceil(COLS).clamp(1, 5);
-        let inner_h = GRID_Y0 + rows as f32 * CELL_PITCH + 28.0;
+        let inner_h = GRID_Y0 + rows as f32 * CELL_PITCH + FOOTER_PAD;
         let bounds = compute_top_popover_bounds(mon.bounds, anchor_screen_x, scale, POP_W, inner_h);
 
         let (tx, ev_rx) = std::sync::mpsc::channel();
@@ -151,8 +147,8 @@ impl TrayPopover {
             guard.config.animation_preset,
         );
         let glide = SpringParams {
-            stiffness: 360.0,
-            damping: 29.0,
+            stiffness: 520.0,
+            damping: 36.0,
         };
         active |= self.hover_alpha.step(dt, glide);
         if self.hover_init {
@@ -190,7 +186,7 @@ impl TrayPopover {
         self.entries = next;
         self.needs_redraw = true;
         let rows = self.entries.len().div_ceil(COLS).clamp(1, 5);
-        let next_h = GRID_Y0 + rows as f32 * CELL_PITCH + 28.0;
+        let next_h = GRID_Y0 + rows as f32 * CELL_PITCH + FOOTER_PAD;
         if (next_h - self.inner_h).abs() > 1.0 {
             self.inner_h = next_h;
             self.bounds = compute_top_popover_bounds(
@@ -219,7 +215,7 @@ impl TrayPopover {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ref_h =
-                        (POP_W - 32.0..=POP_W - 10.0).contains(&lx) && (8.0..=29.0).contains(&ly);
+                        (POP_W - 40.0..=POP_W - 16.0).contains(&lx) && (10.0..=34.0).contains(&ly);
                     let next_i = self.hit_test_tile(lx, ly);
                     if ref_h != self.refresh_hovered || next_i != self.hovered_idx {
                         self.refresh_hovered = ref_h;
@@ -277,7 +273,7 @@ impl TrayPopover {
     fn set_hover_target(&mut self, next: Option<usize>) {
         if let Some(idx) = next {
             let (tx, ty) = tile_origin(idx);
-            if !self.hover_init || self.hover_alpha.value < 0.04 {
+            if !self.hover_init || self.hover_alpha.value < 0.05 {
                 self.hover_xy = (Spring::new(tx), Spring::new(ty));
                 self.hover_init = true;
             } else {
@@ -300,8 +296,8 @@ impl TrayPopover {
         rctx: &mut RenderContext,
     ) {
         if kind == TrayClickKind::LeftClick
-            && (POP_W - 32.0..=POP_W - 10.0).contains(&lx)
-            && (8.0..=29.0).contains(&ly)
+            && (POP_W - 40.0..=POP_W - 16.0).contains(&lx)
+            && (10.0..=34.0).contains(&ly)
         {
             bridge.request_rescan();
             self.sync_entries(bridge, rctx);
@@ -365,16 +361,16 @@ impl TrayPopover {
         &mut self,
         time_sec: f32,
         i18n: &I18nService,
-        guard: &VelorAppState,
+        _guard: &VelorAppState,
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
-        let dark = theme.tint_color[0] < 0.45;
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
         let tint = if dark {
-            [0.07, 0.09, 0.14, 0.56]
+            [0.09, 0.11, 0.16, 0.28]
         } else {
-            [0.95, 0.96, 0.99, 0.74]
+            [0.94, 0.96, 1.0, 0.42]
         };
         upload_tray_icons_local(
             &self.entries,
@@ -384,8 +380,10 @@ impl TrayPopover {
             COLS * 5,
         );
         let s = self.scale;
+        let (sw, sh) = self.dcomp.size();
         let pad_px = FLOATING_SHADOW_PAD * s;
-        let slide_y = -(1.0 - alpha) * 14.0 * s;
+        let slide_y = -(1.0 - alpha) * 12.0 * s;
+        let scale_k = 0.91 + 0.09 * alpha;
         let icons: Vec<IconDrawItem<'_>> = self
             .entries
             .iter()
@@ -399,7 +397,7 @@ impl TrayPopover {
                     [pad_px + (tx + off) * s, pad_px + (ty + off) * s + slide_y],
                     [ICON_SZ * s, ICON_SZ * s],
                     if self.hovered_idx == Some(idx) {
-                        0.45
+                        0.55
                     } else {
                         0.0
                     },
@@ -408,42 +406,48 @@ impl TrayPopover {
                 ))
             })
             .collect();
-
-        render_glass_panel_with_icons(
-            GlassPanelParams {
-                dcomp: &self.dcomp,
-                capture: self.capture.as_ref(),
-                theme,
-                material_override: Some(MaterialKind::FrostedGlass),
-                background_luma: guard.background_luma,
-                scale: s,
-                shadow_pad_dip: FLOATING_SHADOW_PAD,
-                corner_radius_dip: 15.0,
-                squircle_power: 3.0,
-                refraction_ior: 1.06,
-                chromatic_aberration: 0.0,
-                specular_strength: 0.22,
-                tint_color: tint,
-                rim_color: [1.0, 1.0, 1.0, 0.18],
-                size_k: 0.89 + 0.11 * alpha,
-                alpha,
-                time_sec,
+        let has_bg = self.capture.as_ref().is_some_and(|c| c.has_valid_frame);
+        let bg_srv = has_bg
+            .then(|| self.capture.as_ref().map(|c| c.srv()))
+            .flatten();
+        let mut rects = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
+        let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
+        rects[0] = [
+            pad_px + (POP_W * 0.5) * s,
+            pad_px + (self.inner_h * 0.5) * s + slide_y,
+            (POP_W * 0.5) * s * scale_k,
+            (self.inner_h * 0.5) * s * scale_k,
+        ];
+        flags[0] = [20.0 * s * scale_k, 0.0, 0.0, 0.0];
+        rctx.render_engine.render_liquid_bubbles(
+            &rctx.gpu.device,
+            &rctx.gpu.context,
+            &LiquidBubblesRequest {
+                rtv: self.dcomp.rtv(),
+                width: sw,
+                height: sh,
+                bg_srv,
+                bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
+                uniforms: LiquidBubblesUniforms {
+                    surface_size: [sw as f32, sh as f32],
+                    count: 1.0,
+                    alpha,
+                    tint_color: tint,
+                    rim_color: [1.0, 1.0, 1.0, 0.78],
+                    time_sec,
+                    has_live_bg: if has_bg { 1.0 } else { 0.0 },
+                    cursor_px: [sw as f32 * 0.5, sh as f32 * 0.5],
+                    rects,
+                    radii_flags: flags,
+                },
+                icons: &icons,
             },
-            &icons,
-            &rctx.gpu,
-            &mut rctx.render_engine,
         );
-        self.draw_overlay(alpha, i18n, theme, rctx);
+        self.draw_overlay(alpha, dark, i18n, rctx);
         let _ = self.dcomp.present_immediate();
     }
 
-    fn draw_overlay(
-        &self,
-        alpha: f32,
-        i18n: &I18nService,
-        theme: &ThemeConfig,
-        rctx: &RenderContext,
-    ) {
+    fn draw_overlay(&self, alpha: f32, dark: bool, i18n: &I18nService, rctx: &RenderContext) {
         let Some(ref overlay) = rctx.overlay else {
             return;
         };
@@ -451,32 +455,37 @@ impl TrayPopover {
             return;
         };
         let s = self.scale;
-        let dark = theme.tint_color[0] < 0.45;
         let fg = if dark {
-            [0.96, 0.98, 1.0, alpha]
+            [0.97, 0.98, 1.0, alpha]
         } else {
-            [0.08, 0.10, 0.14, alpha]
+            [0.08, 0.10, 0.15, alpha]
         };
-        let sub = [fg[0], fg[1], fg[2], 0.62 * alpha];
+        let sub = [fg[0], fg[1], fg[2], 0.64 * alpha];
         let ha = self.hover_alpha.value.clamp(0.0, 1.0);
         let hover_pill = (self.hover_init && ha > 0.03).then_some((
             self.hover_xy.0.value,
             self.hover_xy.1.value,
             ha,
         ));
+        let tile_origins = (0..self.entries.len().min(COLS * 5))
+            .map(tile_origin)
+            .collect();
         let has_hover_name = self
             .hovered_idx
             .and_then(|i| self.entries.get(i))
             .is_some_and(|e| !e.tooltip.is_empty() || !e.process_name.is_empty());
         let mut cmds = build_tray_chrome_cmds(TrayChromeParams {
-            title: format!("{} ({})", i18n.text("tray-title"), self.entries.len()),
-            footer: tray_footer_label(self, i18n),
+            title: i18n.text("tray-title"),
+            count: self.entries.len(),
+            footer: tray_footer_label(&self.entries, self.hovered_idx, i18n),
             has_hover_name,
+            tile_origins,
             pop_w: POP_W,
             inner_h: self.inner_h,
             tile_sz: TILE_SZ,
             scale: s,
             alpha,
+            dark,
             fg,
             sub,
             refresh_hovered: self.refresh_hovered,
@@ -485,29 +494,8 @@ impl TrayPopover {
         offset_overlay_cmds(
             &mut cmds,
             FLOATING_SHADOW_PAD * s,
-            FLOATING_SHADOW_PAD * s - (1.0 - alpha) * 14.0 * s,
+            FLOATING_SHADOW_PAD * s - (1.0 - alpha) * 12.0 * s,
         );
         overlay.draw_on_surface(&surface, &cmds);
     }
-}
-
-fn tile_origin(idx: usize) -> (f32, f32) {
-    let col = (idx % COLS) as f32;
-    let row = (idx / COLS) as f32;
-    (GRID_X0 + col * CELL_PITCH, GRID_Y0 + row * CELL_PITCH)
-}
-
-fn tray_footer_label(pop: &TrayPopover, i18n: &I18nService) -> String {
-    if pop.entries.is_empty() {
-        return i18n.text("tray-empty");
-    }
-    if let Some(entry) = pop.hovered_idx.and_then(|i| pop.entries.get(i)) {
-        if !entry.tooltip.is_empty() {
-            return entry.tooltip.clone();
-        }
-        if !entry.process_name.is_empty() {
-            return entry.process_name.clone();
-        }
-    }
-    i18n.text("tray-hint")
 }

@@ -7,21 +7,22 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetCapture,
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_DOWN, VK_ESCAPE,
-    VK_F11, VK_F12, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetActiveWindow,
+    SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_BACK,
+    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F11, VK_F12, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
 };
-use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowThreadProcessId, IDC_ARROW, LoadCursorW, MSG, PM_REMOVE, PeekMessageW,
-    PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE,
-    WM_CHAR, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_HOTKEY,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_RBUTTONUP, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    AllowSetForegroundWindow, BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IDC_ARROW, LoadCursorW, MSG,
+    PM_REMOVE, PeekMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, SwitchToThisWindow,
+    TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE, WM_CHAR, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
@@ -186,8 +187,9 @@ impl HostWindow {
     }
 
     pub fn show_activated(&self) {
-        // SAFETY: Attaching momentarily to the foreground thread ensures SetForegroundWindow succeeds from WS_EX_NOACTIVATE bars.
+        // SAFETY: Attaching momentarily to the foreground thread ensures focus succeeds from WS_EX_NOACTIVATE bars.
         unsafe {
+            let _ = AllowSetForegroundWindow(u32::MAX);
             let fg = GetForegroundWindow();
             let fg_tid = if fg.0.is_null() {
                 0
@@ -200,7 +202,11 @@ impl HostWindow {
                 && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = BringWindowToTop(self.hwnd);
-            let _ = SetForegroundWindow(self.hwnd);
+            if !SetForegroundWindow(self.hwnd).as_bool() {
+                SwitchToThisWindow(self.hwnd, true);
+            }
+            let _ = SetActiveWindow(self.hwnd);
+            let _ = SetFocus(self.hwnd);
             if attached {
                 let _ = AttachThreadInput(cur_tid, fg_tid, false);
             }
@@ -359,21 +365,14 @@ unsafe fn dispatch_wnd_msg(
     }
     match msg {
         WM_MOUSEMOVE => {
-            let mut tme = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
-            unsafe {
-                let _ = TrackMouseEvent(&mut tme);
-            }
+            unsafe { track_mouse_leave(hwnd) };
             let _ = tx.send(HostWindowEvent::CursorMoved(x, y));
         }
         WM_MOUSELEAVE => {
             let _ = tx.send(HostWindowEvent::CursorLeft);
         }
         WM_LBUTTONDOWN => {
+            unsafe { focus_if_activatable(hwnd) };
             let _ = tx.send(HostWindowEvent::LeftDown(x, y));
         }
         WM_LBUTTONUP => {
@@ -410,7 +409,8 @@ unsafe fn dispatch_wnd_msg(
             let _ = tx.send(HostWindowEvent::FocusLost);
         }
         WM_DROPFILES => {
-            let paths = unsafe { collect_dropped_paths(HDROP(wparam.0 as *mut _)) };
+            let paths =
+                unsafe { crate::drop_target::collect_dropped_paths(HDROP(wparam.0 as *mut _)) };
             if !paths.is_empty() {
                 let _ = tx.send(HostWindowEvent::FilesDropped(paths));
             }
@@ -430,6 +430,26 @@ unsafe fn dispatch_wnd_msg(
         _ => dispatch_key_or_sys_msg(msg, wparam, tx),
     }
     None
+}
+
+unsafe fn track_mouse_leave(hwnd: HWND) {
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe {
+        let _ = TrackMouseEvent(&mut tme);
+    }
+}
+
+unsafe fn focus_if_activatable(hwnd: HWND) {
+    unsafe {
+        if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0) == 0 {
+            let _ = SetFocus(hwnd);
+        }
+    }
 }
 
 fn dispatch_pointer_event(
@@ -471,6 +491,7 @@ fn dispatch_key_or_sys_msg(msg: u32, wparam: WPARAM, tx: &Sender<HostWindowEvent
             if matches!(
                 vk,
                 x if x == VK_BACK.0
+                    || x == VK_DELETE.0
                     || x == VK_RETURN.0
                     || x == VK_UP.0
                     || x == VK_DOWN.0
@@ -494,22 +515,4 @@ fn dispatch_key_or_sys_msg(msg: u32, wparam: WPARAM, tx: &Sender<HostWindowEvent
         }
         _ => {}
     }
-}
-
-unsafe fn collect_dropped_paths(hdrop: HDROP) -> Vec<String> {
-    let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
-    let mut paths = Vec::with_capacity(count as usize);
-    for idx in 0..count {
-        let len = unsafe { DragQueryFileW(hdrop, idx, None) };
-        if len == 0 {
-            continue;
-        }
-        let mut buf = vec![0_u16; (len + 1) as usize];
-        let copied = unsafe { DragQueryFileW(hdrop, idx, Some(&mut buf)) };
-        if copied > 0 {
-            paths.push(String::from_utf16_lossy(&buf[..copied as usize]));
-        }
-    }
-    unsafe { DragFinish(hdrop) };
-    paths
 }

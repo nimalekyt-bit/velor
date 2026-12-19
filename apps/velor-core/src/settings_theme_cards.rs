@@ -313,6 +313,9 @@ fn preview_wallpaper(id: &str, alpha: f32) -> ([f32; 4], [f32; 4]) {
         "aura_glow" => ([0.48, 0.16, 0.74], [0.08, 0.10, 0.28]),
         "sunset_amber" => ([0.78, 0.36, 0.14], [0.18, 0.07, 0.06]),
         "emerald_aurora" => ([0.08, 0.56, 0.48], [0.03, 0.12, 0.16]),
+        "tahoe_sapphire" => ([0.08, 0.52, 0.96], [0.04, 0.18, 0.44]),
+        "cyber_neon" => ([0.78, 0.14, 0.82], [0.04, 0.28, 0.46]),
+        "rose_quartz" => ([0.88, 0.36, 0.62], [0.24, 0.08, 0.18]),
         _ => ([0.10, 0.44, 0.90], [0.04, 0.11, 0.24]),
     };
     (
@@ -333,7 +336,7 @@ pub fn push_theme_preview_card(
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let s = p.s;
-    let th = 70.0;
+    let th = 54.0;
     let (top, bot) = preview_wallpaper(id, p.alpha);
     let ring = if active {
         [p.accent[0], p.accent[1], p.accent[2], p.alpha]
@@ -347,7 +350,7 @@ pub fn push_theme_preview_card(
         y: y * s,
         w: w * s,
         h: th * s,
-        radius: 10.0 * s,
+        radius: 9.0 * s,
         top,
         bottom: bot,
         border: ring,
@@ -356,11 +359,11 @@ pub fn push_theme_preview_card(
     cmds.push(OverlayDrawCmd::Text {
         text: t.name.clone(),
         x: x * s,
-        y: (y + th + 4.0) * s,
+        y: (y + th + 3.0) * s,
         w: w * s,
-        h: 20.0 * s,
+        h: 18.0 * s,
         color: if active { p.fg } else { p.sub },
-        size_px: 11.4 * s,
+        size_px: 10.6 * s,
         bold: active,
         align: OverlayTextAlign::Center,
     });
@@ -398,20 +401,20 @@ fn push_mini_desktop_chrome(
             border: rim_border,
         },
         OverlayDrawCmd::RoundedPill {
-            x: (x + 22.0) * s,
-            y: (y + 14.0) * s,
-            w: (w - 44.0) * s,
-            h: 37.0 * s,
-            radius: 5.5 * s,
+            x: (x + 16.0) * s,
+            y: (y + 12.0) * s,
+            w: (w - 32.0) * s,
+            h: 27.0 * s,
+            radius: 5.0 * s,
             fill: win_bg,
             border: [1.0, 1.0, 1.0, 0.22 * p.alpha],
         },
         OverlayDrawCmd::RoundedPill {
-            x: (x + w * 0.5 - 32.0) * s,
-            y: (y + th - 11.0) * s,
-            w: 64.0 * s,
-            h: 7.0 * s,
-            radius: 3.5 * s,
+            x: (x + w * 0.5 - 26.0) * s,
+            y: (y + th - 9.5) * s,
+            w: 52.0 * s,
+            h: 6.0 * s,
+            radius: 3.0 * s,
             fill: with_a(t.tint_color, 0.78 * p.alpha),
             border: rim_border,
         },
@@ -425,9 +428,9 @@ fn push_mini_desktop_chrome(
     .enumerate()
     {
         cmds.push(OverlayDrawCmd::Circle {
-            cx: (x + 29.0 + idx as f32 * 5.5) * s,
-            cy: (y + 20.0) * s,
-            r: 1.8 * s,
+            cx: (x + 22.0 + idx as f32 * 5.0) * s,
+            cy: (y + 17.5) * s,
+            r: 1.55 * s,
             fill: *col,
         });
     }
@@ -447,6 +450,10 @@ pub fn push_settings_hover_highlight(
                 | ControlAction::SliderMag
                 | ControlAction::SliderSpacing
                 | ControlAction::SliderGlowIntensity
+                | ControlAction::SliderGlowHue
+                | ControlAction::SliderGlowSat
+                | ControlAction::SliderGlowRadius
+                | ControlAction::SliderGlowSpeed
                 | ControlAction::SelectTheme(_)
                 | ControlAction::SelectWallpaper(_)
         )

@@ -12,6 +12,7 @@ pub enum GlowEffect {
     LiquidFlow,
     NeonRing,
     AuroraPrism,
+    PulseWave,
     Off,
 }
 
@@ -188,6 +189,10 @@ pub struct VelorConfig {
     pub glow_custom_color: [f32; 3],
     #[serde(default = "default_glow_intensity")]
     pub glow_intensity: f32,
+    #[serde(default = "default_one")]
+    pub glow_radius: f32,
+    #[serde(default = "default_one")]
+    pub glow_speed: f32,
     #[serde(default = "default_true")]
     pub glow_idle_flow: bool,
     #[serde(default = "default_true")]
@@ -215,6 +220,10 @@ fn default_glow_color() -> [f32; 3] {
 
 fn default_glow_intensity() -> f32 {
     0.95
+}
+
+fn default_one() -> f32 {
+    1.0
 }
 
 impl Default for VelorConfig {
@@ -248,6 +257,8 @@ impl Default for VelorConfig {
             glow_color_mode: GlowColorMode::Theme,
             glow_custom_color: default_glow_color(),
             glow_intensity: default_glow_intensity(),
+            glow_radius: default_one(),
+            glow_speed: default_one(),
             glow_idle_flow: true,
             window_previews_enabled: true,
             top_bar_transparent: false,

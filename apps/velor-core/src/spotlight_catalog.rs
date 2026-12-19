@@ -8,6 +8,9 @@ use win_platform::window_tracker::{activate_window, launch_path};
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 
+use crate::spotlight_rows::clean_path_subtitle;
+pub use crate::spotlight_rows::push_spot_row;
+
 #[derive(Clone)]
 pub enum EntryTarget {
     Window(WindowId),
@@ -131,7 +134,7 @@ pub fn build_catalog(guard: &VelorAppState, i18n: &I18nService) -> Vec<SpotEntry
         {
             items.push(SpotEntry {
                 title: app.title.clone(),
-                subtitle: app.exe_path.clone(),
+                subtitle: clean_path_subtitle(&app.exe_path, &i18n.text("spotlight-open")),
                 kind_tag: i18n.text("spotlight-open"),
                 badge_color: [0.14, 0.54, 0.92],
                 icon_path: Some(app.exe_path.clone()),
@@ -183,7 +186,7 @@ fn scan_lnk_dir(
             let p_str = p.to_string_lossy().into_owned();
             out.push(SpotEntry {
                 title: stem.to_owned(),
-                subtitle: p_str.clone(),
+                subtitle: clean_path_subtitle(&p_str, &i18n.text("spotlight-app")),
                 kind_tag: i18n.text("spotlight-app"),
                 badge_color: [0.24, 0.50, 0.86],
                 icon_path: Some(p_str.clone()),
@@ -378,102 +381,6 @@ impl MathParser<'_> {
             .parse::<f64>()
             .ok()
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn push_spot_row(
-    row_idx: usize,
-    active: bool,
-    has_gpu_icon: bool,
-    entry: &SpotEntry,
-    spot_w: f32,
-    empty_h: f32,
-    row_h: f32,
-    s: f32,
-    alpha: f32,
-    fg: [f32; 4],
-    sub: [f32; 4],
-    cmds: &mut Vec<render_engine::OverlayDrawCmd>,
-) {
-    use render_engine::{OverlayDrawCmd, OverlayTextAlign};
-    let ry = empty_h + 6.0 + row_idx as f32 * row_h;
-    let title_col = if active { [1.0, 1.0, 1.0, alpha] } else { fg };
-    let sub_col = if active {
-        [1.0, 1.0, 1.0, 0.78 * alpha]
-    } else {
-        sub
-    };
-    if !has_gpu_icon {
-        let bc = entry.badge_color;
-        let glyph = if matches!(entry.target, EntryTarget::CopyText(_)) {
-            "=".to_owned()
-        } else {
-            entry
-                .title
-                .chars()
-                .next()
-                .unwrap_or('V')
-                .to_uppercase()
-                .to_string()
-        };
-        cmds.extend([
-            OverlayDrawCmd::RoundedPill {
-                x: 24.0 * s,
-                y: (ry + 7.0) * s,
-                w: 28.0 * s,
-                h: 28.0 * s,
-                radius: 7.0 * s,
-                fill: [bc[0], bc[1], bc[2], 0.92 * alpha],
-                border: [1.0, 1.0, 1.0, 0.25 * alpha],
-            },
-            OverlayDrawCmd::Text {
-                text: glyph,
-                x: 24.0 * s,
-                y: (ry + 7.0) * s,
-                w: 28.0 * s,
-                h: 28.0 * s,
-                color: [1.0, 1.0, 1.0, alpha],
-                size_px: 13.0 * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            },
-        ]);
-    }
-    cmds.extend([
-        OverlayDrawCmd::Text {
-            text: entry.title.clone(),
-            x: 62.0 * s,
-            y: (ry + 5.0) * s,
-            w: 360.0 * s,
-            h: 20.0 * s,
-            color: title_col,
-            size_px: 13.2 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Text {
-            text: entry.subtitle.clone(),
-            x: 62.0 * s,
-            y: (ry + 23.0) * s,
-            w: 360.0 * s,
-            h: 15.0 * s,
-            color: sub_col,
-            size_px: 10.6 * s,
-            bold: false,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Text {
-            text: entry.kind_tag.clone(),
-            x: (spot_w - 134.0) * s,
-            y: ry * s,
-            w: 108.0 * s,
-            h: (row_h - 4.0) * s,
-            color: sub_col,
-            size_px: 10.8 * s,
-            bold: false,
-            align: OverlayTextAlign::Right,
-        },
-    ]);
 }
 
 pub fn spot_row_at_y(

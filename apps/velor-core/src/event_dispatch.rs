@@ -137,7 +137,7 @@ pub fn drain_host_events(
                 screen_x,
                 screen_y,
             } => {
-                guard.dismiss_popups_requested = true;
+                guard.dismiss_transient_requested = true;
                 open_dock_right_click(
                     i18n,
                     primary_monitor,

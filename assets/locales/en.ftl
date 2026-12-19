@@ -184,6 +184,12 @@ update-checking = Checking GitHub Releases...
 update-up-to-date = You're on the latest version
 update-open-release = Download Update
 update-error = Update check failed — Retry
+glow-pulse = Pulse
+settings-glow-radius = Glow spread
+settings-glow-speed = Flow speed
+settings-glow-hue = Color hue
+settings-glow-sat = Vividness
+tray-hover-hint = Click to open • Right-click for menu
 
 
 
