@@ -43,6 +43,7 @@ pub struct WindowPreviewPopup {
     slots: Vec<PreviewSlot>,
     hovered_card: Option<usize>,
     hovered_close: Option<usize>,
+    needs_redraw: bool,
     pub cursor_inside: bool,
     pub closing: bool,
 }
@@ -108,6 +109,7 @@ impl WindowPreviewPopup {
             slots,
             hovered_card: None,
             hovered_close: None,
+            needs_redraw: true,
             cursor_inside: false,
             closing: false,
         };
@@ -136,19 +138,24 @@ impl WindowPreviewPopup {
             self.morph.morph_to(r, false);
         }
         let tuning = guard.config.animation_preset.tuning().into();
-        self.morph.step(dt, tuning);
+        let mut active = self.morph.step(dt, tuning);
         let alpha = self.morph.opacity.value.clamp(0.0, 1.0);
         if self.closing && alpha <= 0.08 {
             return true;
         }
-
-        self.sync_thumbnails(alpha);
+        if active {
+            self.sync_thumbnails(alpha);
+        }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture
+            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
         {
-            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds);
+            active = true;
         }
-        self.render(alpha, time_sec, i18n, guard, theme, rctx);
+        if self.needs_redraw || active {
+            self.needs_redraw = false;
+            self.render(alpha, time_sec, i18n, guard, theme, rctx);
+        }
         false
     }
 
@@ -159,17 +166,22 @@ impl WindowPreviewPopup {
                     self.cursor_inside = true;
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
-                    self.hovered_close = self
+                    let next_close = self
                         .slots
                         .iter()
                         .position(|s| point_in(lx, ly, s.close_dip));
-                    self.hovered_card =
-                        self.slots.iter().position(|s| point_in(lx, ly, s.card_dip));
+                    let next_card = self.slots.iter().position(|s| point_in(lx, ly, s.card_dip));
+                    if next_close != self.hovered_close || next_card != self.hovered_card {
+                        self.hovered_close = next_close;
+                        self.hovered_card = next_card;
+                        self.needs_redraw = true;
+                    }
                 }
                 HostWindowEvent::CursorLeft => {
                     self.cursor_inside = false;
-                    self.hovered_card = None;
-                    self.hovered_close = None;
+                    if self.hovered_card.take().is_some() | self.hovered_close.take().is_some() {
+                        self.needs_redraw = true;
+                    }
                 }
                 HostWindowEvent::LeftClick(px, py) => {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
@@ -325,8 +337,8 @@ impl WindowPreviewPopup {
                 w: slot.card_dip[2] * s,
                 h: slot.card_dip[3] * s,
                 radius: 10.0 * s,
-                fill: [1.0, 1.0, 1.0, 0.085 * alpha],
-                border: [0.0; 4],
+                fill: [1.0, 1.0, 1.0, 0.095 * alpha],
+                border: [1.0, 1.0, 1.0, 0.28 * alpha],
             });
         }
         let title = if slot.entry.minimized {

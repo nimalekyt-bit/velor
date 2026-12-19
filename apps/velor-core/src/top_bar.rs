@@ -15,7 +15,7 @@ use win_platform::window_tracker::active_foreground_app_name;
 
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
-    GlassPanelParams, push_perf_hud_pill, push_top_bar_header, push_top_bar_zone,
+    GlassPanelParams, HoverPillSpring, push_perf_hud_pill, push_top_bar_header, push_top_bar_zone,
     render_glass_panel,
 };
 use crate::state::VelorAppState;
@@ -70,6 +70,7 @@ pub struct TopBarController {
     battery_pct: Option<u8>,
     tray_count: usize,
     hovered: Option<TopZone>,
+    hover_pill: HoverPillSpring,
     zones: Vec<(TopZone, f32, f32)>,
     last_poll: Instant,
     needs_redraw: bool,
@@ -131,6 +132,7 @@ impl TopBarController {
             battery_pct: None,
             tray_count: guard.tray_icon_count,
             hovered: None,
+            hover_pill: HoverPillSpring::new(),
             zones: Vec::new(),
             last_poll: Instant::now(),
             needs_redraw: true,
@@ -195,6 +197,7 @@ impl TopBarController {
     pub fn tick(
         &mut self,
         i18n: &I18nService,
+        dt: f32,
         time_sec: f32,
         theme: &ThemeConfig,
         guard: &mut VelorAppState,
@@ -238,6 +241,9 @@ impl TopBarController {
         while let Ok(ev) = self.ev_rx.try_recv() {
             self.handle_event(ev, &mut actions, i18n);
         }
+        if self.hover_pill.step(dt) {
+            self.needs_redraw = true;
+        }
 
         let poll_ms = if guard.config.perf_hud_enabled {
             500
@@ -277,11 +283,19 @@ impl TopBarController {
                     .map(|(z, _, _)| *z);
                 if next != self.hovered {
                     self.hovered = next;
+                    let b = next.and_then(|hz| {
+                        self.zones
+                            .iter()
+                            .find(|(z, _, _)| *z == hz)
+                            .map(|(_, x1, x2)| (*x1, *x2))
+                    });
+                    self.hover_pill.set_target(b);
                     self.needs_redraw = true;
                 }
             }
             HostWindowEvent::CursorLeft => {
                 if self.hovered.take().is_some() {
+                    self.hover_pill.set_target(None);
                     self.needs_redraw = true;
                 }
             }
@@ -470,10 +484,7 @@ impl TopBarController {
         rim: [f32; 4],
     ) -> Vec<OverlayDrawCmd> {
         let mut cmds = Vec::with_capacity(self.zones.len() * 3 + 6);
-        let hovered_bounds = self
-            .hovered
-            .and_then(|hz| self.zones.iter().find(|(z, _, _)| *z == hz))
-            .map(|(_, x1, x2)| (*x1, *x2));
+        let hovered_pill = self.hover_pill.current();
         let mut labels = Vec::with_capacity(3);
         for (zone, txt) in [
             (TopZone::File, self.file_label.as_str()),
@@ -492,7 +503,7 @@ impl TopBarController {
             fg,
             rim,
             &self.active_app,
-            hovered_bounds,
+            hovered_pill,
             &labels,
             &mut cmds,
         );

@@ -1,5 +1,6 @@
 use config::ThemeConfig;
 use core_types::MaterialKind;
+use physics::{Spring, SpringParams};
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::materials::IconDrawItem;
 use render_engine::{
@@ -15,6 +16,67 @@ use crate::macos_icons::{
 use crate::top_bar::TopZone;
 
 pub const FLOATING_SHADOW_PAD: f32 = 24.0;
+
+pub struct HoverPillSpring {
+    x1: Spring,
+    x2: Spring,
+    alpha: Spring,
+    init: bool,
+}
+
+impl HoverPillSpring {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            x1: Spring::new(0.0),
+            x2: Spring::new(0.0),
+            alpha: Spring::new(0.0),
+            init: false,
+        }
+    }
+
+    pub fn set_target(&mut self, bounds: Option<(f32, f32)>) {
+        if let Some((a, b)) = bounds {
+            if !self.init || self.alpha.value < 0.04 {
+                self.x1 = Spring::new(a);
+                self.x2 = Spring::new(b);
+                self.init = true;
+            } else {
+                self.x1.set_target(a);
+                self.x2.set_target(b);
+            }
+            self.alpha.set_target(1.0);
+        } else {
+            self.alpha.set_target(0.0);
+        }
+    }
+
+    pub fn step(&mut self, dt: f32) -> bool {
+        let glide = SpringParams {
+            stiffness: 380.0,
+            damping: 30.0,
+        };
+        let fade = SpringParams {
+            stiffness: 300.0,
+            damping: 26.0,
+        };
+        let mut active = self.alpha.step(dt, fade);
+        if self.init {
+            active |= self.x1.step(dt, glide);
+            active |= self.x2.step(dt, glide);
+            if self.alpha.value < 0.02 && self.alpha.target < 0.01 {
+                self.init = false;
+            }
+        }
+        active
+    }
+
+    #[must_use]
+    pub fn current(&self) -> Option<(f32, f32, f32)> {
+        let a = self.alpha.value.clamp(0.0, 1.0);
+        (self.init && a > 0.03).then_some((self.x1.value, self.x2.value, a))
+    }
+}
 
 pub struct GlassPanelParams<'a> {
     pub dcomp: &'a DCompSurface,
@@ -94,6 +156,7 @@ pub fn render_glass_panel_with_icons(
             width: sw,
             height: sh,
             bg_srv,
+            bg_generation: p.capture.map_or(0, |c| c.generation),
             frame: &frame_params,
             icons,
             indicators: &[],
@@ -204,19 +267,19 @@ pub fn push_top_bar_header(
     fg: [f32; 4],
     rim: [f32; 4],
     active_app: &str,
-    hovered_bounds: Option<(f32, f32)>,
+    hovered_pill: Option<(f32, f32, f32)>,
     menu_labels: &[(f32, f32, &str)],
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
-    if let Some((x1, x2)) = hovered_bounds {
+    if let Some((x1, x2, ha)) = hovered_pill {
         cmds.push(OverlayDrawCmd::RoundedPill {
             x: x1 * s,
             y: 2.5 * s,
-            w: (x2 - x1) * s,
+            w: (x2 - x1).max(4.0) * s,
             h: (bar_h_dip - 5.0) * s,
             radius: 5.5 * s,
-            fill: [fg[0], fg[1], fg[2], 0.15],
-            border: [0.0; 4],
+            fill: [fg[0], fg[1], fg[2], 0.17 * ha],
+            border: [fg[0], fg[1], fg[2], 0.14 * ha],
         });
     }
     let app_w = (active_app.chars().take(18).count() as f32 * 7.6 + 18.0).clamp(64.0, 155.0);
@@ -290,6 +353,100 @@ pub fn push_perf_hud_pill(
         bold: true,
         align: OverlayTextAlign::Center,
     });
+}
+
+pub struct TrayChromeParams {
+    pub title: String,
+    pub footer: String,
+    pub has_hover_name: bool,
+    pub pop_w: f32,
+    pub inner_h: f32,
+    pub tile_sz: f32,
+    pub scale: f32,
+    pub alpha: f32,
+    pub fg: [f32; 4],
+    pub sub: [f32; 4],
+    pub refresh_hovered: bool,
+    pub hover_pill: Option<(f32, f32, f32)>,
+}
+
+pub fn build_tray_chrome_cmds(p: TrayChromeParams) -> Vec<OverlayDrawCmd> {
+    let s = p.scale;
+    let mut cmds = vec![OverlayDrawCmd::Text {
+        text: p.title,
+        x: 16.0 * s,
+        y: 10.0 * s,
+        w: 140.0 * s,
+        h: 20.0 * s,
+        color: p.fg,
+        size_px: 12.0 * s,
+        bold: true,
+        align: OverlayTextAlign::Left,
+    }];
+    if p.refresh_hovered {
+        cmds.push(OverlayDrawCmd::Circle {
+            cx: (p.pop_w - 22.0) * s,
+            cy: 19.5 * s,
+            r: 10.0 * s,
+            fill: [1.0, 1.0, 1.0, 0.16 * p.alpha],
+        });
+    }
+    cmds.push(OverlayDrawCmd::Text {
+        text: "↻".to_owned(),
+        x: (p.pop_w - 32.0) * s,
+        y: 9.0 * s,
+        w: 20.0 * s,
+        h: 20.0 * s,
+        color: if p.refresh_hovered { p.fg } else { p.sub },
+        size_px: 12.0 * s,
+        bold: true,
+        align: OverlayTextAlign::Center,
+    });
+    if let Some((hx, hy, ha)) = p.hover_pill {
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x: hx * s,
+            y: hy * s,
+            w: p.tile_sz * s,
+            h: p.tile_sz * s,
+            radius: 9.0 * s,
+            fill: [1.0, 1.0, 1.0, 0.16 * ha * p.alpha],
+            border: [1.0, 1.0, 1.0, 0.24 * ha * p.alpha],
+        });
+    }
+    cmds.push(OverlayDrawCmd::Text {
+        text: p.footer,
+        x: 16.0 * s,
+        y: (p.inner_h - 23.0) * s,
+        w: (p.pop_w - 32.0) * s,
+        h: 18.0 * s,
+        color: if p.has_hover_name { p.fg } else { p.sub },
+        size_px: 10.8 * s,
+        bold: p.has_hover_name,
+        align: OverlayTextAlign::Left,
+    });
+    cmds
+}
+
+pub fn upload_tray_icons_local(
+    entries: &[tray_widgets::system_tray_bridge::TrayIconEntry],
+    gpu: &GpuDevice,
+    cache: &mut render_engine::icon_atlas::IconGpuCache,
+    uploaded_revs: &mut std::collections::HashMap<String, u64>,
+    limit: usize,
+) {
+    for entry in entries.iter().take(limit) {
+        let already = uploaded_revs.get(&entry.key).copied() == Some(entry.icon_revision);
+        if already && cache.get(&entry.key).is_some() {
+            continue;
+        }
+        if let Some((w, h, ref rgba)) = entry.icon_rgba
+            && cache
+                .insert_or_replace(&gpu.device, &entry.key, w, h, rgba)
+                .is_some()
+        {
+            uploaded_revs.insert(entry.key.clone(), entry.icon_revision);
+        }
+    }
 }
 
 pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {

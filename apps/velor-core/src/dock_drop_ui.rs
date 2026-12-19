@@ -71,7 +71,10 @@ pub fn draw_external_drop_overlay(
         },
     ];
 
-    if matches!(guard.config.position, DockPosition::Bottom) {
+    if matches!(
+        guard.config.position,
+        DockPosition::Bottom | DockPosition::Top
+    ) {
         let (sw, _) = rctx.dcomp.size();
         push_drop_hint_pill(
             &guard.drop_hint_label,
@@ -132,17 +135,13 @@ fn push_drop_hint_pill(
 }
 
 pub fn draw_dock_tooltip(
-    hovered_tip: Option<(String, [f32; 2])>,
     theme: &ThemeConfig,
     scale: f32,
     guard: &VelorAppState,
     rctx: &RenderContext,
 ) {
-    let Some((label, [cx, top_y])) = hovered_tip else {
-        return;
-    };
     let alpha = guard.tooltip_alpha.value.clamp(0.0, 1.0);
-    if alpha < 0.04 || !matches!(guard.config.position, DockPosition::Bottom) {
+    if !guard.tooltip_init || guard.tooltip_label.is_empty() || alpha < 0.03 {
         return;
     }
     let Some(ref overlay) = rctx.overlay else {
@@ -151,49 +150,165 @@ pub fn draw_dock_tooltip(
     let Ok(surface) = rctx.dcomp.backbuffer_surface() else {
         return;
     };
-    let (sw, _) = rctx.dcomp.size();
-    let chars = label.chars().take(28).count() as f32;
-    let w = (chars * 7.6 + 24.0).clamp(64.0, 230.0) * scale;
-    let h = 25.0 * scale;
-    let x = (cx - w * 0.5).clamp(6.0 * scale, (sw as f32 - w - 6.0 * scale).max(6.0));
-    let y = (top_y - h - 10.0 * scale).max(2.0);
+    let (sw, sh) = rctx.dcomp.size();
+    let w = guard.tooltip_w.value.max(68.0 * scale);
+    let h = 26.0 * scale;
+    let (x, y) = compute_tooltip_rect(
+        guard.config.position,
+        guard.tooltip_x.value,
+        guard.tooltip_y.value,
+        w,
+        h,
+        sw as f32,
+        sh as f32,
+        scale,
+        alpha,
+    );
+    let cmds = build_tooltip_cmds(
+        theme,
+        guard.config.position,
+        &guard.tooltip_label,
+        guard.tooltip_x.value,
+        [x, y, w, h],
+        scale,
+        alpha,
+    );
+    overlay.draw_on_surface(&surface, &cmds);
+}
+
+fn build_tooltip_cmds(
+    theme: &ThemeConfig,
+    pos: DockPosition,
+    label: &str,
+    ax: f32,
+    rect: [f32; 4],
+    scale: f32,
+    alpha: f32,
+) -> Vec<OverlayDrawCmd> {
+    let [x, y, w, h] = rect;
     let dark = theme.tint_color[0] < 0.45;
     let fill = if dark {
-        [0.09, 0.11, 0.16, 0.86 * alpha]
+        [0.08, 0.10, 0.16, 0.88 * alpha]
     } else {
-        [0.95, 0.96, 0.99, 0.90 * alpha]
+        [0.96, 0.97, 1.0, 0.92 * alpha]
     };
     let text_col = if dark {
-        [0.96, 0.97, 1.0, alpha]
+        [0.97, 0.98, 1.0, alpha]
     } else {
-        [0.08, 0.09, 0.12, alpha]
+        [0.08, 0.09, 0.13, alpha]
     };
-    let cmds = [
+    let border = [
+        theme.rim_color[0],
+        theme.rim_color[1],
+        theme.rim_color[2],
+        0.46 * alpha,
+    ];
+    let mut cmds = vec![
+        OverlayDrawCmd::RoundedPill {
+            x: x - 1.5 * scale,
+            y: y + 2.5 * scale,
+            w: w + 3.0 * scale,
+            h: h + 1.0 * scale,
+            radius: 9.5 * scale,
+            fill: [0.0, 0.0, 0.0, 0.34 * alpha],
+            border: [0.0; 4],
+        },
         OverlayDrawCmd::RoundedPill {
             x,
             y,
             w,
             h,
-            radius: 8.0 * scale,
+            radius: 8.5 * scale,
             fill,
-            border: [
-                theme.rim_color[0],
-                theme.rim_color[1],
-                theme.rim_color[2],
-                0.42 * alpha,
-            ],
+            border,
         },
-        OverlayDrawCmd::Text {
-            text: label,
-            x: x + 8.0 * scale,
-            y,
-            w: w - 16.0 * scale,
-            h,
-            color: text_col,
-            size_px: 12.5 * scale,
-            bold: true,
-            align: OverlayTextAlign::Center,
+        OverlayDrawCmd::Line {
+            x1: x + 8.0 * scale,
+            y1: y + 1.0 * scale,
+            x2: x + w - 8.0 * scale,
+            y2: y + 1.0 * scale,
+            width: 1.0,
+            color: [1.0, 1.0, 1.0, 0.24 * alpha],
         },
     ];
-    overlay.draw_on_surface(&surface, &cmds);
+    push_tooltip_caret(pos, ax, x, y, w, h, scale, border, &mut cmds);
+    cmds.push(OverlayDrawCmd::Text {
+        text: label.to_owned(),
+        x: x + 8.0 * scale,
+        y,
+        w: w - 16.0 * scale,
+        h,
+        color: text_col,
+        size_px: 12.5 * scale,
+        bold: true,
+        align: OverlayTextAlign::Center,
+    });
+    cmds
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_tooltip_rect(
+    pos: DockPosition,
+    ax: f32,
+    ay: f32,
+    w: f32,
+    h: f32,
+    sw: f32,
+    sh: f32,
+    scale: f32,
+    alpha: f32,
+) -> (f32, f32) {
+    let lift = 5.0 * scale * (1.0 - alpha);
+    let pad = 6.0 * scale;
+    let gap = 11.0 * scale;
+    let (x, y) = match pos {
+        DockPosition::Bottom => (ax - w * 0.5, ay - h - gap + lift),
+        DockPosition::Top => (ax - w * 0.5, ay + gap - lift),
+        DockPosition::Left => (ax + gap - lift, ay - h * 0.5),
+        DockPosition::Right => (ax - w - gap + lift, ay - h * 0.5),
+    };
+    (
+        x.clamp(pad, (sw - w - pad).max(pad)),
+        y.clamp(2.0, (sh - h - 2.0).max(2.0)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_tooltip_caret(
+    pos: DockPosition,
+    ax: f32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    color: [f32; 4],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let cx = ax.clamp(x + 12.0 * scale, x + w - 12.0 * scale);
+    let hw = 4.5 * scale;
+    let ch = 4.0 * scale;
+    let (tip_y, base_y) = match pos {
+        DockPosition::Bottom => (y + h + ch, y + h),
+        DockPosition::Top => (y - ch, y),
+        DockPosition::Left | DockPosition::Right => return,
+    };
+    cmds.extend([
+        OverlayDrawCmd::Line {
+            x1: cx - hw,
+            y1: base_y,
+            x2: cx,
+            y2: tip_y,
+            width: 1.4 * scale,
+            color,
+        },
+        OverlayDrawCmd::Line {
+            x1: cx + hw,
+            y1: base_y,
+            x2: cx,
+            y2: tip_y,
+            width: 1.4 * scale,
+            color,
+        },
+    ]);
 }

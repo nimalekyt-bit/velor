@@ -18,8 +18,8 @@ VSOut vs_main(uint vid : SV_VertexID)
 {
     float2 corner = float2((vid == 1 || vid == 2 || vid == 4) ? 1.0 : 0.0,
                            (vid == 2 || vid == 4 || vid == 5) ? 1.0 : 0.0);
-    float2 padPos = RectPos - float2(4.0, 4.0);
-    float2 padSize = RectSize + float2(8.0, 8.0);
+    float2 padPos = RectPos - float2(7.0, 7.0);
+    float2 padSize = RectSize + float2(14.0, 14.0);
     float2 px = padPos + corner * padSize;
     float2 ndc = (px / SurfaceSize) * float2(2.0, -2.0) + float2(-1.0, 1.0);
     VSOut o;
@@ -34,7 +34,9 @@ float4 ps_main(VSOut i) : SV_TARGET
     float r = min(halfSize.x, halfSize.y);
     float d = sdRoundBox(i.uv, halfSize, r);
     float aa = 1.0 - smoothstep(-0.75, 0.75, d);
-    float glow = exp(-max(d, 0.0) * 0.45) * 0.58;
+    float core = 1.0 - smoothstep(-1.4, -0.1, d);
+    float glow = exp(-max(d, 0.0) * 0.34) * 0.62;
     float a = saturate(max(aa, glow)) * Color.a;
-    return float4(Color.rgb * a, a);
+    float3 rgb = lerp(Color.rgb, float3(1.0, 1.0, 1.0), core * 0.48);
+    return float4(rgb * a, a);
 }

@@ -44,11 +44,11 @@ float4 main(PSIn i) : SV_TARGET
     float2 toCursor = CursorPos - px;
     float cursorGlow = exp(-dot(toCursor, toCursor) / 14000.0);
 
-    float3 baseCol = TintColor.rgb + RimColor.rgb * (innerSheen * 0.055 * (0.4 + SpecularStrength));
-    baseCol += AccentColor.rgb * (cursorGlow * 0.055 * (0.35 + SpecularStrength));
+    float3 baseCol = TintColor.rgb + RimColor.rgb * (innerSheen * 0.065 * (0.4 + SpecularStrength));
+    baseCol += AccentColor.rgb * (cursorGlow * 0.065 * (0.35 + SpecularStrength));
 
     float rimMask = smoothstep(-1.6, -0.25, d) * (1.0 - smoothstep(-0.25, 0.75, d));
-    float rimIntensity = RimColor.a * (0.35 + 0.65 * topLight + 0.35 * cursorGlow);
+    float rimIntensity = RimColor.a * (0.38 + 0.65 * topLight + 0.45 * cursorGlow);
     float3 col = lerp(baseCol, RimColor.rgb, saturate(rimMask * rimIntensity));
     col = saturate(applyDither(col * DimFactor, px));
 

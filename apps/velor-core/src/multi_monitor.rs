@@ -23,10 +23,12 @@ impl MultiMonitorManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn sync_and_tick(
         &mut self,
         smoke_test: bool,
         i18n: &I18nService,
+        dt: f32,
         time_sec: f32,
         guard: &mut VelorAppState,
         theme: &ThemeConfig,
@@ -56,7 +58,7 @@ impl MultiMonitorManager {
 
         let mut actions = Vec::new();
         for (mon, bar) in &mut self.secondary_bars {
-            for act in bar.tick(i18n, time_sec, theme, guard, rctx, smoke_test) {
+            for act in bar.tick(i18n, dt, time_sec, theme, guard, rctx, smoke_test) {
                 actions.push((mon.clone(), act));
             }
         }

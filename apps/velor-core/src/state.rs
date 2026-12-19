@@ -48,6 +48,11 @@ pub struct VelorAppState {
     pub tray_icon_count: usize,
     pub hide_spring: Spring,
     pub tooltip_alpha: Spring,
+    pub tooltip_x: Spring,
+    pub tooltip_y: Spring,
+    pub tooltip_w: Spring,
+    pub tooltip_init: bool,
+    pub tooltip_label: String,
     pub hover_presence: Spring,
     pub cursor_smooth_x: Spring,
     pub cursor_smooth_y: Spring,
@@ -66,25 +71,8 @@ pub struct VelorAppState {
 
 impl VelorAppState {
     pub fn new(mut config: VelorConfig, safe_mode: bool, i18n: &I18nService) -> Self {
-        let mut config_dirty = false;
-        if !config.pins_imported && config.pinned_apps.is_empty() {
-            let imported = win_platform::taskbar_pins::read_windows_taskbar_pins();
-            if !imported.is_empty() {
-                config.pinned_apps = imported;
-            }
-            config.pins_imported = true;
-            config_dirty = true;
-        }
-        let monitors = win_platform::display_topology::enumerate_monitors();
-        let filter_bounds = primary_filter_bounds(&config, &monitors);
-        let running = win_platform::window_tracker::enumerate_real_windows_filtered(
-            filter_bounds,
-            config.virtual_desktop_filter,
-        );
-        let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
-        let recycle_bin_title = i18n.text("tray-recycle-bin");
-        let (mut apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
-        append_recycle_bin(&mut apps, &recycle_bin_title, recycle_bin_full);
+        let (monitors, apps, pinned_count, recycle_bin_full, recycle_bin_title, config_dirty) =
+            load_initial_state(&mut config, i18n);
         let mut hide_spring = Spring::new(0.0);
         hide_spring.set_target(1.0);
         let icon_ids = apps.iter().map(|a| a.id.clone()).collect();
@@ -130,6 +118,11 @@ impl VelorAppState {
             tray_icon_count: 0,
             hide_spring,
             tooltip_alpha: Spring::new(0.0),
+            tooltip_x: Spring::new(0.0),
+            tooltip_y: Spring::new(0.0),
+            tooltip_w: Spring::new(0.0),
+            tooltip_init: false,
+            tooltip_label: String::new(),
             hover_presence: Spring::new(0.0),
             cursor_smooth_x: Spring::new(0.0),
             cursor_smooth_y: Spring::new(0.0),
@@ -268,6 +261,46 @@ impl VelorAppState {
     pub fn set_layout(&mut self, layout: LayoutMode) {
         self.config.layout = layout;
     }
+}
+
+fn load_initial_state(
+    config: &mut VelorConfig,
+    i18n: &I18nService,
+) -> (
+    Vec<MonitorInfo>,
+    Vec<core_types::AppItem>,
+    usize,
+    bool,
+    String,
+    bool,
+) {
+    let mut config_dirty = false;
+    if !config.pins_imported && config.pinned_apps.is_empty() {
+        let imported = win_platform::taskbar_pins::read_windows_taskbar_pins();
+        if !imported.is_empty() {
+            config.pinned_apps = imported;
+        }
+        config.pins_imported = true;
+        config_dirty = true;
+    }
+    let monitors = win_platform::display_topology::enumerate_monitors();
+    let filter_bounds = primary_filter_bounds(config, &monitors);
+    let running = win_platform::window_tracker::enumerate_real_windows_filtered(
+        filter_bounds,
+        config.virtual_desktop_filter,
+    );
+    let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
+    let recycle_bin_title = i18n.text("tray-recycle-bin");
+    let (mut apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
+    append_recycle_bin(&mut apps, &recycle_bin_title, recycle_bin_full);
+    (
+        monitors,
+        apps,
+        pinned_count,
+        recycle_bin_full,
+        recycle_bin_title,
+        config_dirty,
+    )
 }
 
 fn primary_filter_bounds(

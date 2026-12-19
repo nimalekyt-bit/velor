@@ -248,14 +248,14 @@ pub fn step_secondary_surfaces(
         }
     }
     if let Some(ref mut bar) = surfaces.top_bar {
-        let acts = bar.tick(i18n, time_sec, theme, guard, rctx, smoke_test);
+        let acts = bar.tick(i18n, dt, time_sec, theme, guard, rctx, smoke_test);
         for act in acts {
             dispatch_top_bar_action(mon, act, i18n, guard, theme, rctx, surfaces);
         }
     }
     let sec_acts = surfaces
         .multi_mon
-        .sync_and_tick(smoke_test, i18n, time_sec, guard, theme, rctx);
+        .sync_and_tick(smoke_test, i18n, dt, time_sec, guard, theme, rctx);
     for (sec_mon, act) in sec_acts {
         dispatch_top_bar_action(&sec_mon, act, i18n, guard, theme, rctx, surfaces);
     }

@@ -47,21 +47,22 @@ float4 main(PSIn i) : SV_TARGET
 
     float2 toCursor = CursorPos - px;
     float cursorGlow = exp(-dot(toCursor, toCursor) / 16000.0);
-    float wave = 0.5 + 0.5 * sin(i.uv.x * 5.2 + i.uv.y * 2.0 + TimeSec * 0.9);
+    float wave = 0.5 + 0.35 * sin(i.uv.x * 4.8 + TimeSec * 0.85) + 0.15 * cos(i.uv.y * 3.2 - i.uv.x * 2.4 + TimeSec * 0.55);
     float innerSheen = saturate(0.5 - local.y / max(PanelHalfSize.y * 2.0, 1.0));
 
-    float3 aura = lerp(TintColor.rgb, AccentColor.rgb, 0.18 * wave + 0.36 * cursorGlow);
-    aura += RimColor.rgb * (innerSheen * 0.06 * SpecularStrength);
-    float3 body = lerp(aura, lerp(bg, aura, saturate(TintColor.a + 0.16 * cursorGlow)), hasLiveBg);
+    float3 aura = lerp(TintColor.rgb, AccentColor.rgb, 0.20 * wave + 0.42 * cursorGlow);
+    aura += RimColor.rgb * (innerSheen * 0.075 * SpecularStrength);
+    float3 body = lerp(aura, lerp(bg, aura, saturate(TintColor.a + 0.18 * cursorGlow)), hasLiveBg);
 
     float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
     float topLight = saturate(-n2.y * 0.78 + 0.25);
     float rimMask = smoothstep(-1.75, -0.25, d) * (1.0 - smoothstep(-0.25, 0.80, d));
-    float3 rimCol = lerp(RimColor.rgb, AccentColor.rgb, wave);
-    body = lerp(body, rimCol, saturate(rimMask * RimColor.a * (0.45 + 0.55 * topLight + 0.35 * cursorGlow)));
+    float3 rimCol = lerp(RimColor.rgb, AccentColor.rgb, saturate(wave * 1.1));
+    body = lerp(body, rimCol, saturate(rimMask * RimColor.a * (0.48 + 0.55 * topLight + 0.42 * cursorGlow)));
     body = saturate(applyDither(body * DimFactor, px));
 
+    float outerDark = smoothstep(-0.2, 0.9, d) * (1.0 - smoothstep(0.9, 2.0, d)) * 0.22 * DimFactor;
     float bodyAlpha = lerp(saturate(TintColor.a + 0.24 + rimMask * 0.42), 1.0, hasLiveBg);
-    float alpha = saturate(max(aa * bodyAlpha, shadow));
+    float alpha = saturate(max(aa * bodyAlpha, max(shadow, outerDark)));
     return float4(body * aa * bodyAlpha, alpha);
 }

@@ -235,7 +235,7 @@ impl VelorAppState {
         active
     }
 
-    fn step_hover_presence_and_cursor(&mut self, dt_sec: f32, base_tuning: SpringParams) -> bool {
+    fn step_hover_presence_and_cursor(&mut self, dt_sec: f32, _base_tuning: SpringParams) -> bool {
         let mut active = false;
         let tip_target = if self.hovered_index.is_some()
             && self.dragging_index.is_none()
@@ -245,8 +245,31 @@ impl VelorAppState {
         } else {
             0.0
         };
+        let tip_alpha_params = if tip_target > 0.5 {
+            SpringParams {
+                stiffness: 340.0,
+                damping: 27.0,
+            }
+        } else {
+            SpringParams {
+                stiffness: 180.0,
+                damping: 22.0,
+            }
+        };
         self.tooltip_alpha.set_target(tip_target);
-        active |= self.tooltip_alpha.step(dt_sec, base_tuning);
+        active |= self.tooltip_alpha.step(dt_sec, tip_alpha_params);
+        if self.tooltip_init {
+            let glide = SpringParams {
+                stiffness: 320.0,
+                damping: 27.0,
+            };
+            active |= self.tooltip_x.step(dt_sec, glide);
+            active |= self.tooltip_y.step(dt_sec, glide);
+            active |= self.tooltip_w.step(dt_sec, glide);
+            if self.tooltip_alpha.value < 0.02 && tip_target <= 0.01 {
+                self.tooltip_init = false;
+            }
+        }
 
         let hovering = self.cursor_local_dip.is_some();
         let presence_params = if hovering {

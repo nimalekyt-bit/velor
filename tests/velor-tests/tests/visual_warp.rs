@@ -127,6 +127,7 @@ fn render_and_sample_center(
         width,
         height,
         bg_srv: None,
+        bg_generation: 0,
         frame: &frame_params,
         icons: &[],
         indicators: &[],

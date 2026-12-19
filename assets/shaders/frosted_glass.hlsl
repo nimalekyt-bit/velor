@@ -51,11 +51,17 @@ float4 main(PSIn i) : SV_TARGET
 
     float2 n2 = sdfSquircleNormal(local, PanelHalfSize, CornerRadius, SquirclePower);
     float topLight = saturate(-n2.y * 0.78 + 0.25);
+    float innerSheen = saturate(0.5 - local.y / max(PanelHalfSize.y * 2.0, 1.0));
+    float2 toCursor = CursorPos - px;
+    float cursorSheen = exp(-dot(toCursor, toCursor) / 22000.0);
+    frosted += RimColor.rgb * ((innerSheen * 0.04 + cursorSheen * 0.055) * SpecularStrength * DimFactor);
+
     float innerRim = smoothstep(-1.45, -0.25, d) * (1.0 - smoothstep(-0.25, 0.70, d));
-    float3 col = lerp(frosted, RimColor.rgb, innerRim * RimColor.a * (0.28 + 0.72 * topLight) * (0.55 + 0.45 * SpecularStrength));
+    float outerDark = smoothstep(-0.2, 0.9, d) * (1.0 - smoothstep(0.9, 2.0, d)) * 0.22 * DimFactor;
+    float3 col = lerp(frosted, RimColor.rgb, innerRim * RimColor.a * (0.30 + 0.70 * topLight + 0.20 * cursorSheen) * (0.55 + 0.45 * SpecularStrength));
     col = saturate(applyDither(col, px));
 
     float bodyAlpha = lerp(saturate(TintColor.a + 0.18 + innerRim * 0.35), 1.0, hasLiveBg);
-    float alpha = saturate(max(aa * bodyAlpha, shadow));
+    float alpha = saturate(max(aa * bodyAlpha, max(shadow, outerDark)));
     return float4(col * aa * bodyAlpha, alpha);
 }

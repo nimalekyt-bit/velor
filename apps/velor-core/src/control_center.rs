@@ -53,6 +53,7 @@ pub struct ControlCenterPopup {
     sessions: Vec<AppAudioSession>,
     now_playing: Option<MediaNowPlaying>,
     last_media_poll: Instant,
+    last_eq_frame: Instant,
     needs_redraw: bool,
 }
 
@@ -118,6 +119,7 @@ impl ControlCenterPopup {
             sessions: Vec::new(),
             now_playing,
             last_media_poll: Instant::now(),
+            last_eq_frame: Instant::now(),
             needs_redraw: true,
         })
     }
@@ -131,7 +133,11 @@ impl ControlCenterPopup {
         theme: &mut ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
-        let mut dirty = self.now_playing.as_ref().is_some_and(|n| n.is_playing);
+        let mut dirty = self.now_playing.as_ref().is_some_and(|n| n.is_playing)
+            && self.last_eq_frame.elapsed().as_millis() >= 33;
+        if dirty {
+            self.last_eq_frame = Instant::now();
+        }
         if self.last_media_poll.elapsed().as_millis() >= 1200 {
             self.last_media_poll = Instant::now();
             self.now_playing = read_now_playing();
@@ -361,6 +367,7 @@ impl ControlCenterPopup {
                 width: sw,
                 height: sh,
                 bg_srv,
+                bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
                     surface_size: [sw as f32, sh as f32],
                     count: count as f32,

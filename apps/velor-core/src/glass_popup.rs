@@ -1,6 +1,6 @@
 use config::ThemeConfig;
 use core_types::{DockPosition, LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, WindowId};
-use physics::Spring;
+use physics::{Spring, SpringParams};
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::{DCompSurface, OverlayDrawCmd, OverlayTextAlign};
 use std::sync::mpsc::Receiver;
@@ -68,8 +68,13 @@ pub struct GlassPopupMenu {
     inner_w_dip: f32,
     scale: f32,
     hovered_row: Option<usize>,
+    hover_y: Spring,
+    hover_h: Spring,
+    hover_alpha: Spring,
+    hover_init: bool,
     open_spring: Spring,
     closing: bool,
+    needs_redraw: bool,
 }
 
 impl GlassPopupMenu {
@@ -128,8 +133,13 @@ impl GlassPopupMenu {
             inner_w_dip: w_dip,
             scale,
             hovered_row: None,
+            hover_y: Spring::new(0.0),
+            hover_h: Spring::new(28.0),
+            hover_alpha: Spring::new(0.0),
+            hover_init: false,
             open_spring,
             closing: false,
+            needs_redraw: true,
         })
     }
 
@@ -147,15 +157,25 @@ impl GlassPopupMenu {
                 HostWindowEvent::CursorMoved(px, py) => {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
-                    self.hovered_row = if (0.0..=self.inner_w_dip).contains(&lx) {
+                    let next = if (0.0..=self.inner_w_dip).contains(&lx) {
                         self.rows
                             .iter()
                             .position(|r| r.action.is_some() && ly >= r.y && ly < r.y + r.h)
                     } else {
                         None
                     };
+                    if next != self.hovered_row {
+                        self.hovered_row = next;
+                        self.set_hover_target(next);
+                        self.needs_redraw = true;
+                    }
                 }
-                HostWindowEvent::CursorLeft => self.hovered_row = None,
+                HostWindowEvent::CursorLeft => {
+                    if self.hovered_row.take().is_some() {
+                        self.set_hover_target(None);
+                        self.needs_redraw = true;
+                    }
+                }
                 HostWindowEvent::LeftClick(px, py) => {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
@@ -168,15 +188,21 @@ impl GlassPopupMenu {
                         chosen = row.action.clone();
                     }
                     self.closing = true;
+                    self.needs_redraw = true;
                 }
-                HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.closing = true,
+                HostWindowEvent::FocusLost | HostWindowEvent::Closed => {
+                    self.closing = true;
+                    self.needs_redraw = true;
+                }
                 _ => {}
             }
         }
         let target = if self.closing { 0.0 } else { 1.0 };
         self.open_spring.set_target(target);
-        self.open_spring
+        let mut active = self
+            .open_spring
             .step(dt, guard.config.animation_preset.tuning().into());
+        active |= self.step_hover_spring(dt);
 
         if self.closing && self.open_spring.value <= 0.12 {
             self.host.hide();
@@ -184,11 +210,49 @@ impl GlassPopupMenu {
         }
         if rctx.use_capture
             && let Some(ref mut cap) = self.capture
+            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
         {
-            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds);
+            active = true;
         }
-        self.render(time_sec, theme, guard, rctx);
+        if self.needs_redraw || active {
+            self.needs_redraw = false;
+            self.render(time_sec, theme, guard, rctx);
+        }
         (chosen, false)
+    }
+
+    fn set_hover_target(&mut self, next: Option<usize>) {
+        if let Some(idx) = next
+            && let Some(r) = self.rows.get(idx)
+        {
+            if !self.hover_init || self.hover_alpha.value < 0.04 {
+                self.hover_y = Spring::new(r.y);
+                self.hover_h = Spring::new(r.h);
+                self.hover_init = true;
+            } else {
+                self.hover_y.set_target(r.y);
+                self.hover_h.set_target(r.h);
+            }
+            self.hover_alpha.set_target(1.0);
+        } else {
+            self.hover_alpha.set_target(0.0);
+        }
+    }
+
+    fn step_hover_spring(&mut self, dt: f32) -> bool {
+        let glide = SpringParams {
+            stiffness: 380.0,
+            damping: 30.0,
+        };
+        let mut active = self.hover_alpha.step(dt, glide);
+        if self.hover_init {
+            active |= self.hover_y.step(dt, glide);
+            active |= self.hover_h.step(dt, glide);
+            if self.hover_alpha.value < 0.02 && self.hover_alpha.target < 0.01 {
+                self.hover_init = false;
+            }
+        }
+        active
     }
 
     fn render(
@@ -247,19 +311,41 @@ impl GlassPopupMenu {
             [0.08, 0.10, 0.14, alpha]
         };
         let hint_col = [text_col[0], text_col[1], text_col[2], 0.48 * alpha];
-        let mut cmds = Vec::with_capacity(self.items.len() * 3);
+        let mut cmds = Vec::with_capacity(self.items.len() * 3 + 1);
+        let ha = self.hover_alpha.value.clamp(0.0, 1.0);
+        if self.hover_init && ha > 0.03 {
+            let ac = theme.accent_color;
+            cmds.push(OverlayDrawCmd::RoundedPill {
+                x: 6.0 * s,
+                y: (self.hover_y.value + 1.0) * s,
+                w: inner_w_px - 12.0 * s,
+                h: (self.hover_h.value - 2.0) * s,
+                radius: 7.0 * s,
+                fill: [ac[0], ac[1], ac[2], 0.82 * ha * alpha],
+                border: [1.0, 1.0, 1.0, 0.22 * ha * alpha],
+            });
+        }
         for (idx, (item, row)) in self.items.iter().zip(self.rows.iter()).enumerate() {
+            let is_hov = self.hovered_row == Some(idx) && ha > 0.35;
+            let row_fg = if is_hov && !dark {
+                [0.98, 0.99, 1.0, alpha]
+            } else {
+                text_col
+            };
+            let row_hint = if is_hov && !dark {
+                [0.98, 0.99, 1.0, 0.72 * alpha]
+            } else {
+                hint_col
+            };
             push_popup_row(
                 item,
                 row.y * s,
                 row.h * s,
                 inner_w_px,
                 s,
-                self.hovered_row == Some(idx),
                 alpha,
-                theme.accent_color,
-                text_col,
-                hint_col,
+                row_fg,
+                row_hint,
                 &mut cmds,
             );
         }
@@ -316,9 +402,7 @@ fn push_popup_row(
     h: f32,
     sw: f32,
     s: f32,
-    hovered: bool,
     alpha: f32,
-    accent: [f32; 4],
     text_col: [f32; 4],
     hint_col: [f32; 4],
     cmds: &mut Vec<OverlayDrawCmd>,
@@ -338,17 +422,6 @@ fn push_popup_row(
             checked,
             ..
         } => {
-            if hovered {
-                cmds.push(OverlayDrawCmd::RoundedPill {
-                    x: 6.0 * s,
-                    y: y + 1.0 * s,
-                    w: sw - 12.0 * s,
-                    h: h - 2.0 * s,
-                    radius: 7.0 * s,
-                    fill: [accent[0], accent[1], accent[2], 0.78 * alpha],
-                    border: [0.0; 4],
-                });
-            }
             if *checked {
                 cmds.push(OverlayDrawCmd::Text {
                     text: "✓".to_owned(),

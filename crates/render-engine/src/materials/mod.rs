@@ -130,6 +130,7 @@ pub struct RenderFrameRequest<'a> {
     pub width: u32,
     pub height: u32,
     pub bg_srv: Option<&'a ID3D11ShaderResourceView>,
+    pub bg_generation: u64,
     pub frame: &'a MaterialFrameParams,
     pub icons: &'a [IconDrawItem<'a>],
     pub indicators: &'a [IndicatorDrawItem],
@@ -274,6 +275,7 @@ impl PanelRenderEngine {
                     src_srv: src,
                     width: req.width,
                     height: req.height,
+                    generation: req.bg_generation,
                 })
                 .cloned()
         } else {
@@ -324,6 +326,7 @@ impl PanelRenderEngine {
                     src_srv: src,
                     width: req.width,
                     height: req.height,
+                    generation: req.bg_generation,
                 })
                 .cloned()
         });

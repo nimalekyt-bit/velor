@@ -18,6 +18,7 @@ pub struct DesktopCaptureRoi {
     width: u32,
     height: u32,
     pub has_valid_frame: bool,
+    pub generation: u64,
     pub last_dirty_rects: usize,
 }
 
@@ -34,6 +35,7 @@ impl DesktopCaptureRoi {
             width: w,
             height: h,
             has_valid_frame: false,
+            generation: 0,
             last_dirty_rects: 0,
         })
     }
@@ -50,6 +52,7 @@ impl DesktopCaptureRoi {
         self.width = w;
         self.height = h;
         self.has_valid_frame = false;
+        self.generation = 0;
         Ok(())
     }
 
@@ -96,6 +99,7 @@ impl DesktopCaptureRoi {
                 self.height,
             );
             self.has_valid_frame = true;
+            self.generation = self.generation.wrapping_add(1).max(1);
         }
 
         unsafe {
@@ -107,6 +111,7 @@ impl DesktopCaptureRoi {
     pub fn release_for_game_mode(&mut self) {
         self.duplication = None;
         self.has_valid_frame = false;
+        self.generation = 0;
         self.last_dirty_rects = 0;
     }
 
@@ -128,6 +133,7 @@ impl DesktopCaptureRoi {
             context.UpdateSubresource(&self.roi_tex, 0, None, bgra.as_ptr().cast(), width * 4, 0);
         }
         self.has_valid_frame = true;
+        self.generation = self.generation.wrapping_add(1).max(1);
         true
     }
 }

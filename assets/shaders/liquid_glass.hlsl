@@ -61,10 +61,10 @@ float4 main(PSIn i) : SV_TARGET
     float g = SharpBg.Sample(LinearClamp, saturate(i.uv + offsetUv)).g;
     float b = SharpBg.Sample(LinearClamp, saturate(i.uv + offsetUv - caUv)).b;
     float3 refractedSharp = float3(r, g, b);
-    float3 blurred = boostVibrancy(BlurredBg.Sample(LinearClamp, saturate(i.uv + offsetUv * 0.7)).rgb, 1.38);
+    float3 blurred = boostVibrancy(BlurredBg.Sample(LinearClamp, saturate(i.uv + offsetUv * 0.7)).rgb, 1.46);
 
     // Core uses creamy vibrant blur; curved bezel reveals crisp refracted edges.
-    float3 glassBg = lerp(blurred, refractedSharp, 0.16 + 0.58 * lensCurve);
+    float3 glassBg = lerp(blurred, refractedSharp, 0.14 + 0.62 * lensCurve);
     float adaptiveTintAlpha = clamp(TintColor.a * 0.85 + (max(BackgroundLuma, 0.0) - 0.5) * 0.08, 0.14, 0.48);
     float3 liveBody = lerp(glassBg, TintColor.rgb, adaptiveTintAlpha);
     float3 fallbackBody = lerp(TintColor.rgb, AccentColor.rgb, 0.12 * lensCurve);
@@ -74,18 +74,22 @@ float4 main(PSIn i) : SV_TARGET
     float topLight = saturate(-n2.y * 0.85 + 0.22);
     float bottomBounce = saturate(n2.y) * 0.18;
     float innerSheen = saturate(0.5 - local.y / max(PanelHalfSize.y * 2.0, 1.0));
-    body += RimColor.rgb * (innerSheen * 0.045 * SpecularStrength);
+    body += RimColor.rgb * (innerSheen * 0.048 * SpecularStrength);
 
     float2 toCursor = CursorPos - px;
-    float cursorProximity = exp(-dot(toCursor, toCursor) / 16000.0);
+    float cursorProximity = exp(-dot(toCursor, toCursor) / 18000.0);
+    body += AccentColor.rgb * (cursorProximity * 0.055 * SpecularStrength);
     float fresnel = pow(max(edgeT, 1.0e-5), 3.4) * (0.28 + 0.72 * cursorProximity) * SpecularStrength;
     float borderLine = smoothstep(-1.45, -0.25, d) * (1.0 - smoothstep(-0.25, 0.65, d));
-    float causticWave = 0.5 + 0.5 * sin(i.uv.x * 4.2 - TimeSec * 0.85);
+    float causticWave = 0.5 + 0.5 * sin(i.uv.x * 4.2 - TimeSec * 0.85 + cursorProximity * 1.4);
 
-    body += RimColor.rgb * (fresnel * (0.16 + 0.22 * topLight) + borderLine * RimColor.a * (0.18 + 0.82 * topLight + bottomBounce) * 0.58 + borderLine * topLight * causticWave * 0.14 * SpecularStrength);
+    body += RimColor.rgb * (fresnel * (0.16 + 0.22 * topLight) + borderLine * RimColor.a * (0.18 + 0.82 * topLight + bottomBounce) * 0.62 + borderLine * topLight * causticWave * 0.16 * SpecularStrength);
     body = saturate(applyDither(body * DimFactor, px));
 
+    // Delicate 1px outer dark hairline separates the glass capsule cleanly on light and dark backdrops.
+    float outerDark = smoothstep(-0.2, 0.9, d) * (1.0 - smoothstep(0.9, 2.0, d)) * 0.24 * DimFactor;
     float glassAlpha = lerp(saturate(TintColor.a + 0.28 + borderLine * 0.45), 1.0, hasLiveBg);
-    float alpha = saturate(max(aa * glassAlpha, shadow));
+    float bgAlpha = max(shadow, outerDark);
+    float alpha = saturate(max(aa * glassAlpha, bgAlpha));
     return float4(body * aa * glassAlpha, alpha);
 }

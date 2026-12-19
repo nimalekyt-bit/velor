@@ -130,6 +130,7 @@ pub fn render_single_frame(
         width: sw,
         height: sh,
         bg_srv,
+        bg_generation: rctx.capture.as_ref().map_or(0, |c| c.generation),
         frame: &frame_params,
         icons: &srv_items,
         indicators: &indicators,
@@ -140,12 +141,31 @@ pub fn render_single_frame(
             mon.bounds.top + (cur_frame.surface_bounds.y * scale) as i32 + pos[1] as i32,
         )
     });
+    sync_tooltip_target(guard, &hovered_tip, scale);
     if !guard.preview_open {
-        crate::dock_drop_ui::draw_dock_tooltip(hovered_tip, theme, scale, guard, rctx);
+        crate::dock_drop_ui::draw_dock_tooltip(theme, scale, guard, rctx);
     }
     crate::dock_drop_ui::draw_external_drop_overlay(cur_frame, theme, scale, guard, rctx);
     let _ = rctx.dcomp.present();
     update_perf_metrics(guard, dt, render_start);
+}
+
+fn sync_tooltip_target(guard: &mut VelorAppState, hovered_tip: &TooltipAnchor, scale: f32) {
+    if let Some((label, anchor)) = hovered_tip {
+        let target_w =
+            (label.chars().take(28).count() as f32 * 7.6 + 26.0).clamp(68.0, 236.0) * scale;
+        guard.tooltip_label.clone_from(label);
+        if !guard.tooltip_init {
+            guard.tooltip_x = physics::Spring::new(anchor[0]);
+            guard.tooltip_y = physics::Spring::new(anchor[1]);
+            guard.tooltip_w = physics::Spring::new(target_w);
+            guard.tooltip_init = true;
+        } else {
+            guard.tooltip_x.set_target(anchor[0]);
+            guard.tooltip_y.set_target(anchor[1]);
+            guard.tooltip_w.set_target(target_w);
+        }
+    }
 }
 
 fn update_perf_metrics(guard: &mut VelorAppState, dt: f32, render_start: std::time::Instant) {
@@ -307,7 +327,14 @@ fn push_item_draw_and_ind(
         && guard.dragging_index.is_none()
         && !guard.external_drag_active
     {
-        *hovered_tip = Some((app.title.clone(), [px + sz_dip * scale * 0.5, py]));
+        let sz_px = sz_dip * scale;
+        let anchor = match guard.config.position {
+            DockPosition::Bottom => [px + sz_px * 0.5, py],
+            DockPosition::Top => [px + sz_px * 0.5, py + sz_px],
+            DockPosition::Left => [px + sz_px, py + sz_px * 0.5],
+            DockPosition::Right => [px, py + sz_px * 0.5],
+        };
+        *hovered_tip = Some((app.title.clone(), anchor));
     }
     if app.window_count > 0 {
         let ind_col = if glow.mode > 0.5 {

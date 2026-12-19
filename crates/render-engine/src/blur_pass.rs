@@ -9,8 +9,11 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::core::Interface;
 
 use crate::materials::compile_or_embedded;
+
+const MAX_BLUR_POOL: usize = 12;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -24,8 +27,17 @@ struct BlurTarget {
     _tex: ID3D11Texture2D,
     rtv: ID3D11RenderTargetView,
     srv: ID3D11ShaderResourceView,
+}
+
+struct BlurPyramid {
+    src_key: usize,
     width: u32,
     height: u32,
+    last_generation: u64,
+    last_used: u64,
+    half: BlurTarget,
+    quarter: BlurTarget,
+    eighth: BlurTarget,
 }
 
 pub struct BlurInput<'a> {
@@ -36,16 +48,15 @@ pub struct BlurInput<'a> {
     pub src_srv: &'a ID3D11ShaderResourceView,
     pub width: u32,
     pub height: u32,
+    pub generation: u64,
 }
 
 pub struct KawaseBlurPass {
     down_ps: ID3D11PixelShader,
     up_ps: ID3D11PixelShader,
     cb: ID3D11Buffer,
-    half: Option<BlurTarget>,
-    quarter: Option<BlurTarget>,
-    eighth: Option<BlurTarget>,
-    full: Option<BlurTarget>,
+    pool: Vec<BlurPyramid>,
+    tick: u64,
 }
 
 impl KawaseBlurPass {
@@ -90,64 +101,145 @@ impl KawaseBlurPass {
                 down_ps: down_ps.expect("down_ps"),
                 up_ps: up_ps.expect("up_ps"),
                 cb: cb.expect("blur cb"),
-                half: None,
-                quarter: None,
-                eighth: None,
-                full: None,
+                pool: Vec::with_capacity(MAX_BLUR_POOL),
+                tick: 0,
             })
         }
     }
 
     pub fn blur_to_srv(&mut self, input: &BlurInput<'_>) -> Option<&ID3D11ShaderResourceView> {
-        let context = input.context;
-        let _scope = GpuScope::begin(context, "Velor::KawaseBlur3Level");
         let w = input.width.max(8);
         let h = input.height.max(8);
+        let src_key = input.src_srv.as_raw() as usize;
+        let idx = self.acquire_slot(input.device, src_key, w, h)?;
+
+        self.tick = self.tick.wrapping_add(1);
+        let entry = &mut self.pool[idx];
+        entry.last_used = self.tick;
+        if input.generation > 0 && entry.last_generation == input.generation {
+            return Some(&entry.half.srv);
+        }
+
+        let context = input.context;
+        let _scope = GpuScope::begin(context, "Velor::KawaseBlurHalfRes");
         let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
         let (qw, qh) = ((w / 4).max(1), (h / 4).max(1));
         let (ew, eh) = ((w / 8).max(1), (h / 8).max(1));
 
-        ensure_target(input.device, &mut self.half, hw, hh);
-        ensure_target(input.device, &mut self.quarter, qw, qh);
-        ensure_target(input.device, &mut self.eighth, ew, eh);
-        ensure_target(input.device, &mut self.full, w, h);
-
-        let half = self.half.as_ref()?;
-        let quarter = self.quarter.as_ref()?;
-        let eighth = self.eighth.as_ref()?;
-        let full = self.full.as_ref()?;
-
-        let vs = input.fullscreen_vs;
-        let smp = input.sampler;
-        let steps = [
-            (&self.down_ps, input.src_srv, &half.rtv, hw, hh, 1.5_f32),
-            (&self.down_ps, &half.srv, &quarter.rtv, qw, qh, 2.0),
-            (&self.down_ps, &quarter.srv, &eighth.rtv, ew, eh, 2.2),
-            (&self.up_ps, &eighth.srv, &quarter.rtv, qw, qh, 2.0),
-            (&self.up_ps, &quarter.srv, &half.rtv, hw, hh, 1.8),
-            (&self.up_ps, &half.srv, &full.rtv, w, h, 1.4),
-        ];
-        for (ps, src, dst, tw, th, off) in steps {
-            run_blur_pass(context, vs, ps, &self.cb, smp, src, dst, tw, th, off);
+        unsafe {
+            context.OMSetBlendState(None, None, u32::MAX);
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(input.fullscreen_vs, None);
+            context.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            context.PSSetSamplers(0, Some(&[Some(input.sampler.clone())]));
         }
 
-        Some(&full.srv)
+        let steps = [
+            (
+                &self.down_ps,
+                input.src_srv,
+                &entry.half.rtv,
+                hw,
+                hh,
+                1.5_f32,
+            ),
+            (
+                &self.down_ps,
+                &entry.half.srv,
+                &entry.quarter.rtv,
+                qw,
+                qh,
+                2.0,
+            ),
+            (
+                &self.down_ps,
+                &entry.quarter.srv,
+                &entry.eighth.rtv,
+                ew,
+                eh,
+                2.2,
+            ),
+            (
+                &self.up_ps,
+                &entry.eighth.srv,
+                &entry.quarter.rtv,
+                qw,
+                qh,
+                2.0,
+            ),
+            (
+                &self.up_ps,
+                &entry.quarter.srv,
+                &entry.half.rtv,
+                hw,
+                hh,
+                1.65,
+            ),
+        ];
+        for (ps, src, dst, tw, th, off) in steps {
+            run_blur_pass(context, ps, &self.cb, src, dst, tw, th, off);
+        }
+
+        entry.last_generation = input.generation;
+        Some(&entry.half.srv)
+    }
+
+    fn acquire_slot(
+        &mut self,
+        device: &ID3D11Device,
+        src_key: usize,
+        w: u32,
+        h: u32,
+    ) -> Option<usize> {
+        if let Some(pos) = self
+            .pool
+            .iter()
+            .position(|p| p.src_key == src_key && p.width == w && p.height == h)
+        {
+            return Some(pos);
+        }
+        let pyramid = create_blur_pyramid(device, src_key, w, h).ok()?;
+        if self.pool.len() >= MAX_BLUR_POOL
+            && let Some((evict_idx, _)) = self
+                .pool
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, p)| p.last_used)
+        {
+            self.pool[evict_idx] = pyramid;
+            return Some(evict_idx);
+        }
+        self.pool.push(pyramid);
+        Some(self.pool.len() - 1)
     }
 }
 
-fn ensure_target(device: &ID3D11Device, slot: &mut Option<BlurTarget>, w: u32, h: u32) {
-    if slot.as_ref().is_none_or(|t| t.width != w || t.height != h) {
-        *slot = create_blur_target(device, w, h).ok();
-    }
+fn create_blur_pyramid(
+    device: &ID3D11Device,
+    src_key: usize,
+    w: u32,
+    h: u32,
+) -> Result<BlurPyramid, String> {
+    let half = create_blur_target(device, (w / 2).max(1), (h / 2).max(1))?;
+    let quarter = create_blur_target(device, (w / 4).max(1), (h / 4).max(1))?;
+    let eighth = create_blur_target(device, (w / 8).max(1), (h / 8).max(1))?;
+    Ok(BlurPyramid {
+        src_key,
+        width: w,
+        height: h,
+        last_generation: 0,
+        last_used: 0,
+        half,
+        quarter,
+        eighth,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run_blur_pass(
     context: &ID3D11DeviceContext,
-    vs: &ID3D11VertexShader,
     ps: &ID3D11PixelShader,
     cb: &ID3D11Buffer,
-    sampler: &ID3D11SamplerState,
     src_srv: &ID3D11ShaderResourceView,
     dst_rtv: &ID3D11RenderTargetView,
     w: u32,
@@ -177,13 +269,8 @@ fn run_blur_pass(
             context.Unmap(cb, 0);
         }
         context.OMSetRenderTargets(Some(&[Some(dst_rtv.clone())]), None);
-        context.OMSetBlendState(None, None, u32::MAX);
         context.RSSetViewports(Some(&[vp]));
-        context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context.VSSetShader(vs, None);
         context.PSSetShader(ps, None);
-        context.PSSetConstantBuffers(0, Some(&[Some(cb.clone())]));
-        context.PSSetSamplers(0, Some(&[Some(sampler.clone())]));
         context.PSSetShaderResources(0, Some(&[Some(src_srv.clone())]));
         context.Draw(3, 0);
         let null_srvs: [Option<ID3D11ShaderResourceView>; 1] = [None];
@@ -228,8 +315,6 @@ fn create_blur_target(
             _tex: tex,
             rtv: rtv.expect("blur rtv"),
             srv: srv.expect("blur srv"),
-            width,
-            height,
         })
     }
 }

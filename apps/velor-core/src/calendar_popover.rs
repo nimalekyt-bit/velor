@@ -219,6 +219,7 @@ impl CalendarPopover {
                 width: sw,
                 height: sh,
                 bg_srv,
+                bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
                     surface_size: [sw as f32, sh as f32],
                     count: 1.0,

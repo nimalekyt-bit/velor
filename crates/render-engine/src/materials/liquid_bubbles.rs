@@ -29,6 +29,7 @@ pub struct LiquidBubblesRequest<'a> {
     pub width: u32,
     pub height: u32,
     pub bg_srv: Option<&'a ID3D11ShaderResourceView>,
+    pub bg_generation: u64,
     pub uniforms: LiquidBubblesUniforms,
 }
 
