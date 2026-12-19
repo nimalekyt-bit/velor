@@ -26,7 +26,7 @@ pub fn activate_dock_slot(state: &mut VelorAppState, slot_1based: usize) -> bool
             "hotkey",
             format!("slot {slot_1based} activate {}", app.title),
         );
-        win_platform::window_tracker::activate_or_toggle_window(hwnd);
+        win_platform::window_tracker::activate_or_toggle_app(hwnd, &app.exe_path);
         if let Some(b) = state.icon_bounce_y.get_mut(idx) {
             b.velocity = 115.0;
         }
@@ -180,7 +180,7 @@ pub fn handle_left_click(
             state
                 .flight
                 .record("action", format!("activate {}", app.title));
-            win_platform::window_tracker::activate_or_toggle_window(hwnd);
+            win_platform::window_tracker::activate_or_toggle_app(hwnd, &app.exe_path);
             if let Some(b) = state.icon_bounce_y.get_mut(idx) {
                 b.velocity = 115.0;
             }

@@ -4,22 +4,23 @@ use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_D,
     VK_LWIN, VK_N, VK_S,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GWL_EXSTYLE, GetClassNameW,
-    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow, SwitchToThisWindow, WM_CLOSE,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_SHOWNORMAL, WM_CLOSE,
     WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{HSTRING, w};
 
 use crate::uipi_access::query_process_image_path;
+pub use crate::window_activate::{
+    activate_or_toggle_app, activate_or_toggle_window, activate_window,
+};
 pub use crate::window_clamp::clamp_windows_to_work_area;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,10 +81,10 @@ pub fn enumerate_real_windows_filtered(
             }
         }
         let key = exe_path.to_lowercase();
-        let state = if hwnd == fg {
-            WindowState::Focused
-        } else if is_minimized {
+        let state = if is_minimized {
             WindowState::Minimized
+        } else if hwnd == fg {
+            WindowState::Focused
         } else {
             WindowState::Normal
         };
@@ -92,8 +93,10 @@ pub fn enumerate_real_windows_filtered(
             .entry(key.clone())
             .and_modify(|item| {
                 item.window_count += 1;
-                if state == WindowState::Focused {
-                    item.state = WindowState::Focused;
+                let promote = state == WindowState::Focused
+                    || (item.state == WindowState::Minimized && state == WindowState::Normal);
+                if promote {
+                    item.state = state;
                     item.primary_hwnd = Some(WindowId(hwnd.0 as isize));
                 }
             })
@@ -111,59 +114,6 @@ pub fn enumerate_real_windows_filtered(
     }
 
     grouped.into_values().collect()
-}
-
-unsafe fn bring_window_to_foreground(hwnd: HWND) {
-    unsafe {
-        let _ = AllowSetForegroundWindow(u32::MAX);
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        let cur_tid = GetCurrentThreadId();
-        let fg = GetForegroundWindow();
-        let fg_tid = if fg.0.is_null() {
-            0
-        } else {
-            GetWindowThreadProcessId(fg, None)
-        };
-        let target_tid = GetWindowThreadProcessId(hwnd, None);
-        let attached_fg =
-            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
-        let attached_target = target_tid != 0
-            && target_tid != cur_tid
-            && target_tid != fg_tid
-            && AttachThreadInput(cur_tid, target_tid, true).as_bool();
-        let _ = BringWindowToTop(hwnd);
-        if !SetForegroundWindow(hwnd).as_bool() {
-            SwitchToThisWindow(hwnd, true);
-        }
-        if attached_target {
-            let _ = AttachThreadInput(cur_tid, target_tid, false);
-        }
-        if attached_fg {
-            let _ = AttachThreadInput(cur_tid, fg_tid, false);
-        }
-    }
-}
-
-pub fn activate_or_toggle_window(window_id: WindowId) {
-    let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
-    // SAFETY: Activating or toggling a previously enumerated top-level HWND.
-    unsafe {
-        if !IsIconic(hwnd).as_bool() && GetForegroundWindow() == hwnd {
-            let _ = ShowWindow(hwnd, SW_MINIMIZE);
-        } else {
-            bring_window_to_foreground(hwnd);
-        }
-    }
-}
-
-pub fn activate_window(window_id: WindowId) {
-    let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
-    // SAFETY: Restoring (if minimized) and focusing a previously enumerated top-level HWND.
-    unsafe {
-        bring_window_to_foreground(hwnd);
-    }
 }
 
 #[must_use]
@@ -371,7 +321,11 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     }
 
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
-    if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && (ex_style & WS_EX_APPWINDOW.0) == 0 {
+    let is_app_win = (ex_style & WS_EX_APPWINDOW.0) != 0;
+    if (ex_style & WS_EX_TOOLWINDOW.0) != 0 && !is_app_win {
+        return BOOL(1);
+    }
+    if !is_app_win && unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok_and(|o| !o.0.is_null()) {
         return BOOL(1);
     }
 
@@ -411,6 +365,14 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return BOOL(1);
     };
     let is_minimized = unsafe { IsIconic(hwnd).as_bool() };
+    if !is_minimized {
+        let mut wr = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut wr).is_ok() }
+            && ((wr.right - wr.left) < 16 || (wr.bottom - wr.top) < 16)
+        {
+            return BOOL(1);
+        }
+    }
     list.push((hwnd, title, exe_path, is_minimized));
     BOOL(1)
 }

@@ -24,6 +24,7 @@ pub mod uipi_access;
 pub mod virtual_desktop;
 pub mod wallpaper;
 pub mod win_event_hook;
+pub mod window_activate;
 pub mod window_clamp;
 pub mod window_host;
 pub mod window_tracker;

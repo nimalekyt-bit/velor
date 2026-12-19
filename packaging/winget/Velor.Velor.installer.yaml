@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: Velor.Velor
-PackageVersion: 0.1.1
+PackageVersion: 0.1.2
 MinimumOSVersion: 10.0.19041.0
 InstallerType: inno
 Scope: user
@@ -11,7 +11,7 @@ InstallModes:
 UpgradeBehavior: install
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/nimalekyt-bit/velor/releases/download/v0.1.1/velor-setup-v0.1.1-x64.exe
-    InstallerSha256: 9A77A6B4FD34B97948AB9F8A51A5FBCB0E379133BD3090566814271D399DB480
+    InstallerUrl: https://github.com/nimalekyt-bit/velor/releases/download/v0.1.2/velor-setup-v0.1.2-x64.exe
+    InstallerSha256: 8563474F24E2D5CFD188EDD988C3BA41C2B3FC7DF10F658051A9E7831A511E65
 ManifestType: installer
 ManifestVersion: 1.6.0

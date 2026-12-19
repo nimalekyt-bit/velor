@@ -1,8 +1,8 @@
 1 ICON "../../assets/branding/velor.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,1,1,0
-PRODUCTVERSION 0,1,1,0
+FILEVERSION 0,1,2,0
+PRODUCTVERSION 0,1,2,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x00040004L
@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Velor Project\0"
             VALUE "FileDescription", "Velor - Native GPU macOS Shell for Windows\0"
-            VALUE "FileVersion", "0.1.1.0\0"
+            VALUE "FileVersion", "0.1.2.0\0"
             VALUE "InternalName", "velor.exe\0"
             VALUE "OriginalFilename", "velor.exe\0"
             VALUE "ProductName", "Velor\0"
-            VALUE "ProductVersion", "0.1.1.0\0"
+            VALUE "ProductVersion", "0.1.2.0\0"
         END
     END
     BLOCK "VarFileInfo"

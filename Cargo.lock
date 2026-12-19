@@ -163,7 +163,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "config"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "core-types",
  "directories",
@@ -183,7 +183,7 @@ checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
 
 [[package]]
 name = "core-types"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "diagnostics"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "core-types",
  "serde",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "game-guard"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "core-types",
  "win-platform",
@@ -491,7 +491,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "i18n"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fluent-bundle",
  "thiserror 2.0.21",
@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "ipc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "core-types",
  "serde",
@@ -725,7 +725,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "physics"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "config",
  "core-types",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "plugins-api"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
@@ -817,7 +817,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "render-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "config",
  "core-types",
@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "tray-widgets"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "core-types",
  "win-platform",
@@ -1292,7 +1292,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "updater"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "config",
  "ed25519-dalek",
@@ -1318,7 +1318,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "velor-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "config",
@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "velor-settings"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "config",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "velor-tests"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "config",
  "core-types",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "velor-updater"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "updater",
@@ -1373,7 +1373,7 @@ dependencies = [
 
 [[package]]
 name = "velor-watchdog"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "win-platform",
@@ -1404,7 +1404,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "win-platform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "core-types",
  "windows",
