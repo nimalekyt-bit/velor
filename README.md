@@ -1,28 +1,80 @@
-# Velor
+<p align="center">
+  <img src="assets/branding/velor-icon.png" alt="Velor" width="112" height="112" />
+</p>
 
-**Silky-Smooth Native Taskbar & Dock for Windows 10/11**
+<h1 align="center">Velor</h1>
 
-Нативная кастомная панель задач и док для Windows, написанные на **Rust + Direct3D 11 + DirectComposition + Direct2D/DirectWrite + HLSL**:
-- **Visual-First:** модульный движок материалов (*Flat Minimal*, *Native Mica/Acrylic*, *Frosted Glass*, *Liquid Glass*, *Aura Glow*, пользовательские HLSL-шейдеры), SDF-геометрия (`squircle`), адаптивный контраст.
-- **Пружинная физика:** анимации на нативной герцовке каждого монитора (60–480 Гц) и режим сна `0 FPS / 0% GPU` в простое.
-- **Zero-Impact Game Guard:** 0 DLL-инжектов, мгновенная заморозка рендера и захвата экрана на игровом мониторе.
-- **Zero-Mock Production Rule:** никаких заглушек — все окна, иконки, мониторы и метрики берутся в реальном времени из Windows API.
+<p align="center">
+  <strong>Нативный GPU-док и панель задач в стиле macOS для Windows 10/11</strong>
+</p>
 
-## Требования
-- Windows 10 (21H2+) / Windows 11 (включая 24H2+)
-- Rust (`stable`, MSVC toolchain) + Visual Studio Build Tools / Windows SDK
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?style=flat-square&logo=windows" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/Render-Direct3D%2011-0EA5E9?style=flat-square" alt="Direct3D 11" />
+  <img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="MIT License" />
+  <img src="https://img.shields.io/badge/Language-RU%20%7C%20EN-6366F1?style=flat-square" alt="RU | EN" />
+</p>
 
-## Команды разработки
+---
+
+**Velor** заменяет стандартную панель задач Windows плавной, быстрой и глубоко настраиваемой оболочкой с аппаратным рендерингом **Direct3D 11 + DirectComposition + HLSL**.
+
+## Установка
+
+1. Откройте раздел **Releases** этого репозитория.
+2. Скачайте **`velor-setup-v0.1.0-x64.exe`** и запустите установщик (права администратора не требуются).
+   - Также доступен портативный архив **`velor-v0.1.0-windows-x64.zip`**.
+3. При первом запуске откроется мастер настройки: выберите язык, стиль оформления и режим панели задач.
+
+### Системные требования
+- Windows 10 (21H2+) или Windows 11 (x64)
+- Видеокарта с поддержкой Direct3D 11 (поддерживаются встроенные и дискретные GPU)
+
+## Основные возможности
+
+- **9 встроенных стилей оформления:** *Liquid Glass Dark/Light*, *Frosted Glass*, *Windows Mica Clean*, *Hypr Minimal*, *OLED Stealth*, *Aura Glow*, *Sunset Amber*, *Emerald Aurora* + импорт и экспорт пользовательских тем `.velortheme`.
+- **Плавные анимации:** физика пружин на нативной частоте монитора (60–480 Гц), увеличение иконок при наведении, мягкие переходы тем и всплывающих окон, почти нулевая нагрузка в простое.
+- **Game Guard:** автоматическая приостановка рендеринга при полноэкранных играх без вмешательства в процесс игры.
+- **Пункт управления:** быстрые переключатели, громкость, микшер приложений, управление яркостью монитора (DDC/CI) и плеер «Сейчас играет» с обложками.
+- **Spotlight:** мгновенный поиск по приложениям, открытым окнам, командам и встроенный калькулятор с копированием результата.
+- **Календарь, системный трей и стек «Загрузки»:** удобный доступ к датам, значкам трея, последним файлам, индикаторам уведомлений и Jump Lists.
+- **Поддержка современных экранов:** несколько мониторов, HDR, защита OLED (плавный микросдвиг пикселей и затемнение в простое), автоматическая смена темы «День / Ночь» и правила по приложениям.
+- **Безопасные обновления:** проверка релизов на GitHub с проверкой цифровой подписи Ed25519 и контрольных сумм SHA-256.
+
+## Горячие клавиши
+
+| Сочетание | Действие |
+| :--- | :--- |
+| `Alt + Space` | Открыть / закрыть Spotlight |
+| `Win + 1..9` | Переключиться на приложение в доке или запустить его *(в режиме замены панели)* |
+| `Ctrl + Shift + F12` | Показать / скрыть панель показателей производительности |
+| `Ctrl + Shift + F11` | Показать / скрыть сетку отладки интерфейса |
+| `Esc` | Закрыть Velor (с возвратом панели задач Windows) |
+
+## Безопасность и удаление
+
+Вместе с Velor работает фоновый процесс защиты **`velor-watchdog`**. При выходе, сбое, перезагрузке или удалении программы стандартная панель задач Windows и рабочая область экрана автоматически восстанавливаются.
+
+Удалить Velor можно через **Параметры → Приложения** или стандартный деинсталлятор в меню «Пуск».
+
+<details>
+<summary><strong>Сборка из исходников (для разработчиков)</strong></summary>
+
+Требования: Rust (`stable`, MSVC toolchain), Windows SDK и (для `.exe`-установщика) Inno Setup 6.
+
 ```powershell
-# Проверка локализаций
-powershell -ExecutionPolicy Bypass -File tools\check-locales.ps1
-
-# Полный контроль качества (fmt, clippy, unit/integration/shader/WARP-тесты, лимит 500 строк)
+# Проверка форматирования, локализаций, clippy, тестов и лимитов кода
 powershell -ExecutionPolicy Bypass -File tools\dev-check.ps1
 
-# Smoke-тест живого GPU-пайплайна с отладочным слоем DirectX
-cargo run -p velor-core -- --smoke-test --gpu-debug
+# Запуск без установки
+cargo run --release -p velor-core
 
-# Запуск живого прототипа Фазы 0
-cargo run -p velor-core
+# Сборка релизного архива, manifest.json и установщика в dist\
+powershell -ExecutionPolicy Bypass -File tools\release-build.ps1
 ```
+
+</details>
+
+## Лицензия
+
+Проект распространяется под лицензией [MIT](LICENSE).
