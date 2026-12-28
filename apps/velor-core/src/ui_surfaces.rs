@@ -22,7 +22,7 @@ use crate::event_dispatch::is_optical;
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_popup::GlassPopupMenu;
 use crate::multi_monitor::MultiMonitorManager;
-use crate::onboarding::should_show_onboarding;
+
 use crate::onboarding_window::OnboardingWindow;
 use crate::osd_popup::VolumeOsdPopup;
 use crate::preview_manager::PreviewManager;
@@ -181,11 +181,14 @@ pub fn step_secondary_surfaces(
         dispatch_top_bar_action(&sec_mon, act, i18n, guard, theme, rctx, surfaces);
     }
 
-    if !smoke_test && !surfaces.onboarding_checked {
+    if !smoke_test
+        && !surfaces.onboarding_checked
+        && !guard.safe_mode
+        && !guard.session_locked
+        && !guard.game_guard_paused
+    {
         surfaces.onboarding_checked = true;
-        if should_show_onboarding(&guard.config) {
-            surfaces.onboarding = OnboardingWindow::open(mon, guard, rctx).ok();
-        }
+        surfaces.onboarding = crate::onboarding::welcome(mon, guard, rctx);
     }
     if surfaces.auto_profiles.tick(guard, theme) {
         rctx.scheduler.request_redraw();

@@ -1,9 +1,8 @@
+pub(crate) mod news;
 use core_types::TaskbarMode;
 use i18n::I18nService;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
-use crate::macos_icons::push_traffic_lights;
-use crate::settings_theme_cards::push_outer_rim;
 use crate::state::VelorAppState;
 
 pub const WIN_W: f32 = 640.0;
@@ -32,6 +31,7 @@ pub fn build_onboarding_cmds(
     hover: OnboardingHover,
     i18n: &I18nService,
     guard: &VelorAppState,
+    highlight: f32,
 ) -> Vec<OverlayDrawCmd> {
     let fg = if dark {
         [0.97, 0.98, 1.0, alpha]
@@ -41,7 +41,7 @@ pub fn build_onboarding_cmds(
     let sub = [fg[0], fg[1], fg[2], 0.66 * alpha];
     let mut cmds = Vec::with_capacity(96);
 
-    push_traffic_lights(s, alpha, hover.lights, &mut cmds);
+    close_button(s, alpha, hover.lights, &mut cmds);
     push_emblem(s, alpha, dark, &mut cmds);
     push_header_text(s, alpha, dark, fg, sub, i18n, &mut cmds);
     push_lang_section(s, alpha, dark, fg, sub, hover.lang, i18n, guard, &mut cmds);
@@ -57,9 +57,27 @@ pub fn build_onboarding_cmds(
         &mut cmds,
     );
     push_mode_section(s, alpha, dark, fg, sub, hover.mode, i18n, guard, &mut cmds);
-    push_cta_button(s, alpha, hover.cta, i18n, &mut cmds);
-    push_outer_rim(WIN_W, WIN_H, s, alpha, dark, &mut cmds);
+    push_cta_button(s, alpha, highlight, i18n, &mut cmds);
     cmds
+}
+
+fn close_button(s: f32, alpha: f32, hover: bool, cmds: &mut Vec<OverlayDrawCmd>) {
+    cmds.push(OverlayDrawCmd::Circle {
+        cx: 24. * s,
+        cy: 23. * s,
+        r: if hover { 8. * s } else { 7. * s },
+        fill: [1., 0.36, 0.32, alpha],
+    });
+    for d in [-3., 3.] {
+        cmds.push(OverlayDrawCmd::Line {
+            x1: 21. * s,
+            y1: (23. + d) * s,
+            x2: 27. * s,
+            y2: (23. - d) * s,
+            width: 1.4 * s,
+            color: [0.34, 0.04, 0.06, alpha],
+        });
+    }
 }
 
 fn push_emblem(s: f32, alpha: f32, dark: bool, cmds: &mut Vec<OverlayDrawCmd>) {
@@ -67,11 +85,11 @@ fn push_emblem(s: f32, alpha: f32, dark: bool, cmds: &mut Vec<OverlayDrawCmd>) {
     let ex = cx - 28.0;
     let ey = 22.0;
     cmds.extend([
-        OverlayDrawCmd::Circle {
+        OverlayDrawCmd::RadialGlow {
             cx: cx * s,
             cy: (ey + 28.0) * s,
-            r: 42.0 * s,
-            fill: [0.06, 0.52, 1.0, (if dark { 0.22 } else { 0.14 }) * alpha],
+            r: 65.0 * s,
+            color: [0.06, 0.52, 1.0, (if dark { 0.46 } else { 0.25 }) * alpha],
         },
         OverlayDrawCmd::RoundedPill {
             x: ex * s,
@@ -161,7 +179,7 @@ fn push_header_text(
             border: [1.0, 1.0, 1.0, 0.14 * alpha],
         },
         OverlayDrawCmd::Text {
-            text: format!("v{} • Direct3D 11", env!("CARGO_PKG_VERSION")),
+            text: format!("Velor {}", env!("CARGO_PKG_VERSION")),
             x: (WIN_W - 144.0) * s,
             y: 15.0 * s,
             w: 126.0 * s,
@@ -285,12 +303,22 @@ fn push_mode_section(
     let cards = [
         (
             i18n.text("onboarding-replace-title"),
-            i18n.text("onboarding-replace-desc"),
+            if i18n.active_locale().starts_with("ru") {
+                "При выходе вернётся панель Windows"
+            } else {
+                "The Windows taskbar returns on exit"
+            }
+            .to_owned(),
             TaskbarMode::ReplaceWindows,
         ),
         (
             i18n.text("onboarding-keep-title"),
-            i18n.text("onboarding-keep-desc"),
+            if i18n.active_locale().starts_with("ru") {
+                "Док работает рядом с панелью"
+            } else {
+                "Use the dock alongside the taskbar"
+            }
+            .to_owned(),
             TaskbarMode::KeepWindows,
         ),
     ];
@@ -404,18 +432,14 @@ fn push_mode_card(
 fn push_cta_button(
     s: f32,
     alpha: f32,
-    hovered: bool,
+    highlight: f32,
     i18n: &I18nService,
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let bw = 264.0;
     let bx = (WIN_W - bw) * 0.5;
     let by = 440.0;
-    let fill = if hovered {
-        [0.12, 0.55, 1.0, alpha]
-    } else {
-        [0.04, 0.48, 1.0, 0.98 * alpha]
-    };
+    let fill = [0.07 + 0.06 * highlight, 0.48 + 0.12 * highlight, 1., alpha];
     cmds.extend([
         OverlayDrawCmd::RoundedPill {
             x: bx * s,
@@ -426,13 +450,14 @@ fn push_cta_button(
             fill: [0.02, 0.34, 0.86, 0.38 * alpha],
             border: [0.0; 4],
         },
-        OverlayDrawCmd::RoundedPill {
+        OverlayDrawCmd::GradientPill {
             x: bx * s,
             y: by * s,
             w: bw * s,
             h: 44.0 * s,
             radius: 13.0 * s,
-            fill,
+            top: fill,
+            bottom: [0.05, 0.31 + 0.08 * highlight, 0.81, alpha],
             border: [0.64, 0.86, 1.0, 0.46 * alpha],
         },
         OverlayDrawCmd::Line {

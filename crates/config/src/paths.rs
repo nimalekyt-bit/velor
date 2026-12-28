@@ -15,27 +15,28 @@ pub struct VelorPaths {
 impl VelorPaths {
     #[must_use]
     pub fn discover() -> Self {
+        let project = ProjectDirs::from("dev", "Velor", "Velor");
+        let shared = project
+            .as_ref()
+            .map(|p| p.config_dir().join("shared"))
+            .filter(|dir| dir.join("shared-settings.flag").is_file());
         if let Ok(exe) = std::env::current_exe()
             && let Some(exe_dir) = exe.parent()
-            && exe_dir.join("portable.flag").exists()
+            && exe_dir.join("portable.flag").is_file()
         {
             let mut paths = Self::portable_in(&exe_dir.join("data"));
-            // Explicit per-user opt-in. Existing independent portable profiles
-            // and isolated QA folders retain their own config and IPC files.
-            if let Some(proj) = ProjectDirs::from("dev", "Velor", "Velor")
-                && proj.config_dir().join("shared-settings.flag").is_file()
+            if let Some(dir) = shared
                 && !exe_dir.join("isolated.flag").exists()
                 && !paths.config_file().exists()
             {
-                paths.config_dir = proj.config_dir().to_owned();
-                paths.themes_dir = paths.config_dir.join("themes");
-                paths.locales_dir = paths.config_dir.join("locales");
+                paths.themes_dir = dir.join("themes");
+                paths.locales_dir = dir.join("locales");
+                paths.config_dir = dir;
             }
             return paths;
         }
-
-        if let Some(proj) = ProjectDirs::from("dev", "Velor", "Velor") {
-            let config_dir = proj.config_dir().to_path_buf();
+        if let Some(proj) = project {
+            let config_dir = shared.unwrap_or_else(|| proj.config_dir().to_owned());
             let data_dir = proj.data_local_dir().to_path_buf();
             return Self {
                 themes_dir: config_dir.join("themes"),

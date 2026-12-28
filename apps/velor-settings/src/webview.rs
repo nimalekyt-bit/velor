@@ -58,7 +58,7 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
         backend.state_json()
     );
     let paths = VelorPaths::discover();
-    let data_dir = if paths.is_portable && paths.config_dir.join("shared-settings.flag").is_file() {
+    let data_dir = if paths.config_dir.join("shared-settings.flag").is_file() {
         // Preserve local sound presets across portable test directories.
         paths.config_dir.join("webview2")
     } else {

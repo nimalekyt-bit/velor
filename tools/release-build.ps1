@@ -80,8 +80,10 @@ if ($iscc) {
     & $iscc "/DAppVersion=$Version" (Join-Path $root "installer\velor-setup.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $setupPath = Join-Path $root "dist\velor-setup-v$Version-x64.exe"
+    if (!(Test-Path $setupPath)) { throw "Installer output missing" }
     if (Test-Path $setupPath) {
         $setupHash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        & "$PSScriptRoot/verify-package.ps1" -Version $Version
         Write-Host "Installer ready: $setupPath" -ForegroundColor Green
         Write-Host "Installer SHA-256: $setupHash" -ForegroundColor Green
     }
