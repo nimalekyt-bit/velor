@@ -299,9 +299,9 @@ pub fn push_live_swatch_and_dots(
         },
         OverlayDrawCmd::Text {
             text: if guard.config.glow_color_mode == GlowColorMode::Custom {
-                "RGB Custom"
+                "RGB"
             } else {
-                "Click to pick"
+                "HEX"
             }
             .to_owned(),
             x: (rx + 40.0) * s,

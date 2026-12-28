@@ -20,6 +20,8 @@ pub fn extract_jumbo_icon(path_str: &str, target_size: u32) -> Option<ExtractedI
     let sz = target_size.clamp(32, 256) as i32;
 
     // SAFETY: Using IShellItemImageFactory + GetDIBits and releasing all GDI objects before returning.
+    // Note: combining SIIGBF_ICONONLY with BIGGERSIZEOK|RESIZETOFIT returns E_FAIL on Windows Shell,
+    // so we use clean SIIGBF_ICONONLY and trim Windows' Jumbo placeholder margin in macos_style.rs.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let factory: IShellItemImageFactory =

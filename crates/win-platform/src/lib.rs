@@ -12,6 +12,7 @@ pub mod icons;
 pub mod image_decode;
 pub mod jump_lists;
 pub mod keyboard_hook;
+pub mod live_desktop;
 pub mod os_version;
 pub mod power_monitor;
 pub mod recycle_bin;

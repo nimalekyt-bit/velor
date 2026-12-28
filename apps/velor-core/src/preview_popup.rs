@@ -19,8 +19,8 @@ pub const CARD_W: f32 = 248.0;
 pub const CARD_H: f32 = 166.0;
 pub const CARD_GAP: f32 = 10.0;
 pub const OUTER_PAD: f32 = 8.0;
-const HEADER_H: f32 = 26.0;
-const CLOSE_SZ: f32 = 15.0;
+const HEADER_H: f32 = 28.0;
+const CLOSE_SZ: f32 = 18.0;
 
 struct PreviewSlot {
     entry: AppWindowEntry,
@@ -39,6 +39,7 @@ pub struct WindowPreviewPopup {
     capture: Option<DesktopCaptureRoi>,
     bounds: PhysicalRect,
     scale: f32,
+    card_w: f32,
     morph: PreviewMorphState,
     slots: Vec<PreviewSlot>,
     hovered_card: Option<usize>,
@@ -63,6 +64,7 @@ impl WindowPreviewPopup {
     pub fn open(
         exe_path: &str,
         entries: Vec<AppWindowEntry>,
+        card_w: f32,
         target_dip: DipRect,
         bounds: PhysicalRect,
         mon_bounds: PhysicalRect,
@@ -96,7 +98,7 @@ impl WindowPreviewPopup {
         });
         morph.morph_to(target_dip, true);
 
-        let slots = build_slots(&entries, bounds, scale);
+        let slots = build_slots(&entries, card_w, bounds, scale);
         let pop = Self {
             exe_path: exe_path.to_owned(),
             host,
@@ -105,6 +107,7 @@ impl WindowPreviewPopup {
             capture,
             bounds,
             scale,
+            card_w,
             morph,
             slots,
             hovered_card: None,
@@ -191,12 +194,20 @@ impl WindowPreviewPopup {
                         .iter()
                         .position(|s| point_in(lx, ly, s.close_dip))
                     {
-                        close_window(self.slots[ci].entry.id);
-                        return true;
-                    }
-                    if let Some(wi) = self.slots.iter().position(|s| point_in(lx, ly, s.card_dip)) {
+                        self.remove_slot(ci);
+                    } else if let Some(wi) =
+                        self.slots.iter().position(|s| point_in(lx, ly, s.card_dip))
+                    {
                         activate_window(self.slots[wi].entry.id);
-                        return true;
+                        self.closing = true;
+                        self.needs_redraw = true;
+                    }
+                }
+                HostWindowEvent::MiddleClick(px, py) => {
+                    let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
+                    if let Some(ci) = self.slots.iter().position(|s| point_in(lx, ly, s.card_dip)) {
+                        self.remove_slot(ci);
                     }
                 }
                 HostWindowEvent::Closed | HostWindowEvent::FocusLost => self.closing = true,
@@ -204,6 +215,37 @@ impl WindowPreviewPopup {
             }
         }
         false
+    }
+
+    fn remove_slot(&mut self, idx: usize) {
+        let removed = self.slots.remove(idx);
+        close_window(removed.entry.id);
+        drop(removed);
+        if self.slots.is_empty() {
+            self.closing = true;
+            self.needs_redraw = true;
+            return;
+        }
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let cx = OUTER_PAD + i as f32 * (self.card_w + CARD_GAP);
+            let cy = OUTER_PAD;
+            slot.card_dip = [cx, cy, self.card_w, CARD_H];
+            slot.close_dip = [
+                cx + self.card_w - CLOSE_SZ - 4.0,
+                cy + 5.0,
+                CLOSE_SZ,
+                CLOSE_SZ,
+            ];
+            slot.vp_dip = [
+                cx + 4.0,
+                cy + HEADER_H + 2.0,
+                self.card_w - 8.0,
+                CARD_H - HEADER_H - 6.0,
+            ];
+        }
+        let alpha = self.morph.opacity.value.clamp(0.0, 1.0);
+        self.sync_thumbnails(alpha);
+        self.needs_redraw = true;
     }
 
     fn sync_thumbnails(&self, alpha: f32) {
@@ -389,18 +431,23 @@ impl WindowPreviewPopup {
     }
 }
 
-fn build_slots(entries: &[AppWindowEntry], bounds: PhysicalRect, scale: f32) -> Vec<PreviewSlot> {
+fn build_slots(
+    entries: &[AppWindowEntry],
+    card_w: f32,
+    bounds: PhysicalRect,
+    scale: f32,
+) -> Vec<PreviewSlot> {
     let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
-    let mut slots = Vec::with_capacity(entries.len().min(4));
-    for (i, entry) in entries.iter().take(4).enumerate() {
-        let cx = OUTER_PAD + i as f32 * (CARD_W + CARD_GAP);
+    let mut slots = Vec::with_capacity(entries.len().min(6));
+    for (i, entry) in entries.iter().take(6).enumerate() {
+        let cx = OUTER_PAD + i as f32 * (card_w + CARD_GAP);
         let cy = OUTER_PAD;
-        let card_dip = [cx, cy, CARD_W, CARD_H];
-        let close_dip = [cx + CARD_W - CLOSE_SZ - 4.0, cy + 5.0, CLOSE_SZ, CLOSE_SZ];
+        let card_dip = [cx, cy, card_w, CARD_H];
+        let close_dip = [cx + card_w - CLOSE_SZ - 4.0, cy + 5.0, CLOSE_SZ, CLOSE_SZ];
         let vp_dip = [
             cx + 4.0,
             cy + HEADER_H + 2.0,
-            CARD_W - 8.0,
+            card_w - 8.0,
             CARD_H - HEADER_H - 6.0,
         ];
         let vp_rect = PhysicalRect {

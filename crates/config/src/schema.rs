@@ -27,11 +27,45 @@ pub enum GlowColorMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum ClickFxStyle {
+    #[default]
+    Ripple,
+    PulseGlow,
+    SparkBurst,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IndicatorStyle {
+    #[default]
+    Pill,
+    Dot,
+    Line,
+    Ring,
+    GlowBar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveWallpaperMode {
+    #[default]
+    Off,
+    LiquidMesh,
+    AuroraWave,
+    GlassRain,
+    StarParallax,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum AnimationPreset {
     Airy,
     #[default]
     MacOs,
     Snappy,
+    Jelly,
+    Magnetic,
     ReduceMotion,
 }
 
@@ -65,6 +99,14 @@ impl AnimationPreset {
             Self::Snappy => SpringTuning {
                 stiffness: 480.0,
                 damping: 34.0,
+            },
+            Self::Jelly => SpringTuning {
+                stiffness: 290.0,
+                damping: 13.5,
+            },
+            Self::Magnetic => SpringTuning {
+                stiffness: 620.0,
+                damping: 29.0,
             },
             Self::ReduceMotion => SpringTuning {
                 stiffness: 1200.0,
@@ -203,6 +245,20 @@ pub struct VelorConfig {
     pub virtual_desktop_filter: bool,
     #[serde(default)]
     pub perf_hud_enabled: bool,
+    #[serde(default)]
+    pub indicator_style: IndicatorStyle,
+    #[serde(default = "default_true")]
+    pub audio_reactive_dock: bool,
+    #[serde(default)]
+    pub click_fx_style: ClickFxStyle,
+    #[serde(default = "default_true")]
+    pub click_ripple_enabled: bool,
+    #[serde(default)]
+    pub live_wallpaper_mode: LiveWallpaperMode,
+    #[serde(default = "default_true")]
+    pub live_wallpaper_audio: bool,
+    #[serde(default = "default_one")]
+    pub live_wallpaper_speed: f32,
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
@@ -264,6 +320,13 @@ impl Default for VelorConfig {
             top_bar_transparent: false,
             virtual_desktop_filter: false,
             perf_hud_enabled: false,
+            indicator_style: IndicatorStyle::Pill,
+            audio_reactive_dock: true,
+            click_fx_style: ClickFxStyle::Ripple,
+            click_ripple_enabled: true,
+            live_wallpaper_mode: LiveWallpaperMode::Off,
+            live_wallpaper_audio: true,
+            live_wallpaper_speed: default_one(),
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),

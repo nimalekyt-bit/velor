@@ -19,7 +19,7 @@ use windows::core::{HSTRING, w};
 
 use crate::uipi_access::query_process_image_path;
 pub use crate::window_activate::{
-    activate_or_toggle_app, activate_or_toggle_window, activate_window,
+    activate_or_toggle_app, activate_or_toggle_window, activate_window, cycle_app_windows,
 };
 pub use crate::window_clamp::clamp_windows_to_work_area;
 
@@ -122,7 +122,7 @@ pub fn enumerate_windows_for_exe(exe_path: &str) -> Vec<AppWindowEntry> {
     collect_raw_windows()
         .into_iter()
         .filter(|(_, _, exe, _)| exe.to_lowercase() == target)
-        .take(4)
+        .take(8)
         .map(|(hwnd, title, _, minimized)| AppWindowEntry {
             id: WindowId(hwnd.0 as isize),
             title,

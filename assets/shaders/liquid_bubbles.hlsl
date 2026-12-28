@@ -84,7 +84,7 @@ float4 main(PSIn i) : SV_TARGET
     float rimLine = smoothstep(-1.90, -0.25, bestD) * (1.0 - smoothstep(-0.25, 0.75, bestD));
 
     float2 cDelta = px - CursorPx;
-    float cursorGlow = exp(-dot(cDelta, cDelta) / (2.0 * 78.0 * 78.0)) * bestHover * 0.22;
+    float cursorGlow = exp(-dot(cDelta, cDelta) / (2.0 * 92.0 * 92.0)) * (0.06 + bestHover * 0.26);
 
     if (bestWhite > 0.5)
     {

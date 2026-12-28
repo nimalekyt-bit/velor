@@ -125,6 +125,16 @@ fn build_dock_toggles(
         cmds,
         hits,
     );
+    crate::settings_controls::push_section_label(i18n.text("ind-heading"), 478.0, p, cmds);
+    crate::settings_previews::push_desc_text(i18n.text("ind-desc"), 497.0, p, cmds);
+    crate::settings_previews::push_indicator_preview_cards(
+        520.0,
+        guard.config.indicator_style,
+        i18n,
+        p,
+        cmds,
+        hits,
+    );
 }
 
 fn build_dock_sliders(

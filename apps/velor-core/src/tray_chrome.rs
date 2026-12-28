@@ -19,6 +19,28 @@ pub fn tile_origin(idx: usize) -> (f32, f32) {
 }
 
 #[must_use]
+pub fn hit_test_tray_tile(lx: f32, ly: f32, count: usize) -> Option<usize> {
+    (0..count.min(COLS * 5)).find(|&idx| {
+        let (tx, ty) = tile_origin(idx);
+        lx >= tx && lx <= tx + TILE_SZ && ly >= ty && ly <= ty + TILE_SZ
+    })
+}
+
+#[must_use]
+pub fn tray_tile_screen_rect(
+    bounds: core_types::PhysicalRect,
+    idx: usize,
+    scale: f32,
+    pad: f32,
+) -> [i32; 4] {
+    let (tx, ty) = tile_origin(idx);
+    let l = bounds.left + ((pad + tx) * scale).round() as i32;
+    let t = bounds.top + ((pad + ty) * scale).round() as i32;
+    let sz = (TILE_SZ * scale).round() as i32;
+    [l, t, l + sz, t + sz]
+}
+
+#[must_use]
 pub fn tray_footer_label(
     entries: &[TrayIconEntry],
     hovered_idx: Option<usize>,

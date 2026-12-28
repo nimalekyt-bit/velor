@@ -12,25 +12,26 @@ use win_platform::wallpaper::{
 use crate::frame_render::RenderContext;
 use crate::glass_panel::FLOATING_SHADOW_PAD;
 use crate::settings_controls::{
-    CONTENT_W, CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_half_action_button,
-    push_heading,
+    CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_group_toggle, push_grouped_card,
+    push_half_action_button, push_heading,
 };
 use crate::state::VelorAppState;
 
-const WP_CARD_W: f32 = 168.0;
-const WP_THUMB_H: f32 = 94.0;
-const WP_GRID_Y0: f32 = 88.0;
-const WP_COL_PITCH: f32 = 180.0;
-const WP_ROW_PITCH: f32 = 128.0;
+const WP_CARD_W: f32 = 192.0;
+const WP_THUMB_H: f32 = 104.0;
+const WP_GRID_Y0: f32 = 248.0;
+const WP_COL_PITCH: f32 = 207.0;
+const WP_ROW_PITCH: f32 = 136.0;
 
 pub fn collect_wallpaper_icons<'a>(
     cache: &'a mut IconGpuCache,
     scale: f32,
     alpha: f32,
+    scroll_y: f32,
     rctx: &RenderContext,
 ) -> Vec<IconDrawItem<'a>> {
-    let pw = (WP_CARD_W * scale).round().max(168.0) as u32;
-    let ph = (WP_THUMB_H * scale).round().max(96.0) as u32;
+    let pw = (WP_CARD_W * scale).round().max(192.0) as u32;
+    let ph = (WP_THUMB_H * scale).round().max(104.0) as u32;
     for preset in WALLPAPER_PRESETS {
         if cache.get(preset.id).is_none()
             && let Some(path) = resolve_bundled_wallpaper(preset.id)
@@ -49,7 +50,10 @@ pub fn collect_wallpaper_icons<'a>(
             let col = (i % 3) as f32;
             let row = (i / 3) as f32;
             let x = CONTENT_X + col * WP_COL_PITCH;
-            let y = WP_GRID_Y0 + row * WP_ROW_PITCH;
+            let y = WP_GRID_Y0 + row * WP_ROW_PITCH - scroll_y;
+            if y + WP_THUMB_H < 52.0 || y > 600.0 {
+                return None;
+            }
             Some(IconDrawItem::plain(
                 [pad_px + x * scale, pad_px + y * scale],
                 [WP_CARD_W * scale, WP_THUMB_H * scale],
@@ -68,25 +72,15 @@ pub fn build_wallpapers_tab(
     cmds: &mut Vec<OverlayDrawCmd>,
     hits: &mut Vec<ControlRegion>,
 ) {
-    let s = p.s;
     push_heading(i18n.text("settings-tab-wallpapers"), 12.0, p, cmds);
-    cmds.push(OverlayDrawCmd::Text {
-        text: i18n.text("wallpaper-section-desc"),
-        x: CONTENT_X * s,
-        y: 62.0 * s,
-        w: CONTENT_W * s,
-        h: 20.0 * s,
-        color: p.sub,
-        size_px: 12.2 * s,
-        bold: false,
-        align: OverlayTextAlign::Left,
-    });
-
+    push_live_bg_controls(p, i18n, guard, cmds, hits);
     for (i, preset) in WALLPAPER_PRESETS.iter().enumerate() {
         let col = (i % 3) as f32;
         let row = (i / 3) as f32;
-        let x = CONTENT_X + col * WP_COL_PITCH;
-        let y = WP_GRID_Y0 + row * WP_ROW_PITCH;
+        let (x, y) = (
+            CONTENT_X + col * WP_COL_PITCH,
+            WP_GRID_Y0 + row * WP_ROW_PITCH,
+        );
         let active = guard.config.active_wallpaper.as_deref() == Some(preset.id);
         push_wallpaper_card(x, y, preset, active, i18n, p, cmds);
         hits.push(ControlRegion {
@@ -97,12 +91,11 @@ pub fn build_wallpapers_tab(
             action: ControlAction::SelectWallpaper(preset.id.to_owned()),
         });
     }
-
     push_half_action_button(
         i18n.text("wallpaper-pick-custom"),
         CONTENT_X,
-        438.0,
-        258.0,
+        532.0,
+        296.0,
         ControlAction::PickCustomWallpaper,
         p,
         cmds,
@@ -110,14 +103,45 @@ pub fn build_wallpapers_tab(
     );
     push_half_action_button(
         i18n.text("wallpaper-restore"),
-        CONTENT_X + 270.0,
-        438.0,
-        258.0,
+        CONTENT_X + 310.0,
+        532.0,
+        296.0,
         ControlAction::RestoreOriginalWallpaper,
         p,
         cmds,
         hits,
     );
+}
+
+fn push_live_bg_controls(
+    p: ThemePalette<'_>,
+    i18n: &I18nService,
+    guard: &VelorAppState,
+    cmds: &mut Vec<OverlayDrawCmd>,
+    hits: &mut Vec<ControlRegion>,
+) {
+    crate::settings_controls::push_section_label(i18n.text("live-bg-heading"), 62.0, p, cmds);
+    crate::settings_previews::push_desc_text(i18n.text("live-bg-desc"), 81.0, p, cmds);
+    crate::settings_previews::push_live_bg_cards(
+        104.0,
+        guard.config.live_wallpaper_mode,
+        i18n,
+        p,
+        cmds,
+        hits,
+    );
+    push_grouped_card(176.0, 42.0, p, cmds);
+    push_group_toggle(
+        i18n.text("live-bg-audio"),
+        guard.config.live_wallpaper_audio,
+        176.0,
+        42.0,
+        ControlAction::ToggleLiveWallpaperAudio,
+        p,
+        cmds,
+        hits,
+    );
+    crate::settings_previews::push_desc_text(i18n.text("wallpaper-section-desc"), 226.0, p, cmds);
 }
 
 fn push_wallpaper_card(

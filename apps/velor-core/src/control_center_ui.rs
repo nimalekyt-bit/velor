@@ -327,7 +327,7 @@ fn push_sound_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
         },
         OverlayDrawCmd::Text {
             text: if ctx.muted {
-                "Mute".to_owned()
+                ctx.i18n.text("cc-muted")
             } else {
                 format!("{:.0}%", ratio * 100.0)
             },

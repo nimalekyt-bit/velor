@@ -164,10 +164,15 @@ pub fn sync_tooltip_target(
     guard: &mut VelorAppState,
     hovered_tip: &Option<(String, [f32; 2])>,
     scale: f32,
+    overlay: Option<&render_engine::D2DOverlayRenderer>,
 ) {
     if let Some((label, anchor)) = hovered_tip {
-        let target_w =
-            (label.chars().take(28).count() as f32 * 7.6 + 26.0).clamp(68.0, 236.0) * scale;
+        let measured = overlay
+            .and_then(|ov| ov.measure_text_width(label, 12.5 * scale, true))
+            .map(|w| w + 28.0 * scale);
+        let target_w = measured
+            .unwrap_or_else(|| (label.chars().take(28).count() as f32 * 7.6 + 26.0) * scale)
+            .clamp(68.0 * scale, 260.0 * scale);
         guard.tooltip_label.clone_from(label);
         if !guard.tooltip_init {
             guard.tooltip_x = physics::Spring::new(anchor[0]);

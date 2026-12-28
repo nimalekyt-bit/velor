@@ -22,8 +22,9 @@ use crate::settings_theme_cards::{
 };
 use crate::state::VelorAppState;
 
-const WIN_W: f32 = 780.0;
-const WIN_H: f32 = 516.0;
+const WIN_W: f32 = 860.0;
+const WIN_H: f32 = 600.0;
+const CONTENT_TOP_Y: f32 = 52.0;
 
 pub struct SettingsWindow {
     host: HostWindow,
@@ -41,7 +42,10 @@ pub struct SettingsWindow {
     hovered_tab: Option<usize>,
     hovered_hit: Option<usize>,
     tab_pill_y: Spring,
+    scroll_y: Spring,
+    scroll_max: f32,
     toggle_springs: HashMap<u8, Spring>,
+    last_anim_tick: std::time::Instant,
     open_spring: Spring,
     closing: bool,
     lights_hovered: bool,
@@ -101,7 +105,10 @@ impl SettingsWindow {
             hovered_tab: None,
             hovered_hit: None,
             tab_pill_y: Spring::new(142.0),
+            scroll_y: Spring::new(0.0),
+            scroll_max: 0.0,
             toggle_springs: HashMap::new(),
+            last_anim_tick: std::time::Instant::now(),
             open_spring,
             closing: false,
             lights_hovered: false,
@@ -132,6 +139,8 @@ impl SettingsWindow {
             self.prev_tab = self.active_tab;
             self.tab_fade = Spring::new(0.35);
             self.tab_fade.set_target(1.0);
+            self.scroll_y = Spring::new(0.0);
+            self.scroll_max = 0.0;
         }
         let mut dirty = had_event
             || step_popup_bloom(
@@ -145,7 +154,22 @@ impl SettingsWindow {
             .set_target(142.0 + self.active_tab as f32 * 34.0);
         dirty |= self.tab_pill_y.step(dt, tuning);
         dirty |= self.tab_fade.step(dt, tuning);
-        dirty |= self.step_toggle_springs(dt, guard);
+        dirty |= self.scroll_y.step(
+            dt,
+            SpringParams {
+                stiffness: 340.0,
+                damping: 32.0,
+            },
+        );
+        dirty |= crate::settings_animations::step_settings_toggle_springs(
+            &mut self.toggle_springs,
+            dt,
+            guard,
+        );
+        if matches!(self.active_tab, 1..=3) && self.last_anim_tick.elapsed().as_millis() >= 33 {
+            self.last_anim_tick = std::time::Instant::now();
+            dirty = true;
+        }
 
         if self.closing && self.open_spring.value <= 0.025 {
             self.host.hide();
@@ -156,17 +180,13 @@ impl SettingsWindow {
             && let Some(ref mut cap) = self.capture
         {
             self.backdrop_moved = false;
-            let cx = (self.bounds.left + self.bounds.right) / 2;
-            let cy = (self.bounds.top + self.bounds.bottom) / 2;
-            if let Some(m) = guard.monitors.iter().find(|m| {
-                cx >= m.bounds.left
-                    && cx < m.bounds.right
-                    && cy >= m.bounds.top
-                    && cy < m.bounds.bottom
-            }) {
-                self.mon_bounds = m.bounds;
-            }
-            capture_static_roi(self.bounds, self.mon_bounds, cap, &rctx.gpu, guard);
+            crate::settings_animations::refresh_settings_backdrop(
+                self.bounds,
+                &mut self.mon_bounds,
+                cap,
+                guard,
+                rctx,
+            );
             dirty = true;
         }
         if rctx.use_capture
@@ -204,17 +224,7 @@ impl SettingsWindow {
                         .hits
                         .iter()
                         .find(|h| lx >= h.x && lx <= h.x + h.w && ly >= h.y && ly <= h.y + h.h)
-                        && matches!(
-                            hit.action,
-                            ControlAction::SliderIconSize
-                                | ControlAction::SliderMag
-                                | ControlAction::SliderSpacing
-                                | ControlAction::SliderGlowIntensity
-                                | ControlAction::SliderGlowHue
-                                | ControlAction::SliderGlowSat
-                                | ControlAction::SliderGlowRadius
-                                | ControlAction::SliderGlowSpeed
-                        )
+                        && crate::settings_controls::is_slider_action(&hit.action)
                     {
                         self.dragging_slider = Some(hit.action.clone());
                         apply_control_action(&hit.action, lx, guard, theme, i18n, locales_dir);
@@ -269,6 +279,13 @@ impl SettingsWindow {
                         );
                     }
                 }
+                HostWindowEvent::MouseWheel { delta, .. } => {
+                    if self.scroll_max > 1.0 {
+                        let step = if delta < 0 { 64.0 } else { -64.0 };
+                        let next = (self.scroll_y.target + step).clamp(0.0, self.scroll_max);
+                        self.scroll_y.set_target(next);
+                    }
+                }
                 HostWindowEvent::Closed => self.closing = true,
                 _ => {}
             }
@@ -300,21 +317,21 @@ impl SettingsWindow {
             }
         }
         if (12.0..=36.0).contains(&ly) && (222.0..=272.0).contains(&lx) {
-            if lx < 247.0 {
-                self.active_tab = self.active_tab.saturating_sub(1);
+            self.active_tab = if lx < 247.0 {
+                self.active_tab.saturating_sub(1)
             } else {
-                self.active_tab = (self.active_tab + 1).min(4);
-            }
+                (self.active_tab + 1).min(4)
+            };
             return;
         }
-        if (12.0..=196.0).contains(&lx) {
-            for t in 0..5 {
+        if (12.0..=196.0).contains(&lx)
+            && let Some(t) = (0..5).find(|&t| {
                 let ty = 142.0 + t as f32 * 34.0;
-                if ly >= ty && ly < ty + 30.0 {
-                    self.active_tab = t;
-                    return;
-                }
-            }
+                ly >= ty && ly < ty + 30.0
+            })
+        {
+            self.active_tab = t;
+            return;
         }
         if let Some(hit) = self
             .hits
@@ -345,6 +362,7 @@ impl SettingsWindow {
                 &mut self.thumb_cache,
                 self.scale,
                 alpha,
+                self.scroll_y.value.clamp(0.0, self.scroll_max),
                 rctx,
             )
         } else {
@@ -374,13 +392,15 @@ impl SettingsWindow {
             &rctx.gpu,
             &mut rctx.render_engine,
         );
-        self.draw_overlay(alpha, i18n, guard, theme, rctx);
+        self.draw_overlay(alpha, time_sec, i18n, guard, theme, rctx);
         let _ = self.dcomp.present_immediate();
     }
 
+    #[allow(clippy::too_many_lines)]
     fn draw_overlay(
         &mut self,
         alpha: f32,
+        time_sec: f32,
         i18n: &I18nService,
         guard: &VelorAppState,
         theme: &ThemeConfig,
@@ -445,13 +465,27 @@ impl SettingsWindow {
             theme,
             toggle_states: Some(&toggle_vals),
         };
+        let mut tab_cmds = Vec::new();
         build_tab_ui(
             self.active_tab,
+            time_sec,
             palette,
             i18n,
             guard,
-            &mut cmds,
+            &mut tab_cmds,
             &mut self.hits,
+        );
+        self.scroll_max = crate::settings_animations::apply_settings_scroll(
+            WIN_W,
+            WIN_H,
+            CONTENT_TOP_Y,
+            s,
+            alpha,
+            fg,
+            self.scroll_y.value,
+            tab_cmds,
+            &mut self.hits,
+            &mut cmds,
         );
         push_settings_hover_highlight(
             self.hovered_hit.and_then(|idx| self.hits.get(idx)),
@@ -461,43 +495,10 @@ impl SettingsWindow {
             &mut cmds,
         );
         cmds.push(render_engine::OverlayDrawCmd::PopClip);
+        cmds.push(render_engine::OverlayDrawCmd::PopClip);
         push_outer_rim(WIN_W, WIN_H, s, alpha, dark, &mut cmds);
         let pad_px = FLOATING_SHADOW_PAD * s;
         offset_overlay_cmds(&mut cmds, pad_px, pad_px);
         overlay.draw_on_surface(&surface, &cmds);
-    }
-
-    fn step_toggle_springs(&mut self, dt: f32, guard: &VelorAppState) -> bool {
-        let p = SpringParams {
-            stiffness: 420.0,
-            damping: 30.0,
-        };
-        let mut active = false;
-        let targets = [
-            (1_u8, guard.config.glow_idle_flow),
-            (2, guard.config.taskbar_mode == TaskbarMode::ReplaceWindows),
-            (3, guard.config.smart_autohide),
-            (4, guard.config.window_previews_enabled),
-            (5, guard.config.top_bar_transparent),
-            (6, guard.config.screenshot_friendly),
-            (7, guard.config.uniform_macos_icons),
-            (8, guard.config.game_guard.enabled),
-            (9, guard.config.display.oled_care_enabled),
-            (10, guard.config.display.multi_monitor_bars),
-            (11, guard.config.display.show_windows_all_monitors),
-            (12, guard.config.perf_hud_enabled),
-            (13, guard.config.virtual_desktop_filter),
-            (14, guard.config.auto_profiles.day_night_enabled),
-        ];
-        for (id, on) in targets {
-            let t = if on { 1.0 } else { 0.0 };
-            let sp = self
-                .toggle_springs
-                .entry(id)
-                .or_insert_with(|| Spring::new(t));
-            sp.set_target(t);
-            active |= sp.step(dt, p);
-        }
-        active
     }
 }

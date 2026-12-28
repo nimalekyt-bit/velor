@@ -128,6 +128,24 @@ pub unsafe fn push_rounded_clip(
     }
 }
 
+pub fn measure_text_width(
+    dwrite: &IDWriteFactory,
+    fmt: &IDWriteTextFormat,
+    text: &str,
+) -> Option<f32> {
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: Measuring text width using DirectWrite text layout with generous max bounds.
+    unsafe {
+        let layout = dwrite.CreateTextLayout(&wide, fmt, 4096.0, 256.0).ok()?;
+        let mut metrics = std::mem::zeroed();
+        layout.GetMetrics(&mut metrics).ok()?;
+        Some(metrics.widthIncludingTrailingWhitespace)
+    }
+}
+
 pub const fn d2d_color(c: [f32; 4]) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: c[0],

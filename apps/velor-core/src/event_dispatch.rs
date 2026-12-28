@@ -1,10 +1,10 @@
 use config::atomic_io::{load_config_with_recovery, save_config_atomic};
 use config::{ThemeConfig, VelorPaths};
-use core_types::{DockPosition, MaterialKind, MonitorInfo, Point};
+use core_types::{DockPosition, MaterialKind, MonitorInfo};
 use game_guard::ProcessRules;
 use i18n::I18nService;
+use physics::Spring;
 use physics::layout::LayoutFrame;
-use physics::{Spring, hit_test_items};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -12,7 +12,7 @@ use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::actions::{
     compute_drop_slot, handle_drag_move, handle_files_dropped, handle_left_click, handle_left_down,
-    handle_middle_click,
+    handle_middle_click, hit_test_dock_visual,
 };
 use crate::context_menus::build_context_popup_items;
 use crate::frame_render::{RenderContext, main_dock_island};
@@ -55,28 +55,28 @@ pub fn is_cursor_in_dock_zone(
     };
     match guard.config.position {
         DockPosition::Bottom => {
-            lx >= cx - span * 0.5 - 14.0
-                && lx <= cx + span * 0.5 + 14.0
+            lx >= cx - span * 0.5 - 18.0
+                && lx <= cx + span * 0.5 + 18.0
                 && ly >= island.y - lift_pad
-                && ly <= island.y + island.height + 8.0
+                && ly <= frame.surface_bounds.y + frame.surface_bounds.height
         }
         DockPosition::Top => {
-            lx >= cx - span * 0.5 - 14.0
-                && lx <= cx + span * 0.5 + 14.0
-                && ly >= island.y - 8.0
+            lx >= cx - span * 0.5 - 18.0
+                && lx <= cx + span * 0.5 + 18.0
+                && ly >= frame.surface_bounds.y
                 && ly <= island.y + island.height + lift_pad
         }
         DockPosition::Left => {
-            ly >= cy - span * 0.5 - 14.0
-                && ly <= cy + span * 0.5 + 14.0
-                && lx >= island.x - 8.0
+            ly >= cy - span * 0.5 - 18.0
+                && ly <= cy + span * 0.5 + 18.0
+                && lx >= frame.surface_bounds.x
                 && lx <= island.x + island.width + lift_pad
         }
         DockPosition::Right => {
-            ly >= cy - span * 0.5 - 14.0
-                && ly <= cy + span * 0.5 + 14.0
+            ly >= cy - span * 0.5 - 18.0
+                && ly <= cy + span * 0.5 + 18.0
                 && lx >= island.x - lift_pad
-                && lx <= island.x + island.width + 8.0
+                && lx <= frame.surface_bounds.x + frame.surface_bounds.width
         }
     }
 }
@@ -130,6 +130,13 @@ pub fn drain_host_events(
                 let (lx, ly) = to_dip(px, py);
                 handle_middle_click(&mut guard, current_frame, lx, ly);
                 rctx.scheduler.request_redraw();
+            }
+            HostWindowEvent::MouseWheel { x, y, delta } => {
+                let (lx, ly) = to_dip(x, y);
+                on_dock_wheel(&mut guard, current_frame, lx, ly, delta, rctx);
+            }
+            HostWindowEvent::KeyDown(0x1B) => {
+                guard.dismiss_popups_requested = true;
             }
             HostWindowEvent::RightClick {
                 local_x,
@@ -231,9 +238,29 @@ fn handle_cursor_moved(
         rctx.scheduler.request_redraw();
     } else if is_cursor_in_dock_zone(lx, ly, current_frame, guard) {
         guard.cursor_local_dip = Some((lx, ly));
-        guard.hovered_index = hit_test_items(&current_frame.items, Point::new(lx, ly));
+        guard.hovered_index = hit_test_dock_visual(guard, current_frame, lx, ly);
         rctx.scheduler.request_redraw();
     } else if guard.cursor_local_dip.take().is_some() || guard.hovered_index.take().is_some() {
+        rctx.scheduler.request_redraw();
+    }
+}
+
+fn on_dock_wheel(
+    guard: &mut VelorAppState,
+    current_frame: &LayoutFrame,
+    lx: f32,
+    ly: f32,
+    delta: i16,
+    rctx: &mut RenderContext,
+) {
+    if let Some(idx) = hit_test_dock_visual(guard, current_frame, lx, ly)
+        && let Some(app) = guard.apps.get(idx)
+        && app.window_count > 0
+    {
+        let _ = win_platform::window_tracker::cycle_app_windows(&app.exe_path, delta < 0);
+        if let Some(b) = guard.icon_bounce_y.get_mut(idx) {
+            b.velocity = 95.0;
+        }
         rctx.scheduler.request_redraw();
     }
 }

@@ -45,14 +45,7 @@ pub fn polish_macos_icon_styled(
         }
         _ => Some(
             extracted
-                .map(|raw| {
-                    let shaped = if uniform_squircle && !has_squircle_corners(&raw) {
-                        wrap_in_macos_squircle(raw, sz)
-                    } else {
-                        raw
-                    };
-                    apply_subtle_gloss(shaped)
-                })
+                .map(|raw| trim_transparent_padding(raw, sz, uniform_squircle))
                 .unwrap_or_else(|| render_supersampled(sz, generic_app_sample)),
         ),
     }
@@ -317,25 +310,6 @@ fn recycle_bin_sample(nx: f32, ny: f32, full: bool) -> [f32; 4] {
     [rgb[0], rgb[1], rgb[2], alpha]
 }
 
-fn has_squircle_corners(icon: &ExtractedIconRgba) -> bool {
-    let w = icon.width as usize;
-    let h = icon.height as usize;
-    if w < 16 || h < 16 {
-        return false;
-    }
-    let pts = [
-        (w / 5, h / 5),
-        (w * 4 / 5, h / 5),
-        (w / 5, h * 4 / 5),
-        (w * 4 / 5, h * 4 / 5),
-    ];
-    let filled = pts
-        .iter()
-        .filter(|&&(x, y)| icon.pixels_rgba[(y * w + x) * 4 + 3] > 210)
-        .count();
-    filled >= 4
-}
-
 fn sample_icon_bilinear(icon: &ExtractedIconRgba, u: f32, v: f32) -> [f32; 4] {
     if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
         return [0.0; 4];
@@ -367,56 +341,87 @@ fn sample_icon_bilinear(icon: &ExtractedIconRgba, u: f32, v: f32) -> [f32; 4] {
     out
 }
 
-fn wrap_in_macos_squircle(raw: ExtractedIconRgba, target_sz: u32) -> ExtractedIconRgba {
-    render_supersampled(target_sz, |nx, ny| {
-        let d = squircle_sdf(nx, ny, 0.88);
-        let tile_a = smoothstep(0.015, -0.015, d);
-        if tile_a <= 0.001 {
-            return [0.0; 4];
-        }
-        let t = ((ny + 0.88) / 1.76).clamp(0.0, 1.0);
-        let mut bg = mix3([0.23, 0.26, 0.34], [0.12, 0.14, 0.19], t);
-        let rim = smoothstep(-0.03, 0.0, d) * ((0.5 - ny * 0.5).clamp(0.0, 1.0)) * 0.20;
-        bg = mix3(bg, [0.92, 0.95, 1.0], rim);
-
-        let u = nx / 1.32 + 0.5;
-        let v = ny / 1.32 + 0.5;
-        let src = sample_icon_bilinear(&raw, u, v);
-        let a = src[3].clamp(0.0, 1.0);
-        let rgb = if a > 0.01 {
-            [
-                (src[0] + bg[0] * (1.0 - a)).clamp(0.0, 1.0),
-                (src[1] + bg[1] * (1.0 - a)).clamp(0.0, 1.0),
-                (src[2] + bg[2] * (1.0 - a)).clamp(0.0, 1.0),
-            ]
-        } else {
-            bg
-        };
-        [rgb[0], rgb[1], rgb[2], tile_a]
-    })
-}
-
-fn apply_subtle_gloss(mut icon: ExtractedIconRgba) -> ExtractedIconRgba {
-    let w = icon.width as usize;
-    let h = icon.height as usize;
+fn trim_transparent_padding(
+    raw: ExtractedIconRgba,
+    target_sz: u32,
+    soften_sharp_square: bool,
+) -> ExtractedIconRgba {
+    let w = raw.width as usize;
+    let h = raw.height as usize;
+    if w < 16 || h < 16 {
+        return raw;
+    }
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [
+            raw.pixels_rgba[i],
+            raw.pixels_rgba[i + 1],
+            raw.pixels_rgba[i + 2],
+            raw.pixels_rgba[i + 3],
+        ]
+    };
+    // Threshold > 96 ignores Windows Shell's faint 1px placeholder frame (alpha ~21..60)
+    // drawn around 48px-inside-128px Jumbo icons (e.g. Prizrak-Box).
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0_usize, 0_usize);
     for y in 0..h {
-        let ny = y as f32 / h.max(1) as f32;
-        if ny > 0.45 {
-            break;
-        }
-        let gloss = ((0.45 - ny) / 0.45) * 14.0;
         for x in 0..w {
-            let idx = (y * w + x) * 4;
-            let a = icon.pixels_rgba[idx + 3] as f32 / 255.0;
-            if a > 0.12 {
-                for c in 0..3 {
-                    let v = icon.pixels_rgba[idx + c] as f32 + gloss * a;
-                    icon.pixels_rgba[idx + c] = v.clamp(0.0, 255.0) as u8;
-                }
+            if px(x, y)[3] > 96 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
             }
         }
     }
-    icon
+    if min_x >= max_x || min_y >= max_y {
+        return raw;
+    }
+    let span = (max_x - min_x + 1).max(max_y - min_y + 1) as f32;
+    let fill_ratio = span / (w.max(h) as f32);
+    // Leave already-full icons completely untouched (preserves Docker/Firefox/Edge/Obsidian/VS Code shapes!).
+    if !(0.12..0.76).contains(&fill_ratio) {
+        return raw;
+    }
+    // Round corners ONLY when the trimmed icon itself is a sharp opaque square.
+    let corners_opaque = [
+        px(min_x, min_y),
+        px(max_x, min_y),
+        px(min_x, max_y),
+        px(max_x, max_y),
+    ]
+    .iter()
+    .filter(|p| p[3] > 210)
+    .count()
+        == 4;
+    let pad_span = (span * 1.12).min(w.max(h) as f32);
+    let cx = (min_x + max_x) as f32 * 0.5 / w as f32;
+    let cy = (min_y + max_y) as f32 * 0.5 / h as f32;
+    let half_u = (pad_span * 0.5) / w as f32;
+    let half_v = (pad_span * 0.5) / h as f32;
+    let round_corners = soften_sharp_square && corners_opaque;
+    let sharpen = fill_ratio < 0.56;
+    let texel_u = 1.0 / w as f32;
+    let texel_v = 1.0 / h as f32;
+    render_supersampled(target_sz, |nx, ny| {
+        let u = cx + nx * half_u;
+        let v = cy + ny * half_v;
+        let mut s = sample_icon_bilinear(&raw, u, v);
+        if sharpen {
+            let l = sample_icon_bilinear(&raw, u - texel_u, v);
+            let r = sample_icon_bilinear(&raw, u + texel_u, v);
+            let t = sample_icon_bilinear(&raw, u, v - texel_v);
+            let b = sample_icon_bilinear(&raw, u, v + texel_v);
+            for c in 0..3 {
+                let avg = (l[c] + r[c] + t[c] + b[c]) * 0.25;
+                s[c] = (s[c] + (s[c] - avg) * 0.55).clamp(0.0, s[3].max(0.001));
+            }
+        }
+        if round_corners {
+            let d = squircle_sdf(nx, ny, 0.88);
+            s[3] *= smoothstep(0.018, -0.018, d);
+        }
+        s
+    })
 }
 
 fn downloads_folder_sample(nx: f32, ny: f32) -> [f32; 4] {

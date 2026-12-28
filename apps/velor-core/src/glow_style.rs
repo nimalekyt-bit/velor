@@ -1,6 +1,6 @@
 use config::schema::{GlowColorMode, GlowEffect};
 use config::{ThemeConfig, VelorConfig};
-use core_types::{AppItem, DipRect, DockPosition, MaterialKind, WindowState};
+use core_types::{DipRect, DockPosition, MaterialKind};
 use physics::layout::LayoutFrame;
 use render_engine::IndicatorDrawItem;
 
@@ -188,68 +188,6 @@ pub fn icon_hide_wave_offset(
         DockPosition::Top => [0.0, -wave],
         DockPosition::Left => [-wave, 0.0],
         DockPosition::Right => [wave, 0.0],
-    }
-}
-
-#[must_use]
-pub fn build_app_indicator(
-    app: &AppItem,
-    pos: DockPosition,
-    island: DipRect,
-    sb: DipRect,
-    smooth_axis: f32,
-    scale: f32,
-    accent: [f32; 4],
-) -> IndicatorDrawItem {
-    let focused = app.state == WindowState::Focused;
-    let len = if focused {
-        13.0
-    } else if app.window_count > 1 {
-        8.5
-    } else {
-        4.2
-    } * scale;
-    let thick = 3.2 * scale;
-    let rel_axis = (smooth_axis
-        - if matches!(pos, DockPosition::Bottom | DockPosition::Top) {
-            sb.x
-        } else {
-            sb.y
-        })
-        * scale;
-    let (rect_pos, rect_size) = match pos {
-        DockPosition::Bottom => (
-            [
-                rel_axis - len * 0.5,
-                (island.y + island.height - 9.2 - sb.y) * scale,
-            ],
-            [len, thick],
-        ),
-        DockPosition::Top => (
-            [rel_axis - len * 0.5, (island.y + 5.0 - sb.y) * scale],
-            [len, thick],
-        ),
-        DockPosition::Left => (
-            [(island.x + 5.0 - sb.x) * scale, rel_axis - len * 0.5],
-            [thick, len],
-        ),
-        DockPosition::Right => (
-            [
-                (island.x + island.width - 8.5 - sb.x) * scale,
-                rel_axis - len * 0.5,
-            ],
-            [thick, len],
-        ),
-    };
-    let color = if focused {
-        accent
-    } else {
-        [0.88, 0.92, 0.98, 0.72]
-    };
-    IndicatorDrawItem {
-        rect_pos,
-        rect_size,
-        color,
     }
 }
 

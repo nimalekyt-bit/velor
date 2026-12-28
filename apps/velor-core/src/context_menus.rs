@@ -1,9 +1,9 @@
 use config::ThemeConfig;
-use core_types::{DockPosition, LayoutMode, Point, TaskbarMode};
+use core_types::{DockPosition, LayoutMode, TaskbarMode};
 use i18n::I18nService;
-use physics::hit_test_items;
 use physics::layout::LayoutFrame;
 
+use crate::actions::hit_test_dock_visual;
 use crate::glass_popup::{PopupAction, PopupItem};
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
@@ -25,7 +25,7 @@ pub fn build_context_popup_items(
     frame: &LayoutFrame,
     guard: &VelorAppState,
 ) -> Vec<PopupItem> {
-    if let Some(idx) = hit_test_items(&frame.items, Point::new(local_x, local_y))
+    if let Some(idx) = hit_test_dock_visual(guard, frame, local_x, local_y)
         && let Some(app) = guard.apps.get(idx)
     {
         return build_app_items(i18n, idx, app);

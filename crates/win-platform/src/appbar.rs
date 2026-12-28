@@ -199,6 +199,7 @@ impl WorkAreaReservation {
         top_bar_enabled: bool,
         multi_monitor_bars: bool,
         replace_taskbar: bool,
+        dock_reserve: Option<(DockPosition, f32)>,
     ) -> bool {
         let monitors = enumerate_monitors();
         if monitors.is_empty() {
@@ -209,19 +210,25 @@ impl WorkAreaReservation {
 
         for mon in monitors {
             let orig = *self.originals.entry(mon.id.0).or_insert(mon.work_area);
+            let scale = mon.scale_factor().factor();
             let has_bar = top_bar_enabled && (mon.is_primary || multi_monitor_bars);
             let top_bar_px = if has_bar {
-                (26.0 * mon.scale_factor().factor()).round() as i32
+                (26.0 * scale).round() as i32
             } else {
                 0
             };
-            if top_bar_px <= 0 && !replace_taskbar {
+            let dock_px = if mon.is_primary {
+                dock_reserve.map(|(p, dip)| (p, (dip * scale).round() as i32))
+            } else {
+                None
+            };
+            if top_bar_px <= 0 && !replace_taskbar && dock_px.is_none() {
                 if mon.work_area != orig && set_monitor_work_area(orig) {
                     changed = true;
                 }
                 continue;
             }
-            let target = PhysicalRect {
+            let mut target = PhysicalRect {
                 left: mon.bounds.left,
                 top: mon.bounds.top + top_bar_px.max(0),
                 right: mon.bounds.right,
@@ -231,6 +238,18 @@ impl WorkAreaReservation {
                     orig.bottom.min(mon.bounds.bottom)
                 },
             };
+            if let Some((pos, px)) = dock_px {
+                match pos {
+                    DockPosition::Bottom => {
+                        target.bottom = (target.bottom - px).max(target.top + 120)
+                    }
+                    DockPosition::Top => target.top = (target.top + px).min(target.bottom - 120),
+                    DockPosition::Left => target.left = (target.left + px).min(target.right - 200),
+                    DockPosition::Right => {
+                        target.right = (target.right - px).max(target.left + 200)
+                    }
+                }
+            }
             if mon.work_area != target && set_monitor_work_area(target) {
                 changed = true;
             }

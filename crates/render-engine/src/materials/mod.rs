@@ -5,6 +5,7 @@ pub mod flat_minimal;
 pub mod frosted_glass;
 pub mod liquid_bubbles;
 pub mod liquid_glass;
+pub mod live_wallpaper;
 pub mod native_backdrop;
 
 pub use self::liquid_bubbles::{LiquidBubblesRequest, LiquidBubblesUniforms, MAX_GLASS_BUBBLES};

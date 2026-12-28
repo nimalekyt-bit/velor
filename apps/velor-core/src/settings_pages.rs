@@ -19,6 +19,7 @@ use crate::state::VelorAppState;
 
 pub fn build_tab_ui(
     tab: usize,
+    time_sec: f32,
     p: ThemePalette<'_>,
     i18n: &I18nService,
     guard: &VelorAppState,
@@ -29,7 +30,7 @@ pub fn build_tab_ui(
         0 => build_appearance_tab(p, i18n, guard, cmds, hits),
         1 => build_wallpapers_tab(p, i18n, guard, cmds, hits),
         2 => build_dock_tab(p, i18n, guard, cmds, hits),
-        3 => crate::settings_animations::build_animations_tab(p, i18n, guard, cmds, hits),
+        3 => crate::settings_animations::build_animations_tab(time_sec, p, i18n, guard, cmds, hits),
         _ => build_system_tab(p, i18n, guard, cmds, hits),
     }
 }
@@ -42,13 +43,17 @@ fn build_appearance_tab(
     hits: &mut Vec<ControlRegion>,
 ) {
     push_heading(i18n.text("settings-tab-appearance"), 12.0, p, cmds);
+    crate::settings_controls::push_section_label(i18n.text("vibes-heading"), 62.0, p, cmds);
+    crate::settings_previews::push_desc_text(i18n.text("vibes-desc"), 81.0, p, cmds);
+    crate::vibes::push_vibe_strip(104.0, p, i18n, guard, cmds, hits);
+    crate::settings_controls::push_section_label(i18n.text("themes-heading"), 154.0, p, cmds);
     for (i, id) in ThemeConfig::builtin_ids().iter().enumerate() {
         let Ok(t) = ThemeConfig::builtin(id) else {
             continue;
         };
         let col = (i % 4) as f32;
         let row = (i / 4) as f32;
-        let (x, y, w) = (CONTENT_X + col * 134.67, 66.0 + row * 84.0, 124.0);
+        let (x, y, w) = (CONTENT_X + col * 154.5, 178.0 + row * 86.0, 142.0);
         let active = guard.config.active_theme == *id;
         push_theme_preview_card(x, y, w, id, &t, active, p, cmds);
         hits.push(ControlRegion {
@@ -59,23 +64,23 @@ fn build_appearance_tab(
             action: ControlAction::SelectTheme((*id).to_owned()),
         });
     }
-    push_grouped_card(326.0, 74.0, p, cmds);
+    push_grouped_card(446.0, 84.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-uniform-icons"),
         guard.config.uniform_macos_icons,
-        326.0,
-        37.0,
+        446.0,
+        42.0,
         ControlAction::ToggleUniformIcons,
         p,
         cmds,
         hits,
     );
-    push_row_divider(363.0, p, cmds);
+    push_row_divider(488.0, p, cmds);
     push_group_toggle(
         i18n.text("settings-auto-day-night"),
         guard.config.auto_profiles.day_night_enabled,
-        363.0,
-        37.0,
+        488.0,
+        42.0,
         ControlAction::ToggleAutoDayNight,
         p,
         cmds,
@@ -84,8 +89,8 @@ fn build_appearance_tab(
     push_half_action_button(
         i18n.text("settings-import-theme"),
         CONTENT_X,
-        416.0,
-        258.0,
+        544.0,
+        296.0,
         ControlAction::ImportThemePackage,
         p,
         cmds,
@@ -93,9 +98,9 @@ fn build_appearance_tab(
     );
     push_half_action_button(
         i18n.text("settings-export-theme"),
-        CONTENT_X + 270.0,
-        416.0,
-        258.0,
+        CONTENT_X + 310.0,
+        544.0,
+        296.0,
         ControlAction::ExportThemePackage,
         p,
         cmds,
@@ -251,6 +256,16 @@ pub fn apply_control_action(
             *theme = load_active_theme(&guard.config, guard.safe_mode);
             guard.backdrop_refresh_requested = true;
         }
+        ControlAction::ApplyVibe(id) => crate::vibes::apply_vibe(id, guard, theme),
+        ControlAction::SetLiveWallpaper(mode) => {
+            guard.config.live_wallpaper_mode = *mode;
+            guard.backdrop_refresh_requested = true;
+        }
+        ControlAction::SetIndicatorStyle(style) => guard.config.indicator_style = *style,
+        ControlAction::SetClickFxStyle(fx) => {
+            guard.config.click_fx_style = *fx;
+            guard.config.click_ripple_enabled = *fx != config::schema::ClickFxStyle::Off;
+        }
         ControlAction::SelectWallpaper(id) => apply_wallpaper_preset(id, guard),
         ControlAction::PickCustomWallpaper => pick_and_apply_custom_wallpaper(guard),
         ControlAction::RestoreOriginalWallpaper => restore_original_wallpaper(guard),
@@ -388,6 +403,15 @@ fn apply_toggle_action(action: &ControlAction, guard: &mut VelorAppState) {
         ControlAction::ToggleAutoDayNight => {
             guard.config.auto_profiles.day_night_enabled =
                 !guard.config.auto_profiles.day_night_enabled;
+        }
+        ControlAction::ToggleLiveWallpaperAudio => {
+            guard.config.live_wallpaper_audio = !guard.config.live_wallpaper_audio;
+        }
+        ControlAction::ToggleAudioReactiveDock => {
+            guard.config.audio_reactive_dock = !guard.config.audio_reactive_dock;
+        }
+        ControlAction::ToggleClickRipple => {
+            guard.config.click_ripple_enabled = !guard.config.click_ripple_enabled;
         }
         _ => {}
     }

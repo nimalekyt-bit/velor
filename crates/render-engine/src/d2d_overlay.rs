@@ -69,6 +69,12 @@ pub enum OverlayDrawCmd {
         r: f32,
         fill: [f32; 4],
     },
+    RadialGlow {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        color: [f32; 4],
+    },
     StrokeCircle {
         cx: f32,
         cy: f32,
@@ -239,6 +245,9 @@ impl D2DOverlayRenderer {
             },
             OverlayDrawCmd::Circle { cx, cy, r, fill } => unsafe {
                 self.draw_circle(*cx, *cy, *r, 0.0, *fill, true);
+            },
+            OverlayDrawCmd::RadialGlow { cx, cy, r, color } => unsafe {
+                crate::d2d_gradients::draw_radial_glow(&self.ctx, *cx, *cy, *r, *color);
             },
             OverlayDrawCmd::StrokeCircle {
                 cx,
@@ -472,6 +481,12 @@ impl D2DOverlayRenderer {
     fn set_brush(&self, c: [f32; 4]) -> &ID2D1SolidColorBrush {
         unsafe { self.solid_brush.SetColor(&d2d_color(c)) };
         &self.solid_brush
+    }
+
+    #[must_use]
+    pub fn measure_text_width(&self, text: &str, size_px: f32, bold: bool) -> Option<f32> {
+        let fmt = self.cached_text_format(size_px, bold, OverlayTextAlign::Left)?;
+        crate::d2d_helpers::measure_text_width(&self.dwrite, &fmt, text)
     }
 
     fn cached_text_format(

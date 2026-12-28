@@ -16,6 +16,7 @@ use crate::spotlight_catalog::{
     SpotEntry, build_catalog, eval_math_expr, execute_entry, make_calc_entry, push_spot_row,
     score_catalog, spot_row_at_y,
 };
+use crate::spotlight_rows::{SpotKeyOutcome, apply_spot_keydown, push_spot_caret, spot_insert_str};
 use crate::state::VelorAppState;
 
 const SPOT_W_DIP: f32 = 560.0;
@@ -36,6 +37,7 @@ pub struct SpotlightPopup {
     sel_y: Spring,
     closing: bool,
     query: String,
+    caret: usize,
     catalog: Vec<SpotEntry>,
     calc_entry: Option<SpotEntry>,
     matches: Vec<usize>,
@@ -94,6 +96,7 @@ impl SpotlightPopup {
             sel_y: Spring::new(SPOT_EMPTY_H_DIP + 6.0),
             closing: false,
             query: String::new(),
+            caret: 0,
             catalog,
             calc_entry: None,
             matches: Vec::new(),
@@ -205,30 +208,11 @@ impl SpotlightPopup {
     ) {
         match ev {
             HostWindowEvent::KeyChar(ch) => {
-                self.query.push(ch);
+                let mut tmp = [0_u8; 4];
+                spot_insert_str(&mut self.query, &mut self.caret, ch.encode_utf8(&mut tmp));
                 self.recompute_matches(i18n);
             }
-            HostWindowEvent::KeyDown(vk) => match vk {
-                0x08 => {
-                    self.query.pop();
-                    self.recompute_matches(i18n);
-                }
-                0x2E => {
-                    if !self.query.is_empty() {
-                        self.query.clear();
-                        self.recompute_matches(i18n);
-                    }
-                }
-                0x26 => self.selected = self.selected.saturating_sub(1),
-                0x28 | 0x09 => {
-                    let count = self.visible_count();
-                    if count > 0 {
-                        self.selected = (self.selected + 1).min(count - 1);
-                    }
-                }
-                0x0D => self.activate_index(self.selected, guard, theme),
-                _ => {}
-            },
+            HostWindowEvent::KeyDown(vk) => self.handle_key_down(vk, i18n, guard, theme),
             HostWindowEvent::CursorMoved(px, py) => {
                 let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                 let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
@@ -265,6 +249,27 @@ impl SpotlightPopup {
             }
             HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.closing = true,
             _ => {}
+        }
+    }
+
+    fn handle_key_down(
+        &mut self,
+        vk: u16,
+        i18n: &I18nService,
+        guard: &mut VelorAppState,
+        theme: &mut ThemeConfig,
+    ) {
+        let vis = self.visible_count();
+        match apply_spot_keydown(
+            vk,
+            &mut self.query,
+            &mut self.caret,
+            &mut self.selected,
+            vis,
+        ) {
+            SpotKeyOutcome::QueryChanged => self.recompute_matches(i18n),
+            SpotKeyOutcome::Activate => self.activate_index(self.selected, guard, theme),
+            SpotKeyOutcome::None => {}
         }
     }
 
@@ -426,21 +431,21 @@ impl SpotlightPopup {
         let mut cmds = Vec::with_capacity(64);
         push_search_icon(32.0 * s, 33.0 * s, s * 1.35, fg, &mut cmds);
         let caret_on = (time_sec * 2.0) as i32 % 2 == 0;
-        let caret = if caret_on { "|" } else { "" };
         let (disp, qcol) = if self.query.is_empty() {
             (i18n.text("spotlight-placeholder"), sub)
         } else {
-            (format!("{}{}", self.query, caret), fg)
+            (self.query.clone(), fg)
         };
-        if self.query.is_empty() && caret_on {
-            cmds.push(OverlayDrawCmd::Line {
-                x1: 56.0 * s,
-                y1: 21.0 * s,
-                x2: 56.0 * s,
-                y2: 45.0 * s,
-                width: 1.8 * s,
-                color: [0.24, 0.68, 1.0, 0.92 * alpha],
-            });
+        if caret_on {
+            push_spot_caret(
+                &self.query,
+                self.caret,
+                s,
+                alpha,
+                SPOT_W_DIP - 82.0,
+                overlay,
+                &mut cmds,
+            );
         }
         cmds.push(OverlayDrawCmd::Text {
             text: disp,

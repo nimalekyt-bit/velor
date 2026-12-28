@@ -7,6 +7,127 @@ use crate::macos_icons::{
 use crate::spotlight_catalog::{EntryTarget, SpotEntry};
 
 #[must_use]
+pub fn spot_byte_idx(s: &str, char_idx: usize) -> usize {
+    s.char_indices().nth(char_idx).map_or(s.len(), |(i, _)| i)
+}
+
+pub fn spot_insert_str(query: &mut String, caret: &mut usize, text: &str) {
+    let b = spot_byte_idx(query, *caret);
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let added = clean.chars().count();
+    query.insert_str(b, &clean);
+    *caret += added;
+}
+
+pub fn spot_backspace(query: &mut String, caret: &mut usize) -> bool {
+    if *caret == 0 {
+        return false;
+    }
+    let start = spot_byte_idx(query, *caret - 1);
+    let end = spot_byte_idx(query, *caret);
+    query.replace_range(start..end, "");
+    *caret -= 1;
+    true
+}
+
+pub fn spot_delete(query: &mut String, caret: usize) -> bool {
+    if caret >= query.chars().count() {
+        return false;
+    }
+    let start = spot_byte_idx(query, caret);
+    let end = spot_byte_idx(query, caret + 1);
+    query.replace_range(start..end, "");
+    true
+}
+
+pub enum SpotKeyOutcome {
+    None,
+    QueryChanged,
+    Activate,
+}
+
+pub fn apply_spot_keydown(
+    vk: u16,
+    query: &mut String,
+    caret: &mut usize,
+    selected: &mut usize,
+    visible_count: usize,
+) -> SpotKeyOutcome {
+    let len = query.chars().count();
+    match vk {
+        0x08 if spot_backspace(query, caret) => SpotKeyOutcome::QueryChanged,
+        0x2E if spot_delete(query, *caret) => SpotKeyOutcome::QueryChanged,
+        0x25 => {
+            *caret = caret.saturating_sub(1);
+            SpotKeyOutcome::None
+        }
+        0x27 => {
+            *caret = (*caret + 1).min(len);
+            SpotKeyOutcome::None
+        }
+        0x24 => {
+            *caret = 0;
+            SpotKeyOutcome::None
+        }
+        0x23 => {
+            *caret = len;
+            SpotKeyOutcome::None
+        }
+        0x8056 => {
+            if let Some(clip) = win_platform::clipboard::read_text() {
+                spot_insert_str(query, caret, &clip);
+                return SpotKeyOutcome::QueryChanged;
+            }
+            SpotKeyOutcome::None
+        }
+        0x8041 => {
+            query.clear();
+            *caret = 0;
+            SpotKeyOutcome::QueryChanged
+        }
+        0x26 => {
+            *selected = selected.saturating_sub(1);
+            SpotKeyOutcome::None
+        }
+        0x28 | 0x09 if visible_count > 0 => {
+            *selected = (*selected + 1).min(visible_count - 1);
+            SpotKeyOutcome::None
+        }
+        0x0D => SpotKeyOutcome::Activate,
+        _ => SpotKeyOutcome::None,
+    }
+}
+
+pub fn push_spot_caret(
+    query: &str,
+    caret: usize,
+    s: f32,
+    alpha: f32,
+    max_w_dip: f32,
+    overlay: &render_engine::D2DOverlayRenderer,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let prefix_end = spot_byte_idx(query, caret);
+    let caret_off = if query.is_empty() || caret == 0 {
+        0.0
+    } else {
+        overlay
+            .measure_text_width(&query[..prefix_end], 20.0 * s, false)
+            .unwrap_or(caret as f32 * 10.2 * s)
+            .min(max_w_dip * s)
+    };
+    let cx = 57.5 * s + caret_off;
+    cmds.push(OverlayDrawCmd::Line {
+        x1: cx,
+        y1: 21.0 * s,
+        x2: cx,
+        y2: 45.0 * s,
+        width: 2.0 * s,
+        color: [0.24, 0.68, 1.0, 0.94 * alpha],
+    });
+}
+
+#[must_use]
 pub fn clean_path_subtitle(path: &str, fallback: &str) -> String {
     let p = std::path::Path::new(path);
     let stem = p

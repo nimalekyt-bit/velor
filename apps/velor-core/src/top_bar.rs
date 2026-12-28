@@ -158,40 +158,16 @@ impl TopBarController {
     }
 
     fn compute_zones(&mut self) {
-        let w_dip = self.bounds.width() as f32 / self.scale;
-        let mut lx = 44.0
-            + (self.active_app.chars().take(18).count() as f32 * 7.6 + 18.0).clamp(64.0, 155.0);
-        let fw = (self.file_label.chars().count() as f32 * 7.6 + 18.0).max(46.0);
-        let vw = (self.view_label.chars().count() as f32 * 7.6 + 18.0).max(44.0);
-        let ww = (self.win_label.chars().count() as f32 * 7.6 + 18.0).max(48.0);
-        let mut zones = vec![(TopZone::System, 6.0, 38.0)];
-        zones.push((TopZone::File, lx, lx + fw));
-        lx += fw + 2.0;
-        zones.push((TopZone::View, lx, lx + vw));
-        lx += vw + 2.0;
-        zones.push((TopZone::Windows, lx, lx + ww));
-
-        let mut rx = w_dip - 8.0;
-        let clock_w = (self.clock_text.chars().count() as f32 * 7.1 + 14.0).clamp(96.0, 168.0);
-        zones.push((TopZone::Clock, rx - clock_w, rx));
-        rx -= clock_w + 4.0;
-        if self.battery_pct.is_some() {
-            zones.push((TopZone::Battery, rx - 58.0, rx));
-            rx -= 60.0;
-        }
-        zones.push((TopZone::ControlCenter, rx - 26.0, rx));
-        rx -= 28.0;
-        zones.push((TopZone::Network, rx - 26.0, rx));
-        rx -= 28.0;
-        zones.push((TopZone::Volume, rx - 26.0, rx));
-        rx -= 28.0;
-        zones.push((TopZone::Keyboard, rx - 30.0, rx));
-        rx -= 32.0;
-        zones.push((TopZone::Search, rx - 26.0, rx));
-        rx -= 28.0;
-        let tray_w = if self.tray_count > 0 { 36.0 } else { 24.0 };
-        zones.push((TopZone::Tray, rx - tray_w, rx));
-        self.zones = zones;
+        self.zones = crate::glass_panel::compute_top_bar_zones(
+            self.bounds.width() as f32 / self.scale,
+            &self.active_app,
+            &self.file_label,
+            &self.view_label,
+            &self.win_label,
+            &self.clock_text,
+            self.battery_pct.is_some(),
+            self.tray_count,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -318,10 +294,16 @@ impl TopBarController {
             } => {
                 actions.push(TopBarAction::OpenDockMenu(screen_x, screen_y + 4));
             }
-            HostWindowEvent::MouseWheel { delta, .. } => {
-                let step = if delta >= 0 { 0.04 } else { -0.04 };
-                self.audio = adjust_master_volume(step);
-                self.needs_redraw = true;
+            HostWindowEvent::MouseWheel { x, delta, .. } => {
+                let lx = x as f32 / self.scale;
+                let on_audio = self.zones.iter().any(|(z, x1, x2)| {
+                    matches!(z, TopZone::Volume | TopZone::ControlCenter) && lx >= *x1 && lx <= *x2
+                });
+                if on_audio {
+                    let step = if delta >= 0 { 0.04 } else { -0.04 };
+                    self.audio = adjust_master_volume(step);
+                    self.needs_redraw = true;
+                }
             }
             _ => {}
         }

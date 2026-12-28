@@ -52,9 +52,18 @@ pub struct UiSurfaces {
     pub volume_osd: VolumeOsdPopup,
     pub popup_dismiss: crate::popup_dismiss::PopupDismissGuard,
     pub theme_morph: ThemeMorpher,
+    pub live_bg: crate::live_wallpaper::LiveWallpaperController,
+    pub audio_meter: tray_widgets::audio_meter::AudioPeakMeter,
     pub tray_bridge: SystemTrayBridge,
     pub work_area: WorkAreaReservation,
-    pub prev_work_sig: Option<(LayoutMode, TaskbarMode, bool, bool)>,
+    pub prev_work_sig: Option<(
+        LayoutMode,
+        TaskbarMode,
+        bool,
+        bool,
+        bool,
+        core_types::DockPosition,
+    )>,
     pub watchdog_spawned: bool,
 }
 
@@ -71,6 +80,7 @@ impl UiSurfaces {
     }
 
     pub fn drop_all_gpu_surfaces(&mut self) {
+        self.live_bg.clear();
         self.top_bar = None;
         self.multi_mon.clear_bars();
         self.previews.clear();
@@ -104,6 +114,8 @@ impl UiSurfaces {
             volume_osd: VolumeOsdPopup::new(),
             popup_dismiss: crate::popup_dismiss::PopupDismissGuard::new(),
             theme_morph: ThemeMorpher::new(),
+            live_bg: crate::live_wallpaper::LiveWallpaperController::new(),
+            audio_meter: tray_widgets::audio_meter::AudioPeakMeter::start(!smoke_test),
             tray_bridge: SystemTrayBridge::start(!smoke_test),
             work_area: WorkAreaReservation::default(),
             prev_work_sig: None,
@@ -145,29 +157,9 @@ pub fn init_render_context(
 }
 
 pub use crate::autostart::{
-    ensure_watchdog_spawned, log_startup_info, shutdown_surfaces_and_restore,
+    clamp_all_active_monitors, ensure_watchdog_spawned, log_startup_info,
+    shutdown_surfaces_and_restore, sync_work_area,
 };
-
-pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut UiSurfaces) {
-    if smoke_test || guard.game_guard_paused {
-        return;
-    }
-    let top_bar_enabled = guard.config.layout == LayoutMode::DualBar && !guard.hidden_by_user;
-    let replace = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
-    if surfaces.work_area.sync_monitors(
-        top_bar_enabled,
-        guard.config.display.multi_monitor_bars,
-        replace,
-    ) {
-        clamp_all_active_monitors(&surfaces.work_area);
-    }
-}
-
-pub fn clamp_all_active_monitors(work_area: &WorkAreaReservation) {
-    for &(work, mon_bounds) in work_area.active_regions() {
-        win_platform::window_tracker::clamp_windows_to_work_area(work, mon_bounds);
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 pub fn step_secondary_surfaces(
@@ -190,6 +182,17 @@ pub fn step_secondary_surfaces(
         surfaces.top_bar = None;
     }
 
+    guard.audio_peak = surfaces.audio_meter.peak();
+    surfaces.live_bg.tick(
+        smoke_test,
+        dt,
+        time_sec,
+        &guard.monitors,
+        guard,
+        theme,
+        guard.audio_peak,
+        rctx,
+    );
     if guard.backdrop_refresh_requested {
         guard.backdrop_refresh_requested = false;
         if !rctx.use_capture {

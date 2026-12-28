@@ -13,8 +13,7 @@ use render_engine::{
 use win_platform::icons::extract_app_icon_styled;
 
 use crate::glow_style::{
-    ResolvedIconGlow, build_app_indicator, build_dock_dividers, icon_hide_wave_offset,
-    resolve_icon_glow,
+    ResolvedIconGlow, build_dock_dividers, icon_hide_wave_offset, resolve_icon_glow,
 };
 use crate::state::VelorAppState;
 
@@ -63,6 +62,7 @@ pub fn main_dock_island(frame: &LayoutFrame, layout: LayoutMode) -> DipRect {
         .unwrap_or(frame.surface_bounds)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn render_single_frame(
     mon: &MonitorInfo,
     cur_frame: &LayoutFrame,
@@ -145,24 +145,29 @@ pub fn render_single_frame(
             mon.bounds.top + (cur_frame.surface_bounds.y * scale) as i32 + pos[1] as i32,
         )
     });
-    crate::dock_drop_ui::sync_tooltip_target(guard, &hovered_tip, scale);
-    draw_frame_overlays(cur_frame, theme, scale, dim_alpha, &draw_icons, guard, rctx);
-    crate::wireframe_ui::draw_wireframe_overlay(cur_frame, scale, guard, rctx);
-    if matches!(rctx.dcomp.present_checked(), PresentOutcome::DeviceLost(_)) {
-        guard.gpu_recovery_needed = true;
-    }
-    guard.update_perf_metrics(dt, render_start);
+    crate::dock_drop_ui::sync_tooltip_target(guard, &hovered_tip, scale, rctx.overlay.as_ref());
+    present_with_overlays(
+        (cur_frame, theme, scale, dim_alpha, time_sec, dt),
+        slide,
+        &draw_icons,
+        render_start,
+        guard,
+        rctx,
+    );
 }
 
-fn draw_frame_overlays(
-    cur_frame: &LayoutFrame,
-    theme: &ThemeConfig,
-    scale: f32,
-    dim_alpha: f32,
+fn present_with_overlays(
+    p: (&LayoutFrame, &ThemeConfig, f32, f32, f32, f32),
+    slide: [f32; 2],
     draw_icons: &[PreparedIconDraw],
-    guard: &VelorAppState,
-    rctx: &RenderContext,
+    render_start: std::time::Instant,
+    guard: &mut VelorAppState,
+    rctx: &mut RenderContext,
 ) {
+    let (cur_frame, theme, scale, dim_alpha, time_sec, dt) = p;
+    crate::dock_fx::draw_dock_fx_overlays(
+        cur_frame, theme, scale, dim_alpha, time_sec, slide, guard, rctx,
+    );
     let badges: Vec<(f32, f32, u32)> = draw_icons
         .iter()
         .filter(|d| d.badge_count > 0)
@@ -173,6 +178,11 @@ fn draw_frame_overlays(
         crate::dock_drop_ui::draw_dock_tooltip(theme, scale, guard, rctx);
     }
     crate::dock_drop_ui::draw_external_drop_overlay(cur_frame, theme, scale, guard, rctx);
+    crate::wireframe_ui::draw_wireframe_overlay(cur_frame, scale, guard, rctx);
+    if matches!(rctx.dcomp.present_checked(), PresentOutcome::DeviceLost(_)) {
+        guard.gpu_recovery_needed = true;
+    }
+    guard.update_perf_metrics(dt, render_start);
 }
 
 struct PreparedIconDraw {
@@ -271,17 +281,17 @@ fn push_item_draw_and_ind(
     app: &core_types::AppItem,
     cur_frame: &LayoutFrame,
     island: DipRect,
-    theme: &ThemeConfig,
+    _theme: &ThemeConfig,
     scale: f32,
     slide: [f32; 2],
     guard: &VelorAppState,
     glow: ResolvedIconGlow,
     draw_icons: &mut Vec<PreparedIconDraw>,
-    indicators: &mut Vec<IndicatorDrawItem>,
+    _indicators: &mut Vec<IndicatorDrawItem>,
     hovered_tip: &mut TooltipAnchor,
 ) {
     let (sb, base) = (cur_frame.surface_bounds, cur_frame.effective_icon_size);
-    let (x_dip, y_dip, sz_dip, smooth_axis) =
+    let (x_dip, y_dip, sz_dip, _smooth_axis) =
         compute_icon_geometry(idx, item.rect, item.scale, base, island, guard);
     let wave = icon_hide_wave_offset(
         guard.hide_spring.value,
@@ -333,25 +343,6 @@ fn push_item_draw_and_ind(
             DockPosition::Right => [px, py + sz_px * 0.5],
         };
         *hovered_tip = Some((app.title.clone(), anchor));
-    }
-    if app.window_count > 0 {
-        let ind_col = if glow.mode > 0.5 {
-            [glow.color1[0], glow.color1[1], glow.color1[2], 1.0]
-        } else {
-            theme.accent_color
-        };
-        let mut ind = build_app_indicator(
-            app,
-            guard.config.position,
-            island,
-            sb,
-            smooth_axis,
-            scale,
-            ind_col,
-        );
-        ind.rect_pos[0] += slide[0] + wave[0];
-        ind.rect_pos[1] += slide[1] + wave[1];
-        indicators.push(ind);
     }
 }
 

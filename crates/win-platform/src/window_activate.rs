@@ -151,3 +151,27 @@ pub fn activate_or_toggle_app(window_id: WindowId, exe_path: &str) {
         activate_or_toggle_window(entry.id);
     }
 }
+
+pub fn cycle_app_windows(exe_path: &str, forward: bool) -> bool {
+    let live = crate::window_tracker::enumerate_windows_for_exe(exe_path);
+    if live.is_empty() {
+        return false;
+    }
+    if live.len() == 1 {
+        activate_window(live[0].id);
+        return true;
+    }
+    // SAFETY: Reading foreground window handle to pick the next/previous window in the app group.
+    let fg_raw = unsafe { GetForegroundWindow().0 as isize };
+    let next_idx = if let Some(cur) = live.iter().position(|e| e.id.0 == fg_raw) {
+        if forward {
+            (cur + 1) % live.len()
+        } else {
+            (cur + live.len() - 1) % live.len()
+        }
+    } else {
+        0
+    };
+    activate_window(live[next_idx].id);
+    true
+}

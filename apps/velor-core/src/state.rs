@@ -5,7 +5,10 @@ use i18n::I18nService;
 use ipc::RuntimeStatsSnapshot;
 use physics::Spring;
 
-use crate::dock_model::{append_downloads_stack, append_recycle_bin, merge_pinned_and_running};
+use crate::dock_model::{
+    append_downloads_stack, append_recycle_bin, merge_pinned_and_running,
+    merge_pinned_and_running_stable,
+};
 
 pub struct VelorAppState {
     pub config: VelorConfig,
@@ -71,6 +74,8 @@ pub struct VelorAppState {
     pub oled_care: render_engine::oled_care::OledCareState,
     pub updater: crate::update_checker::UpdateChecker,
     pub background_luma: f32,
+    pub audio_peak: f32,
+    pub click_ripples: Vec<crate::dock_fx::ClickRipple>,
     pub flight: FlightRecorder,
     pub fps_estimate: f32,
     pub gpu_frame_ms: f32,
@@ -148,6 +153,8 @@ impl VelorAppState {
             oled_care: render_engine::oled_care::OledCareState::default(),
             updater: crate::update_checker::UpdateChecker::new(),
             background_luma: 0.25,
+            audio_peak: 0.0,
+            click_ripples: Vec::new(),
             flight: FlightRecorder::new(256),
             fps_estimate: 0.0,
             gpu_frame_ms: 0.0,
@@ -163,8 +170,15 @@ impl VelorAppState {
             filter_bounds,
             self.config.virtual_desktop_filter,
         );
+        let prev_order: Vec<String> = self
+            .apps
+            .iter()
+            .skip(self.pinned_count)
+            .filter(|a| !matches!(a.id.as_str(), "velor:stack_downloads" | "velor:recycle_bin"))
+            .map(|a| a.id.clone())
+            .collect();
         let (mut merged, pinned_count) =
-            merge_pinned_and_running(&self.config.pinned_apps, running);
+            merge_pinned_and_running_stable(&self.config.pinned_apps, running, &prev_order);
         append_downloads_stack(&mut merged, &self.downloads_title);
         append_recycle_bin(&mut merged, &self.recycle_bin_title, self.recycle_bin_full);
         if merged == self.apps && pinned_count == self.pinned_count {

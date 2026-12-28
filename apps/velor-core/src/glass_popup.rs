@@ -90,7 +90,7 @@ impl GlassPopupMenu {
         rctx: &RenderContext,
     ) -> Result<Self, String> {
         let scale = mon.scale_factor().factor();
-        let (w_dip, h_dip, rows) = measure_popup_rows(&items);
+        let (w_dip, h_dip, rows) = measure_popup_rows(&items, scale, rctx.overlay.as_ref());
         let w_px = (w_dip * scale).round() as i32;
         let h_px = (h_dip * scale).round() as i32;
         let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
@@ -373,18 +373,28 @@ impl GlassPopupMenu {
     }
 }
 
-fn measure_popup_rows(items: &[PopupItem]) -> (f32, f32, Vec<RowRect>) {
-    let max_chars = items
+fn measure_popup_rows(
+    items: &[PopupItem],
+    scale: f32,
+    overlay: Option<&render_engine::D2DOverlayRenderer>,
+) -> (f32, f32, Vec<RowRect>) {
+    let max_w = items
         .iter()
         .filter_map(|i| match i {
             PopupItem::Action {
                 label, shortcut, ..
-            } => Some(label.chars().count() + shortcut.len() + 2),
+            } => {
+                let lbl_w = overlay
+                    .and_then(|ov| ov.measure_text_width(label, 13.0 * scale, false))
+                    .map(|px| px / scale)
+                    .unwrap_or_else(|| label.chars().count() as f32 * 7.6);
+                let sc_w = if shortcut.is_empty() { 0.0 } else { 62.0 };
+                Some(lbl_w + sc_w + 52.0)
+            }
             PopupItem::Separator => None,
         })
-        .max()
-        .unwrap_or(16);
-    let w_dip = (max_chars as f32 * 7.6 + 64.0).clamp(240.0, 360.0);
+        .fold(0.0_f32, f32::max);
+    let w_dip = max_w.clamp(240.0, 380.0);
     let mut h_dip = 14.0_f32;
     let mut rows = Vec::with_capacity(items.len());
     let mut cur_y = 7.0_f32;

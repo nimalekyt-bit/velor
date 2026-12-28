@@ -49,27 +49,16 @@ impl IntelliHideController {
             mon.bounds.top + ((island.y + island.height) * s).round() as i32,
         );
 
-        let edge_pad = 10;
+        let edge_pad = (14.0 * s).round() as i32;
         let in_edge_band =
             cursor_screen_pos().is_some_and(|(cx, cy)| match guard.config.position {
-                DockPosition::Bottom => {
-                    cy >= mon.bounds.bottom - edge_pad
-                        && cx >= dock_px.0 - 48
-                        && cx <= dock_px.2 + 48
-                }
-                DockPosition::Top => {
-                    cy <= mon.bounds.top + edge_pad && cx >= dock_px.0 - 48 && cx <= dock_px.2 + 48
-                }
-                DockPosition::Left => {
-                    cx <= mon.bounds.left + edge_pad && cy >= dock_px.1 - 48 && cy <= dock_px.3 + 48
-                }
-                DockPosition::Right => {
-                    cx >= mon.bounds.right - edge_pad
-                        && cy >= dock_px.1 - 48
-                        && cy <= dock_px.3 + 48
-                }
+                DockPosition::Bottom => cy >= mon.bounds.bottom - edge_pad,
+                DockPosition::Top => cy <= mon.bounds.top + edge_pad,
+                DockPosition::Left => cx <= mon.bounds.left + edge_pad,
+                DockPosition::Right => cx >= mon.bounds.right - edge_pad,
             });
-        let hovered_dock = guard.cursor_local_dip.is_some() && !self.is_auto_hidden;
+        let hovered_dock =
+            (guard.cursor_local_dip.is_some() || guard.preview_open) && !self.is_auto_hidden;
         if in_edge_band || hovered_dock {
             self.last_reveal = now;
             let changed = self.is_auto_hidden;
@@ -82,7 +71,7 @@ impl IntelliHideController {
         if !overlapping {
             self.last_reveal = now;
             self.is_auto_hidden = false;
-        } else if now.duration_since(self.last_reveal).as_millis() >= 350 {
+        } else if now.duration_since(self.last_reveal).as_millis() >= 280 {
             self.is_auto_hidden = true;
         }
         prev != self.is_auto_hidden

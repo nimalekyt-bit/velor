@@ -7,6 +7,15 @@ pub fn merge_pinned_and_running(
     pinned_paths: &[String],
     running: Vec<AppItem>,
 ) -> (Vec<AppItem>, usize) {
+    merge_pinned_and_running_stable(pinned_paths, running, &[])
+}
+
+#[must_use]
+pub fn merge_pinned_and_running_stable(
+    pinned_paths: &[String],
+    running: Vec<AppItem>,
+    prev_running_order: &[String],
+) -> (Vec<AppItem>, usize) {
     let mut by_key: HashMap<String, AppItem> = HashMap::with_capacity(running.len());
     for item in running {
         let mut item = item;
@@ -49,6 +58,11 @@ pub fn merge_pinned_and_running(
     }
 
     let pinned_count = result.len();
+    for key in prev_running_order {
+        if let Some(item) = by_key.remove(key) {
+            result.push(item);
+        }
+    }
     let mut rest: Vec<AppItem> = by_key.into_values().collect();
     rest.sort_by(|a, b| a.id.cmp(&b.id));
     result.extend(rest);

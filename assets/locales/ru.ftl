@@ -71,6 +71,7 @@ cc-offline = Нет сети
 cc-game-guard = Game Guard
 cc-replace-taskbar = Заменить панель Windows
 cc-sound = Громкость
+cc-muted = Без звука
 
 settings-title = Настройки Velor
 settings-tab-appearance = Оформление
@@ -193,6 +194,35 @@ settings-glow-speed = Скорость анимации
 settings-glow-hue = Оттенок цвета
 settings-glow-sat = Насыщенность
 tray-hover-hint = ЛКМ — открыть • ПКМ — меню
+vibe-tahoe = Tahoe Жидкий
+vibe-cyber = Кибер-стекло
+vibe-rain = Уютный дождь
+vibe-studio = Студия Чистый
+live-bg-off = Выкл
+live-bg-mesh = Волны
+live-bg-aurora = Аврора
+live-bg-rain = Дождь
+live-bg-stars = Космос
+live-bg-audio = Реакция живого фона на музыку
+ind-pill = Пилюля
+ind-dot = Точка
+ind-line = Линия
+ind-ring = Кольцо
+ind-glow = Свечение
+settings-audio-dock = Аудио-волна на кромке дока
+settings-click-ripple = Жидкая капля (Ripple) при клике
+vibes-heading = Вайбы в 1 клик
+vibes-desc = Одновременно меняет тему, живые обои, физику, индикаторы и свечение
+themes-heading = Темы оформления
+live-bg-heading = Живые GPU-обои (все мониторы)
+live-bg-desc = Шейдерные сцены с реакцией на курсор и музыку — 0% GPU в играх
+ind-heading = Стиль индикатора окон
+ind-desc = Как подсвечиваются активные, открытые и свёрнутые приложения в доке
+click-fx-heading = Эффект клика по иконке
+click-fx-desc = Анимация отклика в точке нажатия в доке
+click-fx-ripple = Капля
+click-fx-pulse = Вспышка
+click-fx-spark = Искры
 
 
 

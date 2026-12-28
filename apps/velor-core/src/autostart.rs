@@ -34,7 +34,7 @@ pub fn log_startup_info(
             "keep-windows-taskbar"
         };
         println!(
-            "Velor active | {}x{} @ {}Hz (DPI {}) | theme: {} | {} | Esc: exit",
+            "Velor active | {}x{} @ {}Hz (DPI {}) | theme: {} | {}",
             mon.bounds.width(),
             mon.bounds.height(),
             mon.refresh_hz,
@@ -65,6 +65,35 @@ pub fn shutdown_surfaces_and_restore(
     if should_restore {
         let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
         win_platform::appbar::restore_default_work_area();
+    }
+}
+
+pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut UiSurfaces) {
+    if smoke_test || guard.game_guard_paused {
+        return;
+    }
+    let top_bar_enabled =
+        guard.config.layout == core_types::LayoutMode::DualBar && !guard.hidden_by_user;
+    let replace = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
+    let dock_reserve = if replace && !guard.config.smart_autohide && !guard.hidden_by_user {
+        let thickness = guard.config.icon_size_dip + 24.0 + 18.0;
+        Some((guard.config.position, thickness))
+    } else {
+        None
+    };
+    if surfaces.work_area.sync_monitors(
+        top_bar_enabled,
+        guard.config.display.multi_monitor_bars,
+        replace,
+        dock_reserve,
+    ) {
+        clamp_all_active_monitors(&surfaces.work_area);
+    }
+}
+
+pub fn clamp_all_active_monitors(work_area: &win_platform::appbar::WorkAreaReservation) {
+    for &(work, mon_bounds) in work_area.active_regions() {
+        win_platform::window_tracker::clamp_windows_to_work_area(work, mon_bounds);
     }
 }
 

@@ -1,14 +1,23 @@
 use config::ThemeConfig;
-use config::schema::{AnimationPreset, GlowColorMode, GlowEffect};
+use config::schema::{
+    AnimationPreset, ClickFxStyle, GlowColorMode, GlowEffect, IndicatorStyle, LiveWallpaperMode,
+};
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 pub const CONTENT_X: f32 = 224.0;
-pub const CONTENT_W: f32 = 528.0;
+pub const CONTENT_W: f32 = 606.0;
 
 #[derive(Debug, Clone)]
 pub enum ControlAction {
     SelectTheme(String),
+    ApplyVibe(String),
     SelectWallpaper(String),
+    SetLiveWallpaper(LiveWallpaperMode),
+    ToggleLiveWallpaperAudio,
+    SetIndicatorStyle(IndicatorStyle),
+    SetClickFxStyle(ClickFxStyle),
+    ToggleAudioReactiveDock,
+    ToggleClickRipple,
     PickCustomWallpaper,
     RestoreOriginalWallpaper,
     SliderIconSize,
@@ -70,6 +79,21 @@ pub struct ThemePalette<'a> {
 }
 
 #[must_use]
+pub const fn is_slider_action(action: &ControlAction) -> bool {
+    matches!(
+        action,
+        ControlAction::SliderIconSize
+            | ControlAction::SliderMag
+            | ControlAction::SliderSpacing
+            | ControlAction::SliderGlowIntensity
+            | ControlAction::SliderGlowHue
+            | ControlAction::SliderGlowSat
+            | ControlAction::SliderGlowRadius
+            | ControlAction::SliderGlowSpeed
+    )
+}
+
+#[must_use]
 pub const fn action_toggle_id(action: &ControlAction) -> Option<u8> {
     match action {
         ControlAction::ToggleGlowIdleFlow => Some(1),
@@ -86,8 +110,36 @@ pub const fn action_toggle_id(action: &ControlAction) -> Option<u8> {
         ControlAction::TogglePerfHud => Some(12),
         ControlAction::ToggleVirtualDesktopFilter => Some(13),
         ControlAction::ToggleAutoDayNight => Some(14),
+        ControlAction::ToggleLiveWallpaperAudio => Some(15),
+        ControlAction::ToggleAudioReactiveDock => Some(16),
+        ControlAction::ToggleClickRipple => Some(17),
         _ => None,
     }
+}
+
+pub fn collect_toggle_targets(guard: &crate::state::VelorAppState) -> [(u8, bool); 17] {
+    [
+        (1, guard.config.glow_idle_flow),
+        (
+            2,
+            guard.config.taskbar_mode == core_types::TaskbarMode::ReplaceWindows,
+        ),
+        (3, guard.config.smart_autohide),
+        (4, guard.config.window_previews_enabled),
+        (5, guard.config.top_bar_transparent),
+        (6, guard.config.screenshot_friendly),
+        (7, guard.config.uniform_macos_icons),
+        (8, guard.config.game_guard.enabled),
+        (9, guard.config.display.oled_care_enabled),
+        (10, guard.config.display.multi_monitor_bars),
+        (11, guard.config.display.show_windows_all_monitors),
+        (12, guard.config.perf_hud_enabled),
+        (13, guard.config.virtual_desktop_filter),
+        (14, guard.config.auto_profiles.day_night_enabled),
+        (15, guard.config.live_wallpaper_audio),
+        (16, guard.config.audio_reactive_dock),
+        (17, guard.config.click_ripple_enabled),
+    ]
 }
 
 pub fn push_heading(text: String, _y: f32, p: ThemePalette<'_>, cmds: &mut Vec<OverlayDrawCmd>) {

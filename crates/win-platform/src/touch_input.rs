@@ -51,3 +51,30 @@ pub fn decode_pointer_msg(hwnd: HWND, msg: u32, wparam: WPARAM) -> Option<Pointe
         _ => None,
     }
 }
+
+#[must_use]
+pub fn decode_nav_keydown(vk: u16) -> Option<u16> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RETURN,
+        VK_RIGHT, VK_TAB, VK_UP,
+    };
+    // SAFETY: Reading synchronous modifier key state during WM_KEYDOWN handling.
+    let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+    if ctrl && (vk == 0x56 || vk == 0x41) {
+        return Some(vk | 0x8000);
+    }
+    matches!(
+        vk,
+        x if x == VK_BACK.0
+            || x == VK_DELETE.0
+            || x == VK_RETURN.0
+            || x == VK_UP.0
+            || x == VK_DOWN.0
+            || x == VK_LEFT.0
+            || x == VK_RIGHT.0
+            || x == VK_HOME.0
+            || x == VK_END.0
+            || x == VK_TAB.0
+    )
+    .then_some(vk)
+}

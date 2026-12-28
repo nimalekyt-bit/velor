@@ -42,9 +42,67 @@ pub fn activate_dock_slot(state: &mut VelorAppState, slot_1based: usize) -> bool
     false
 }
 
+#[must_use]
+pub fn hit_test_dock_visual(
+    state: &VelorAppState,
+    frame: &LayoutFrame,
+    x_dip: f32,
+    y_dip: f32,
+) -> Option<usize> {
+    let pos = state.config.position;
+    let horizontal = matches!(pos, DockPosition::Bottom | DockPosition::Top);
+    let island = main_dock_island(frame, state.config.layout);
+    let base = frame.effective_icon_size;
+    let mut best: Option<(usize, f32)> = None;
+    for (idx, item) in frame.items.iter().enumerate() {
+        let sc = state
+            .icon_scales
+            .get(idx)
+            .map_or(item.scale, |s| s.value)
+            .max(0.5);
+        let default_axis = if horizontal {
+            item.rect.x + item.rect.width * 0.5
+        } else {
+            item.rect.y + item.rect.height * 0.5
+        };
+        let axis = state
+            .icon_x_offsets
+            .get(idx)
+            .map_or(default_axis, |s| s.value);
+        let half = (base * sc + state.config.icon_spacing_dip * 0.5) * 0.5;
+        let dist = if horizontal {
+            (x_dip - axis).abs()
+        } else {
+            (y_dip - axis).abs()
+        };
+        let in_perp = match pos {
+            DockPosition::Bottom => {
+                y_dip >= island.y - base * (sc - 1.0).max(0.0) * 1.4 - 18.0
+                    && y_dip <= frame.surface_bounds.y + frame.surface_bounds.height
+            }
+            DockPosition::Top => {
+                y_dip >= frame.surface_bounds.y
+                    && y_dip <= island.y + island.height + base * (sc - 1.0).max(0.0) * 1.4 + 18.0
+            }
+            DockPosition::Left => {
+                x_dip >= frame.surface_bounds.x
+                    && x_dip <= island.x + island.width + base * (sc - 1.0).max(0.0) * 1.4 + 18.0
+            }
+            DockPosition::Right => {
+                x_dip >= island.x - base * (sc - 1.0).max(0.0) * 1.4 - 18.0
+                    && x_dip <= frame.surface_bounds.x + frame.surface_bounds.width
+            }
+        };
+        if in_perp && dist <= half && best.is_none_or(|(_, bd)| dist < bd) {
+            best = Some((idx, dist));
+        }
+    }
+    best.map(|(i, _)| i)
+        .or_else(|| hit_test_items(&frame.items, Point::new(x_dip, y_dip)))
+}
+
 pub fn handle_left_down(state: &mut VelorAppState, frame: &LayoutFrame, x_dip: f32, y_dip: f32) {
-    let cursor = Point::new(x_dip, y_dip);
-    state.pressed_index = hit_test_items(&frame.items, cursor);
+    state.pressed_index = hit_test_dock_visual(state, frame, x_dip, y_dip);
     state.drag_origin_dip = state.pressed_index.map(|_| (x_dip, y_dip));
     state.drag_poof_alpha = 1.0;
 }
@@ -134,6 +192,7 @@ pub fn handle_drag_move(
     true
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn handle_left_click(
     state: &mut VelorAppState,
     host: &HostWindow,
@@ -161,10 +220,46 @@ pub fn handle_left_click(
         return;
     }
 
-    let cursor = Point::new(x_dip, y_dip);
-    if let Some(idx) = hit_test_items(&frame.items, cursor)
+    if let Some(idx) = hit_test_dock_visual(state, frame, x_dip, y_dip)
         && let Some(app) = state.apps.get(idx).cloned()
     {
+        let island = main_dock_island(frame, state.config.layout);
+        let horiz = matches!(
+            state.config.position,
+            DockPosition::Bottom | DockPosition::Top
+        );
+        let (rcx, rcy) = if let Some(item) = frame.items.get(idx) {
+            let base = frame.effective_icon_size;
+            let sc = state.icon_scales.get(idx).map_or(item.scale, |s| s.value);
+            let sz = base * sc;
+            let lift = (sc - 1.0).max(0.0) * base * 0.35 + (sz - base) * 0.5;
+            let axis = state.icon_x_offsets.get(idx).map_or(
+                if horiz {
+                    item.rect.x + item.rect.width * 0.5
+                } else {
+                    item.rect.y + item.rect.height * 0.5
+                },
+                |s| s.value,
+            );
+            match state.config.position {
+                DockPosition::Bottom => (axis, island.y + 10.0 + base * 0.5 - lift),
+                DockPosition::Top => (axis, island.y + 10.0 + base * 0.5 + lift),
+                DockPosition::Left => (island.x + 10.0 + base * 0.5 + lift, axis),
+                DockPosition::Right => (island.x + 10.0 + base * 0.5 - lift, axis),
+            }
+        } else {
+            (x_dip, y_dip)
+        };
+        let ripple_color = if state.config.glow_color_mode == config::schema::GlowColorMode::Custom
+        {
+            state.config.glow_custom_color
+        } else {
+            let ac = config::ThemeConfig::builtin(&state.config.active_theme)
+                .unwrap_or_default()
+                .accent_color;
+            [ac[0], ac[1], ac[2]]
+        };
+        crate::dock_fx::spawn_click_ripple(state, rcx, rcy, ripple_color);
         if app.id == "velor:recycle_bin" {
             win_platform::recycle_bin::open_recycle_bin();
             state.trigger_launch_bounce(idx);
@@ -194,8 +289,7 @@ pub fn handle_left_click(
 }
 
 pub fn handle_middle_click(state: &mut VelorAppState, frame: &LayoutFrame, x_dip: f32, y_dip: f32) {
-    let cursor = Point::new(x_dip, y_dip);
-    if let Some(idx) = hit_test_items(&frame.items, cursor)
+    if let Some(idx) = hit_test_dock_visual(state, frame, x_dip, y_dip)
         && let Some(app) = state.apps.get(idx).cloned()
         && win_platform::window_tracker::launch_app(&app.exe_path)
     {

@@ -267,7 +267,7 @@ fn run_event_loop(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn step_frame_and_surfaces(
     args: &CliArgs,
     paths: &VelorPaths,
@@ -346,7 +346,12 @@ fn step_frame_and_surfaces(
     let paused_frozen =
         crate::device_recovery::sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
-    let active = spring_active || icon_spring_active || overlay_anim || theme_morphing;
+    let fx_active = crate::dock_fx::step_click_ripples(guard, dt)
+        || (guard.config.audio_reactive_dock && guard.audio_peak > 0.015);
+    if fx_active {
+        rctx.scheduler.request_redraw();
+    }
+    let active = spring_active || icon_spring_active || overlay_anim || theme_morphing || fx_active;
     tick_render_or_sleep(
         args.smoke_test,
         paused_frozen,
@@ -447,6 +452,8 @@ fn poll_runtime_signals(
         guard.config.taskbar_mode,
         guard.hidden_by_user,
         guard.config.display.multi_monitor_bars,
+        guard.config.smart_autohide,
+        guard.config.position,
     );
     let mode_changed = surfaces.prev_work_sig != Some(work_sig);
     if mode_changed {

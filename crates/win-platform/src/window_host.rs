@@ -8,8 +8,8 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetActiveWindow,
-    SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_BACK,
-    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F11, VK_F12, VK_RETURN, VK_SPACE, VK_TAB, VK_UP,
+    SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_ESCAPE,
+    VK_F11, VK_F12, VK_SPACE,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -417,7 +417,12 @@ unsafe fn dispatch_wnd_msg(
             return Some(LRESULT(0));
         }
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
-            let _ = tx.send(HostWindowEvent::Closed);
+            let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+            if (ex & WS_EX_NOACTIVATE.0) == 0 {
+                let _ = tx.send(HostWindowEvent::Closed);
+            } else {
+                let _ = tx.send(HostWindowEvent::KeyDown(VK_ESCAPE.0));
+            }
         }
         WM_DPICHANGED => {
             let _ = tx.send(HostWindowEvent::DpiChanged((wparam.0 & 0xFFFF) as u32));
@@ -487,17 +492,8 @@ fn dispatch_key_or_sys_msg(msg: u32, wparam: WPARAM, tx: &Sender<HostWindowEvent
             }
         }
         WM_KEYDOWN => {
-            let vk = wparam.0 as u16;
-            if matches!(
-                vk,
-                x if x == VK_BACK.0
-                    || x == VK_DELETE.0
-                    || x == VK_RETURN.0
-                    || x == VK_UP.0
-                    || x == VK_DOWN.0
-                    || x == VK_TAB.0
-            ) {
-                let _ = tx.send(HostWindowEvent::KeyDown(vk));
+            if let Some(code) = crate::touch_input::decode_nav_keydown(wparam.0 as u16) {
+                let _ = tx.send(HostWindowEvent::KeyDown(code));
             }
         }
         WM_HOTKEY => {

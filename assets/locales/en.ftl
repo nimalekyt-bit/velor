@@ -70,6 +70,7 @@ cc-offline = Offline
 cc-game-guard = Game Guard
 cc-replace-taskbar = Replace Taskbar
 cc-sound = Volume
+cc-muted = Muted
 
 settings-title = Velor Settings
 settings-tab-appearance = Appearance
@@ -192,6 +193,35 @@ settings-glow-speed = Flow speed
 settings-glow-hue = Color hue
 settings-glow-sat = Vividness
 tray-hover-hint = Click to open • Right-click for menu
+vibe-tahoe = Tahoe Liquid
+vibe-cyber = Cyber Glass
+vibe-rain = Cozy Rain
+vibe-studio = Studio Pure
+live-bg-off = Off
+live-bg-mesh = Liquid
+live-bg-aurora = Aurora
+live-bg-rain = Rain
+live-bg-stars = Stars
+live-bg-audio = Live wallpaper reacts to music
+ind-pill = Pill
+ind-dot = Dot
+ind-line = Line
+ind-ring = Ring
+ind-glow = Glow
+settings-audio-dock = Audio horizon wave on dock edge
+settings-click-ripple = Liquid ripple on dock click
+vibes-heading = One-Click Vibes
+vibes-desc = Instantly coordinates theme, live wallpaper, physics, indicators & glow
+themes-heading = Themes
+live-bg-heading = Live GPU Wallpapers (All Monitors)
+live-bg-desc = Shader scenes reacting to cursor & music — auto-paused in games
+ind-heading = Window Indicator Style
+ind-desc = How active, open, multi-window and minimized apps are shown in the dock
+click-fx-heading = Dock Click Effect
+click-fx-desc = Visual feedback animation triggered wherever you click an icon
+click-fx-ripple = Ripple
+click-fx-pulse = Pulse
+click-fx-spark = Sparks
 
 
 

@@ -1,0 +1,353 @@
+use config::ThemeConfig;
+use config::schema::LiveWallpaperMode;
+use core_types::{MonitorInfo, PhysicalRect};
+use render_engine::DCompSurface;
+use render_engine::materials::live_wallpaper::{LiveWallpaperRenderer, LiveWallpaperUniforms};
+use std::path::PathBuf;
+use std::time::Instant;
+use win_platform::live_desktop::{LiveDesktopHost, desktop_interaction_state};
+use win_platform::window_tracker::cursor_screen_pos;
+
+use crate::frame_render::RenderContext;
+use crate::state::VelorAppState;
+
+struct MonitorWallpaperSurface {
+    monitor_id: u64,
+    bounds: PhysicalRect,
+    _host: LiveDesktopHost,
+    dcomp: DCompSurface,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct RipplePulse {
+    u: f32,
+    v: f32,
+    age: f32,
+    active: bool,
+}
+
+pub struct LiveWallpaperController {
+    surfaces: Vec<MonitorWallpaperSurface>,
+    renderer: Option<LiveWallpaperRenderer>,
+    virtual_bounds: PhysicalRect,
+    smooth_uv: [f32; 2],
+    smooth_vel: [f32; 2],
+    cursor_init: bool,
+    ripples: [RipplePulse; 4],
+    next_ripple: usize,
+    prev_lbtn: bool,
+    drag_origin: Option<[f32; 2]>,
+    drag_rect: [f32; 4],
+    drag_active: f32,
+    last_frame: Instant,
+}
+
+impl LiveWallpaperController {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            surfaces: Vec::new(),
+            renderer: None,
+            virtual_bounds: PhysicalRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+            smooth_uv: [0.5, 0.5],
+            smooth_vel: [0.0, 0.0],
+            cursor_init: false,
+            ripples: [RipplePulse::default(); 4],
+            next_ripple: 0,
+            prev_lbtn: false,
+            drag_origin: None,
+            drag_rect: [0.0; 4],
+            drag_active: 0.0,
+            last_frame: Instant::now(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.surfaces.clear();
+        self.renderer = None;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick(
+        &mut self,
+        smoke_test: bool,
+        dt: f32,
+        time_sec: f32,
+        monitors: &[MonitorInfo],
+        guard: &VelorAppState,
+        theme: &ThemeConfig,
+        audio_peak: f32,
+        rctx: &RenderContext,
+    ) {
+        let mode = guard.config.live_wallpaper_mode;
+        let active = !smoke_test
+            && mode != LiveWallpaperMode::Off
+            && !guard.game_guard_paused
+            && !guard.session_locked
+            && !monitors.is_empty();
+        if !active {
+            if !self.surfaces.is_empty() || self.renderer.is_some() {
+                self.clear();
+            }
+            return;
+        }
+        if !self.topology_matches(monitors) || self.renderer.is_none() {
+            self.rebuild(monitors, rctx);
+        }
+        let dt_clamped = dt.clamp(0.001, 0.05);
+        self.update_interaction(dt_clamped);
+        let interacting = self.drag_active > 0.02
+            || self.ripples.iter().any(|r| r.active)
+            || self.smooth_vel[0].abs() + self.smooth_vel[1].abs() > 0.015;
+        let min_interval_ms = if interacting { 14 } else { 26 };
+        if self.last_frame.elapsed().as_millis() < min_interval_ms {
+            return;
+        }
+        self.last_frame = Instant::now();
+        self.render_all(mode, time_sec, audio_peak, guard, theme, rctx);
+    }
+
+    fn topology_matches(&self, monitors: &[MonitorInfo]) -> bool {
+        self.surfaces.len() == monitors.len()
+            && self
+                .surfaces
+                .iter()
+                .zip(monitors.iter())
+                .all(|(s, m)| s.monitor_id == m.id.0 && s.bounds == m.bounds)
+    }
+
+    fn update_interaction(&mut self, dt: f32) {
+        let vb = self.virtual_bounds;
+        let vw = vb.width().max(1) as f32;
+        let vh = vb.height().max(1) as f32;
+        let raw_uv = cursor_screen_pos().map(|(cx, cy)| {
+            [
+                ((cx - vb.left) as f32 / vw).clamp(0.0, 1.0),
+                ((cy - vb.top) as f32 / vh).clamp(0.0, 1.0),
+            ]
+        });
+        if let Some(target) = raw_uv {
+            if !self.cursor_init {
+                self.smooth_uv = target;
+                self.cursor_init = true;
+            }
+            // Critically damped continuous tracking across ALL monitors (zero jump crossing bezel!).
+            let prev = self.smooth_uv;
+            let k = 1.0 - (-dt * 11.0).exp();
+            self.smooth_uv[0] += (target[0] - prev[0]) * k;
+            self.smooth_uv[1] += (target[1] - prev[1]) * k;
+            let inst_vx = (self.smooth_uv[0] - prev[0]) / dt;
+            let inst_vy = (self.smooth_uv[1] - prev[1]) / dt;
+            let vk = 1.0 - (-dt * 8.5).exp();
+            self.smooth_vel[0] += (inst_vx - self.smooth_vel[0]) * vk;
+            self.smooth_vel[1] += (inst_vy - self.smooth_vel[1]) * vk;
+        }
+        let (is_desktop, lbtn) = desktop_interaction_state();
+        if let Some(uv) = raw_uv {
+            if lbtn && !self.prev_lbtn && is_desktop {
+                self.spawn_ripple(uv[0], uv[1]);
+                self.drag_origin = Some(uv);
+            }
+            if lbtn && is_desktop {
+                if let Some(o) = self.drag_origin {
+                    let dx = (uv[0] - o[0]).abs();
+                    let dy = (uv[1] - o[1]).abs();
+                    if dx > 0.004 || dy > 0.004 {
+                        self.drag_rect = [
+                            o[0].min(uv[0]),
+                            o[1].min(uv[1]),
+                            o[0].max(uv[0]),
+                            o[1].max(uv[1]),
+                        ];
+                        let fk = 1.0 - (-dt * 14.0).exp();
+                        self.drag_active += (1.0 - self.drag_active) * fk;
+                    }
+                }
+            } else {
+                self.drag_origin = None;
+                let fk = 1.0 - (-dt * 7.5).exp();
+                self.drag_active *= 1.0 - fk;
+            }
+        }
+        self.prev_lbtn = lbtn;
+        for r in &mut self.ripples {
+            if r.active {
+                r.age += dt;
+                if r.age > 2.4 {
+                    r.active = false;
+                }
+            }
+        }
+    }
+
+    fn spawn_ripple(&mut self, u: f32, v: f32) {
+        self.ripples[self.next_ripple] = RipplePulse {
+            u,
+            v,
+            age: 0.0,
+            active: true,
+        };
+        self.next_ripple = (self.next_ripple + 1) % self.ripples.len();
+    }
+
+    fn render_all(
+        &self,
+        mode: LiveWallpaperMode,
+        time_sec: f32,
+        audio_peak: f32,
+        guard: &VelorAppState,
+        theme: &ThemeConfig,
+        rctx: &RenderContext,
+    ) {
+        let Some(ref renderer) = self.renderer else {
+            return;
+        };
+        let mode_id = match mode {
+            LiveWallpaperMode::LiquidMesh => 0.0,
+            LiveWallpaperMode::AuroraWave => 1.0,
+            LiveWallpaperMode::GlassRain => 2.0,
+            LiveWallpaperMode::StarParallax => 3.0,
+            LiveWallpaperMode::Off => return,
+        };
+        let audio = if guard.config.live_wallpaper_audio {
+            audio_peak
+        } else {
+            0.0
+        };
+        let luma = theme.tint_color[0] * 0.2126
+            + theme.tint_color[1] * 0.7152
+            + theme.tint_color[2] * 0.0722;
+        let base_color = if luma < 0.45 {
+            [
+                theme.tint_color[0] * 0.6 + 0.02,
+                theme.tint_color[1] * 0.6 + 0.03,
+                theme.tint_color[2] * 0.65 + 0.06,
+                1.0,
+            ]
+        } else {
+            [0.14, 0.20, 0.34, 1.0]
+        };
+        let primary_color = [
+            theme.accent_color[0] * 0.75 + 0.08,
+            theme.accent_color[1] * 0.62 + 0.12,
+            theme.accent_color[2] * 0.85 + 0.12,
+            1.0,
+        ];
+        let vb = self.virtual_bounds;
+        let vw = vb.width().max(1) as f32;
+        let vh = vb.height().max(1) as f32;
+        let mut ripples_gpu = [[0.0_f32; 4]; 4];
+        for (i, r) in self.ripples.iter().enumerate() {
+            if r.active {
+                ripples_gpu[i] = [r.u, r.v, r.age, 1.0];
+            }
+        }
+        // Render every monitor from ONE seamless panoramic virtual canvas.
+        for surf in &self.surfaces {
+            let (sw, sh) = surf.dcomp.size();
+            let monitor_rect = [
+                (surf.bounds.left - vb.left) as f32 / vw,
+                (surf.bounds.top - vb.top) as f32 / vh,
+                surf.bounds.width().max(1) as f32 / vw,
+                surf.bounds.height().max(1) as f32 / vh,
+            ];
+            renderer.render(
+                &rctx.gpu.context,
+                surf.dcomp.rtv(),
+                sw,
+                sh,
+                &LiveWallpaperUniforms {
+                    surface_size: [sw as f32, sh as f32],
+                    cursor_uv: self.smooth_uv,
+                    cursor_vel: [
+                        self.smooth_vel[0].clamp(-3.0, 3.0),
+                        self.smooth_vel[1].clamp(-3.0, 3.0),
+                    ],
+                    drag_active: self.drag_active,
+                    virtual_aspect: vw / vh,
+                    monitor_rect,
+                    drag_rect: self.drag_rect,
+                    ripples: ripples_gpu,
+                    primary_color,
+                    accent_color: theme.accent_color,
+                    base_color,
+                    time_sec,
+                    audio_level: audio,
+                    mode: mode_id,
+                    speed: guard.config.live_wallpaper_speed,
+                },
+            );
+            let _ = surf.dcomp.present_immediate();
+        }
+    }
+
+    fn rebuild(&mut self, monitors: &[MonitorInfo], rctx: &RenderContext) {
+        self.clear();
+        let shader_dir = PathBuf::from("assets/shaders");
+        let dir_opt = shader_dir.exists().then_some(shader_dir.as_path());
+        let Ok(renderer) = LiveWallpaperRenderer::new(&rctx.gpu.device, dir_opt) else {
+            tracing::warn!("unable to compile live wallpaper shader");
+            return;
+        };
+        let min_l = monitors.iter().map(|m| m.bounds.left).min().unwrap_or(0);
+        let min_t = monitors.iter().map(|m| m.bounds.top).min().unwrap_or(0);
+        let max_r = monitors
+            .iter()
+            .map(|m| m.bounds.right)
+            .max()
+            .unwrap_or(1920);
+        let max_b = monitors
+            .iter()
+            .map(|m| m.bounds.bottom)
+            .max()
+            .unwrap_or(1080);
+        self.virtual_bounds = PhysicalRect {
+            left: min_l,
+            top: min_t,
+            right: max_r,
+            bottom: max_b,
+        };
+        let mut next = Vec::with_capacity(monitors.len());
+        for mon in monitors {
+            let host = match LiveDesktopHost::create(mon.bounds) {
+                Ok(h) => h,
+                Err(err) => {
+                    tracing::warn!(monitor = mon.id.0, %err, "unable to attach live wallpaper host");
+                    continue;
+                }
+            };
+            let dcomp = match DCompSurface::create(&rctx.gpu.device, host.hwnd(), mon.bounds) {
+                Ok(d) => d,
+                Err(err) => {
+                    tracing::warn!(monitor = mon.id.0, %err, "unable to create live wallpaper DComp surface");
+                    continue;
+                }
+            };
+            tracing::info!(
+                monitor = mon.id.0,
+                layer = host.layer_mode(),
+                w = mon.bounds.width(),
+                h = mon.bounds.height(),
+                "attached live wallpaper host"
+            );
+            next.push(MonitorWallpaperSurface {
+                monitor_id: mon.id.0,
+                bounds: mon.bounds,
+                _host: host,
+                dcomp,
+            });
+        }
+        if !next.is_empty() {
+            self.surfaces = next;
+            self.renderer = Some(renderer);
+            self.last_frame = Instant::now()
+                .checked_sub(std::time::Duration::from_millis(60))
+                .unwrap_or_else(Instant::now);
+        }
+    }
+}

@@ -101,7 +101,7 @@ impl PreviewManager {
                 self.pending_key = Some(exe_path.clone());
                 self.hover_since = Some(Instant::now());
             }
-            let delay_ms = if self.active.is_some() { 90 } else { 260 };
+            let delay_ms = if self.active.is_some() { 70 } else { 170 };
             let ready = self
                 .hover_since
                 .is_some_and(|t| t.elapsed().as_millis() >= delay_ms);
@@ -109,17 +109,21 @@ impl PreviewManager {
                 let entries = enumerate_windows_for_exe(&exe_path);
                 if !entries.is_empty() {
                     let scale = mon.scale_factor().factor();
-                    let count = entries.len().clamp(1, 4);
+                    let count = entries.len().clamp(1, 6);
+                    let mon_w_dip = mon.bounds.width() as f32 / scale - 48.0;
+                    let card_w = ((mon_w_dip - OUTER_PAD * 2.0 - (count - 1) as f32 * CARD_GAP)
+                        / count as f32)
+                        .clamp(160.0, CARD_W);
                     let inner_w =
-                        OUTER_PAD * 2.0 + count as f32 * CARD_W + (count - 1) as f32 * CARD_GAP;
+                        OUTER_PAD * 2.0 + count as f32 * card_w + (count - 1) as f32 * CARD_GAP;
                     let inner_h = OUTER_PAD * 2.0 + CARD_H;
                     let target_dip =
                         compute_anchor_rect(mon, scale, anchor, inner_w, inner_h, guard);
                     let bounds = dip_to_padded_bounds(target_dip, scale);
                     let prev_morph = self.active.as_ref().map(|p| p.morph());
                     if let Ok(pop) = WindowPreviewPopup::open(
-                        &exe_path, entries, target_dip, bounds, mon.bounds, scale, prev_morph,
-                        guard, rctx,
+                        &exe_path, entries, card_w, target_dip, bounds, mon.bounds, scale,
+                        prev_morph, guard, rctx,
                     ) {
                         self.active = Some(pop);
                     }
@@ -132,7 +136,7 @@ impl PreviewManager {
                 && !pop.closing
             {
                 let start = *self.leave_since.get_or_insert_with(Instant::now);
-                if start.elapsed().as_millis() >= 180 {
+                if start.elapsed().as_millis() >= 280 {
                     pop.closing = true;
                 }
             }

@@ -398,6 +398,51 @@ pub fn upload_tray_icons_local(
     }
 }
 
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn compute_top_bar_zones(
+    w_dip: f32,
+    active_app: &str,
+    file_label: &str,
+    view_label: &str,
+    win_label: &str,
+    clock_text: &str,
+    has_battery: bool,
+    tray_count: usize,
+) -> Vec<(TopZone, f32, f32)> {
+    let mut lx =
+        44.0 + (active_app.chars().take(18).count() as f32 * 7.6 + 18.0).clamp(108.0, 165.0);
+    let fw = (file_label.chars().count() as f32 * 7.6 + 18.0).max(46.0);
+    let vw = (view_label.chars().count() as f32 * 7.6 + 18.0).max(44.0);
+    let ww = (win_label.chars().count() as f32 * 7.6 + 18.0).max(48.0);
+    let mut zones = vec![(TopZone::System, 6.0, 38.0), (TopZone::File, lx, lx + fw)];
+    lx += fw + 2.0;
+    zones.push((TopZone::View, lx, lx + vw));
+    lx += vw + 2.0;
+    zones.push((TopZone::Windows, lx, lx + ww));
+    let mut rx = w_dip - 8.0;
+    let clock_w = (clock_text.chars().count() as f32 * 7.1 + 14.0).clamp(96.0, 168.0);
+    zones.push((TopZone::Clock, rx - clock_w, rx));
+    rx -= clock_w + 4.0;
+    if has_battery {
+        zones.push((TopZone::Battery, rx - 58.0, rx));
+        rx -= 60.0;
+    }
+    for (z, w) in [
+        (TopZone::ControlCenter, 26.0),
+        (TopZone::Network, 26.0),
+        (TopZone::Volume, 26.0),
+        (TopZone::Keyboard, 30.0),
+        (TopZone::Search, 26.0),
+    ] {
+        zones.push((z, rx - w, rx));
+        rx -= w + 2.0;
+    }
+    let tray_w = if tray_count > 0 { 36.0 } else { 24.0 };
+    zones.push((TopZone::Tray, rx - tray_w, rx));
+    zones
+}
+
 pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
     if dx == 0.0 && dy == 0.0 {
         return;
@@ -413,6 +458,7 @@ pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
             }
             OverlayDrawCmd::PopClip => {}
             OverlayDrawCmd::Circle { cx, cy, .. }
+            | OverlayDrawCmd::RadialGlow { cx, cy, .. }
             | OverlayDrawCmd::StrokeCircle { cx, cy, .. }
             | OverlayDrawCmd::Arc { cx, cy, .. } => {
                 *cx += dx;
