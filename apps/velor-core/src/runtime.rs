@@ -1,9 +1,9 @@
 use config::profiles::resolve_render_profile;
 use config::watcher::ConfigWatcher;
 use config::{ThemeConfig, VelorConfig, VelorPaths};
-use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{LayoutMode, MonitorInfo, PhysicalRect};
 use diagnostics::SafeModeTracker;
-use game_guard::{ProcessRules, detect_fullscreen_signal};
+use game_guard::ProcessRules;
 use i18n::I18nService;
 use ipc::server::LocalIpcServer;
 use physics::layout::LayoutFrame;
@@ -28,6 +28,7 @@ use crate::ui_surfaces::{
     log_startup_info, shutdown_surfaces_and_restore, step_secondary_surfaces, sync_work_area,
 };
 
+#[allow(clippy::too_many_lines)]
 pub fn run(
     args: CliArgs,
     mut cfg: VelorConfig,
@@ -46,9 +47,12 @@ pub fn run(
     };
     let render_profile = resolve_render_profile(cfg.quality_tier, &gpu.probe.snapshot);
     let mut theme = load_active_theme(&cfg, safe_mode.is_safe_mode);
-    let exclude = (args.live_backdrop || !cfg.screenshot_friendly)
-        && render_profile.allow_desktop_duplication
-        && is_optical(theme.material);
+    let exclude = crate::event_dispatch::should_use_capture(
+        theme.material,
+        args.live_backdrop,
+        cfg.screenshot_friendly,
+        render_profile.allow_desktop_duplication,
+    );
     let mut app_state = VelorAppState::new(cfg, safe_mode.is_safe_mode, &i18n);
     app_state.open_settings_requested = args.settings;
     let state = Arc::new(Mutex::new(app_state));
@@ -63,6 +67,7 @@ pub fn run(
         safe_mode.mark_clean_shutdown();
         return 1;
     };
+    rctx.capture_allowed = render_profile.allow_desktop_duplication;
 
     let mut surfaces = UiSurfaces::new(args.smoke_test);
     prepare_startup(
@@ -79,7 +84,7 @@ pub fn run(
     let (cfg_tx, cfg_rx) = std::sync::mpsc::channel();
     let _cfg_watcher = ConfigWatcher::watch_dir(&paths.config_dir, cfg_tx).ok();
     let win_events = WinEventWatcher::install();
-    let endpoint_file = paths.data_dir.join("ipc.endpoint");
+    let endpoint_file = crate::single_instance::endpoint(&paths.data_dir, args.smoke_test);
     let ipc_state = Arc::clone(&state);
     let mut ipc_server = LocalIpcServer::bind_and_spawn(&endpoint_file, move |cmd| {
         crate::ipc_handler::handle_ipc_command(&ipc_state, cmd)
@@ -100,7 +105,7 @@ pub fn run(
         Some(&cfg_rx),
         kbd_hook.as_ref(),
         &win_events,
-        &mon,
+        mon,
         initial_frame,
         initial_bounds,
         &state,
@@ -145,10 +150,7 @@ fn prepare_startup(
         surfaces.top_bar =
             TopBarController::create(mon, i18n, args.smoke_test, &mut guard, rctx).ok();
     }
-    if !args.smoke_test && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
-        let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
-        ensure_watchdog_spawned(&mut surfaces.watchdog_spawned);
-    }
+    ensure_watchdog_spawned(args.smoke_test, &mut guard, surfaces);
     sync_work_area(args.smoke_test, &guard, surfaces);
     log_startup_info(args, mon, &guard, theme, i18n);
 }
@@ -179,7 +181,7 @@ fn run_event_loop(
     cfg_rx: Option<&Receiver<()>>,
     kbd_hook: Option<&(win_platform::keyboard_hook::DockHotkeyHook, Receiver<u8>)>,
     win_events: &WinEventWatcher,
-    mon: &MonitorInfo,
+    mut mon: MonitorInfo,
     mut latest_frame: LayoutFrame,
     mut current_bounds: PhysicalRect,
     state: &Arc<Mutex<VelorAppState>>,
@@ -187,20 +189,15 @@ fn run_event_loop(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
-    let mut rules = {
-        let locked = state.lock().expect("lock");
-        ProcessRules {
-            force_pause: locked.config.game_guard.force_game_processes.clone(),
-            force_ignore: locked.config.game_guard.ignore_processes.clone(),
-        }
-    };
+    let mut rules = state.lock().expect("lock").process_rules();
     let start_time = Instant::now();
     let mut last_tick = Instant::now();
     let mut last_win_poll = Instant::now();
     let mut last_idle_glow = Instant::now();
-    let mut last_self_save: Option<Instant> = None;
+    let mut pending_reload: Option<Instant> = None;
     let mut frame_counter = 0_u32;
     let mut intellihide = IntelliHideController::new();
+    let mut switcher = crate::switcher::Controller::default();
 
     loop {
         if win_platform::taskbar_hider::is_shutdown_requested()
@@ -209,7 +206,7 @@ fn run_event_loop(
                 ev_rx,
                 host,
                 i18n,
-                mon,
+                &mon,
                 &latest_frame,
                 state,
                 theme,
@@ -219,6 +216,7 @@ fn run_event_loop(
         {
             break;
         }
+        win_platform::window_activate::finish_restore();
         let now = Instant::now();
         let dt = now
             .duration_since(last_tick)
@@ -232,7 +230,7 @@ fn run_event_loop(
             args.live_backdrop,
             paths,
             cfg_rx,
-            &mut last_self_save,
+            &mut pending_reload,
             host,
             i18n,
             &mut guard,
@@ -240,6 +238,11 @@ fn run_event_loop(
             &mut rules,
             rctx,
         );
+        if guard.shutdown_requested {
+            break;
+        }
+        crate::device_recovery::sync_shortcut(args.smoke_test, host, &mut guard);
+        switcher.tick(&mut guard, &mon, theme, rctx, dt);
         if step_frame_and_surfaces(
             args,
             paths,
@@ -253,7 +256,7 @@ fn run_event_loop(
             win_events,
             &mut intellihide,
             host,
-            mon,
+            &mut mon,
             &mut latest_frame,
             &mut current_bounds,
             &mut guard,
@@ -281,7 +284,7 @@ fn step_frame_and_surfaces(
     win_events: &WinEventWatcher,
     intellihide: &mut IntelliHideController,
     host: &HostWindow,
-    mon: &MonitorInfo,
+    mon: &mut MonitorInfo,
     latest_frame: &mut LayoutFrame,
     current_bounds: &mut PhysicalRect,
     guard: &mut VelorAppState,
@@ -310,6 +313,7 @@ fn step_frame_and_surfaces(
         rctx,
         surfaces,
     );
+    crate::device_recovery::sync_primary_monitor(args.smoke_test, mon, guard, rctx, surfaces);
     let (spring_active, icon_spring_active) = crate::device_recovery::update_frame_geometry(
         args.smoke_test,
         now,
@@ -325,6 +329,7 @@ fn step_frame_and_surfaces(
         surfaces,
     );
 
+    crate::frame_render::check_dock_cover(guard, mon, latest_frame, rctx, now);
     let (overlay_anim, exit_req) = step_secondary_surfaces(
         args.smoke_test,
         &paths.locales_dir,
@@ -347,7 +352,8 @@ fn step_frame_and_surfaces(
         crate::device_recovery::sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
     let fx_active = crate::dock_fx::step_click_ripples(guard, dt)
-        || (guard.config.audio_reactive_dock && guard.audio_peak > 0.015);
+        || ((guard.config.audio_reactive_dock || guard.config.audio_light)
+            && guard.audio_peak > 0.015);
     if fx_active {
         rctx.scheduler.request_redraw();
     }
@@ -355,6 +361,12 @@ fn step_frame_and_surfaces(
     tick_render_or_sleep(
         args.smoke_test,
         paused_frozen,
+        surfaces
+            .live_bg
+            .next_frame()
+            .into_iter()
+            .chain(surfaces.multi_mon.next_dock_frame())
+            .min(),
         active || guard.cursor_local_dip.is_some(),
         dirty,
         now,
@@ -380,6 +392,7 @@ fn step_frame_and_surfaces(
 fn tick_render_or_sleep(
     smoke_test: bool,
     paused_frozen: bool,
+    next_wallpaper: Option<Instant>,
     interactive_active: bool,
     dirty: usize,
     now: Instant,
@@ -397,8 +410,19 @@ fn tick_render_or_sleep(
         && crate::glow_style::is_animated_glow(&guard.config, theme)
         && now.duration_since(*last_idle_glow).as_millis() >= 33;
     let active = !smoke_test && !guard.game_guard_paused && (interactive_active || idle_glow_due);
+    let wait = |fallback_ms| {
+        let fallback = Duration::from_millis(fallback_ms);
+        let delay = next_wallpaper.map_or(fallback, |deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(17))
+        });
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+    };
     if paused_frozen {
-        std::thread::sleep(Duration::from_millis(50));
+        wait(50);
     } else if smoke_test
         || rctx.scheduler.update_activity(
             active,
@@ -412,7 +436,7 @@ fn tick_render_or_sleep(
         }
         render_single_frame(mon, latest_frame, theme, time_sec, dt, guard, rctx);
     } else {
-        std::thread::sleep(Duration::from_millis(12));
+        wait(12);
     }
 }
 
@@ -427,16 +451,22 @@ fn poll_runtime_signals(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
-    guard.game_guard_paused =
-        guard.config.game_guard.enabled && detect_fullscreen_signal(rules).active;
+    let guard_changed = guard.update_fullscreen(smoke_test, rules, now);
+    if guard_changed {
+        rctx.scheduler.request_redraw();
+    }
     if guard.display_changed {
         guard.display_changed = false;
-        guard.monitors = win_platform::display_topology::enumerate_monitors();
+        let monitors = win_platform::display_topology::enumerate_monitors();
+        if !monitors.is_empty() {
+            guard.monitors = monitors;
+        }
         rctx.hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&rctx.gpu.device);
         guard.backdrop_refresh_requested = true;
         sync_work_area(smoke_test, guard, surfaces);
     }
-    if guard.game_guard_paused
+    if guard_changed
+        && guard.game_guard_paused
         && let Some(ref mut cap) = rctx.capture
     {
         cap.release_for_game_mode();
@@ -447,35 +477,24 @@ fn poll_runtime_signals(
     if (events_dirty || fallback_due) && guard.refresh_apps() {
         rctx.scheduler.request_redraw();
     }
-    let work_sig = (
-        guard.config.layout,
-        guard.config.taskbar_mode,
-        guard.hidden_by_user,
-        guard.config.display.multi_monitor_bars,
-        guard.config.smart_autohide,
-        guard.config.position,
-    );
-    let mode_changed = surfaces.prev_work_sig != Some(work_sig);
+    let work_sig = crate::autostart::WorkAreaSignature::new(guard);
+    let mode_changed = surfaces.prev_work_sig.as_ref() != Some(&work_sig);
     if mode_changed {
         surfaces.prev_work_sig = Some(work_sig);
     }
-    if fallback_due || mode_changed {
+    let awaiting_ready = surfaces.watchdog.is_some() && !guard.replacement_ready;
+    let revealed = win_events.take_taskbar_shown() && guard.replacement_ready;
+    if fallback_due || mode_changed || awaiting_ready || guard_changed || revealed {
         if fallback_due {
             *last_win_poll = now;
             if guard.poll_recycle_bin() {
                 rctx.scheduler.request_redraw();
             }
         }
-        if !smoke_test
-            && !guard.game_guard_paused
-            && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows
-        {
-            let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
-            ensure_watchdog_spawned(&mut surfaces.watchdog_spawned);
-        }
+        ensure_watchdog_spawned(smoke_test, guard, surfaces);
         sync_work_area(smoke_test, guard, surfaces);
     }
-    if (events_dirty || fallback_due) && !smoke_test && !guard.game_guard_paused {
-        clamp_all_active_monitors(&surfaces.work_area);
+    if !smoke_test && (events_dirty || fallback_due || mode_changed || guard_changed) {
+        clamp_all_active_monitors(&surfaces.work_area, guard);
     }
 }

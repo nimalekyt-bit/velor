@@ -19,7 +19,19 @@ impl VelorPaths {
             && let Some(exe_dir) = exe.parent()
             && exe_dir.join("portable.flag").exists()
         {
-            return Self::portable_in(&exe_dir.join("data"));
+            let mut paths = Self::portable_in(&exe_dir.join("data"));
+            // Explicit per-user opt-in. Existing independent portable profiles
+            // and isolated QA folders retain their own config and IPC files.
+            if let Some(proj) = ProjectDirs::from("dev", "Velor", "Velor")
+                && proj.config_dir().join("shared-settings.flag").is_file()
+                && !exe_dir.join("isolated.flag").exists()
+                && !paths.config_file().exists()
+            {
+                paths.config_dir = proj.config_dir().to_owned();
+                paths.themes_dir = paths.config_dir.join("themes");
+                paths.locales_dir = paths.config_dir.join("locales");
+            }
+            return paths;
         }
 
         if let Some(proj) = ProjectDirs::from("dev", "Velor", "Velor") {

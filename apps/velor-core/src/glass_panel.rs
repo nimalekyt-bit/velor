@@ -131,7 +131,12 @@ pub fn render_glass_panel_with_icons(
             (sh as f32 * 0.5 - margin) * p.size_k,
         ],
         cursor_pos: [sw as f32 * 0.5, sh as f32 * 0.5],
-        tint_color: p.tint_color,
+        tint_color: [
+            p.tint_color[0],
+            p.tint_color[1],
+            p.tint_color[2],
+            (p.tint_color[3] * p.theme.opacity_scale).clamp(0.0, 1.0),
+        ],
         rim_color: p.rim_color,
         accent_color: p.theme.accent_color,
         corner_radius: p.corner_radius_dip * p.scale,

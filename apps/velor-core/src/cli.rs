@@ -25,6 +25,9 @@ pub struct CliArgs {
     pub macos: bool,
     #[arg(long)]
     pub settings: bool,
+    /// Ask the running instance for this profile to exit without starting a new one.
+    #[arg(long, exclusive = true)]
+    pub shutdown: bool,
 }
 
 impl CliArgs {

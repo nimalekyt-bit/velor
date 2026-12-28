@@ -14,6 +14,7 @@ use crate::rules::{GameRuleDecision, ProcessRules};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FullscreenSignal {
     pub active: bool,
+    pub exclusive: bool,
     pub monitor: Option<MonitorId>,
     pub process_name: Option<String>,
 }
@@ -23,6 +24,7 @@ pub fn detect_fullscreen_signal(rules: &ProcessRules) -> FullscreenSignal {
     let Some(hwnd) = active_non_shell_hwnd() else {
         return FullscreenSignal {
             active: false,
+            exclusive: false,
             monitor: None,
             process_name: None,
         };
@@ -37,6 +39,7 @@ pub fn detect_fullscreen_signal(rules: &ProcessRules) -> FullscreenSignal {
             GameRuleDecision::ForceIgnore => {
                 return FullscreenSignal {
                     active: false,
+                    exclusive: false,
                     monitor: None,
                     process_name: Some(name.clone()),
                 };
@@ -44,6 +47,7 @@ pub fn detect_fullscreen_signal(rules: &ProcessRules) -> FullscreenSignal {
             GameRuleDecision::ForcePause => {
                 return FullscreenSignal {
                     active: true,
+                    exclusive: true,
                     monitor: Some(mon_id),
                     process_name: Some(name.clone()),
                 };
@@ -58,6 +62,7 @@ pub fn detect_fullscreen_signal(rules: &ProcessRules) -> FullscreenSignal {
 
     FullscreenSignal {
         active,
+        exclusive: is_d3d_fse,
         monitor: active.then_some(mon_id),
         process_name: proc_name,
     }
@@ -80,7 +85,7 @@ fn active_non_shell_hwnd() -> Option<HWND> {
     }
 }
 
-fn foreground_process_name(hwnd: HWND) -> Option<String> {
+pub(super) fn foreground_process_name(hwnd: HWND) -> Option<String> {
     let mut pid = 0_u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     win_platform::uipi_access::query_process_image_path(pid).and_then(|p| {
@@ -91,7 +96,7 @@ fn foreground_process_name(hwnd: HWND) -> Option<String> {
     })
 }
 
-fn check_borderless_rect(hwnd: HWND, hmon: HMONITOR) -> bool {
+pub(super) fn check_borderless_rect(hwnd: HWND, hmon: HMONITOR) -> bool {
     let mut win_rect = RECT::default();
     let mut mi = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,

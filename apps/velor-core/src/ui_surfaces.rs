@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{LayoutMode, MaterialKind, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{LayoutMode, MaterialKind, MonitorInfo, PhysicalRect};
 use i18n::I18nService;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::icon_atlas::IconGpuCache;
@@ -34,6 +34,8 @@ use crate::theme_morph::ThemeMorpher;
 use crate::top_bar::{TopBarAction, TopBarController, TopZone};
 use crate::tray_popover::TrayPopover;
 
+use crate::autostart::WorkAreaSignature;
+
 pub struct UiSurfaces {
     pub top_bar: Option<TopBarController>,
     pub multi_mon: MultiMonitorManager,
@@ -56,15 +58,8 @@ pub struct UiSurfaces {
     pub audio_meter: tray_widgets::audio_meter::AudioPeakMeter,
     pub tray_bridge: SystemTrayBridge,
     pub work_area: WorkAreaReservation,
-    pub prev_work_sig: Option<(
-        LayoutMode,
-        TaskbarMode,
-        bool,
-        bool,
-        bool,
-        core_types::DockPosition,
-    )>,
-    pub watchdog_spawned: bool,
+    pub prev_work_sig: Option<WorkAreaSignature>,
+    pub watchdog: Option<crate::autostart::Watchdog>,
 }
 
 impl UiSurfaces {
@@ -119,42 +114,13 @@ impl UiSurfaces {
             tray_bridge: SystemTrayBridge::start(!smoke_test),
             work_area: WorkAreaReservation::default(),
             prev_work_sig: None,
-            watchdog_spawned: false,
+            watchdog: None,
         }
     }
 }
 
-pub fn init_render_context(
-    gpu: GpuDevice,
-    host: &HostWindow,
-    monitor: &MonitorInfo,
-    bounds: PhysicalRect,
-    use_capture: bool,
-) -> Result<RenderContext, String> {
-    let shader_dir = PathBuf::from("assets/shaders");
-    let shader_dir_opt = shader_dir.exists().then_some(shader_dir.as_path());
-    let render_engine = PanelRenderEngine::new(&gpu.device, shader_dir_opt)?;
-    let overlay = D2DOverlayRenderer::new(&gpu.device).ok();
-    let dcomp = DCompSurface::create(&gpu.device, host.hwnd(), bounds)?;
-    let capture = DesktopCaptureRoi::new(
-        &gpu.device,
-        bounds.width().max(1) as u32,
-        bounds.height().max(1) as u32,
-    )
-    .ok();
-    let hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&gpu.device);
-    Ok(RenderContext {
-        gpu,
-        dcomp,
-        render_engine,
-        overlay,
-        capture,
-        icon_cache: IconGpuCache::new(256),
-        scheduler: RenderScheduler::new(monitor.refresh_hz),
-        hdr_info,
-        use_capture,
-    })
-}
+mod init;
+pub use init::init_render_context;
 
 pub use crate::autostart::{
     clamp_all_active_monitors, ensure_watchdog_spawned, log_startup_info,
@@ -182,7 +148,7 @@ pub fn step_secondary_surfaces(
         surfaces.top_bar = None;
     }
 
-    guard.audio_peak = surfaces.audio_meter.peak();
+    crate::dock_fx::update_audio(dt, &surfaces.audio_meter, guard, rctx);
     surfaces.live_bg.tick(
         smoke_test,
         dt,
@@ -309,6 +275,7 @@ fn dismiss_all_popups(surfaces: &mut UiSurfaces) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn handle_open_requests(
     mon: &MonitorInfo,
     i18n: &I18nService,
@@ -391,10 +358,14 @@ fn handle_open_requests(
     }
     if guard.open_settings_requested {
         guard.open_settings_requested = false;
-        if let Some(ref win) = surfaces.settings {
-            win.bring_to_front();
-        } else {
-            surfaces.settings = SettingsWindow::open(mon, guard, rctx).ok();
+        let ext = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("velor-settings.exe")));
+        if ext.is_none_or(|p| !p.exists() || std::process::Command::new(p).spawn().is_err()) {
+            match surfaces.settings {
+                Some(ref win) => win.bring_to_front(),
+                None => surfaces.settings = SettingsWindow::open(mon, guard, rctx).ok(),
+            }
         }
     }
 }
@@ -491,20 +462,18 @@ pub fn update_bounds_and_capture(
         }
         rctx.scheduler.request_redraw();
     }
-    if (bounds_changed || force_bg)
-        && !rctx.use_capture
-        && !smoke_test
-        && is_optical(material)
-        && let Some(ref mut cap) = rctx.capture
-    {
-        capture_static_roi(*current_bounds, mon_bounds, cap, &rctx.gpu, guard);
-        rctx.scheduler.request_redraw();
-    }
-    if rctx.use_capture
-        && !guard.game_guard_paused
-        && let Some(ref mut cap) = rctx.capture
-        && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, *current_bounds)
-    {
-        rctx.scheduler.request_redraw();
+    if !smoke_test && is_optical(material) {
+        let mut capture = rctx.capture.take();
+        if (bounds_changed || force_bg)
+            && !rctx.use_capture
+            && let Some(cap) = &mut capture
+        {
+            capture_static_roi(*current_bounds, mon_bounds, cap, &rctx.gpu, guard);
+            rctx.scheduler.request_redraw();
+        }
+        if rctx.refresh_backdrop(host, &mut capture, *current_bounds, guard) {
+            rctx.scheduler.request_redraw();
+        }
+        rctx.capture = capture;
     }
 }

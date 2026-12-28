@@ -4,7 +4,9 @@ use core_types::{MonitorInfo, PhysicalRect};
 use render_engine::DCompSurface;
 use render_engine::materials::live_wallpaper::{LiveWallpaperRenderer, LiveWallpaperUniforms};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+mod pacing;
+use pacing::FrameClock;
 use win_platform::live_desktop::{LiveDesktopHost, desktop_interaction_state};
 use win_platform::window_tracker::cursor_screen_pos;
 
@@ -13,6 +15,7 @@ use crate::state::VelorAppState;
 
 struct MonitorWallpaperSurface {
     monitor_id: u64,
+    clock: FrameClock,
     bounds: PhysicalRect,
     _host: LiveDesktopHost,
     dcomp: DCompSurface,
@@ -33,13 +36,15 @@ pub struct LiveWallpaperController {
     smooth_uv: [f32; 2],
     smooth_vel: [f32; 2],
     cursor_init: bool,
+    trail: PointerTrail,
     ripples: [RipplePulse; 4],
     next_ripple: usize,
     prev_lbtn: bool,
     drag_origin: Option<[f32; 2]>,
     drag_rect: [f32; 4],
     drag_active: f32,
-    last_frame: Instant,
+    clock: FrameClock,
+    retry_at: Option<Instant>,
 }
 
 impl LiveWallpaperController {
@@ -57,19 +62,23 @@ impl LiveWallpaperController {
             smooth_uv: [0.5, 0.5],
             smooth_vel: [0.0, 0.0],
             cursor_init: false,
+            trail: PointerTrail::default(),
             ripples: [RipplePulse::default(); 4],
             next_ripple: 0,
             prev_lbtn: false,
             drag_origin: None,
             drag_rect: [0.0; 4],
             drag_active: 0.0,
-            last_frame: Instant::now(),
+            clock: FrameClock::default(),
+            retry_at: None,
         }
     }
 
     pub fn clear(&mut self) {
         self.surfaces.clear();
         self.renderer = None;
+        self.clock = FrameClock::default();
+        self.retry_at = None;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -82,34 +91,52 @@ impl LiveWallpaperController {
         guard: &VelorAppState,
         theme: &ThemeConfig,
         audio_peak: f32,
-        rctx: &RenderContext,
+        rctx: &mut RenderContext,
     ) {
         let mode = guard.config.live_wallpaper_mode;
         let active = !smoke_test
             && mode != LiveWallpaperMode::Off
-            && !guard.game_guard_paused
             && !guard.session_locked
             && !monitors.is_empty();
         if !active {
             if !self.surfaces.is_empty() || self.renderer.is_some() {
                 self.clear();
+                rctx.wallpapers.clear();
             }
             return;
         }
-        if !self.topology_matches(monitors) || self.renderer.is_none() {
-            self.rebuild(monitors, rctx);
-        }
-        let dt_clamped = dt.clamp(0.001, 0.05);
-        self.update_interaction(dt_clamped);
-        let interacting = self.drag_active > 0.02
-            || self.ripples.iter().any(|r| r.active)
-            || self.smooth_vel[0].abs() + self.smooth_vel[1].abs() > 0.015;
-        let min_interval_ms = if interacting { 14 } else { 26 };
-        if self.last_frame.elapsed().as_millis() < min_interval_ms {
+        let now = Instant::now();
+        if monitors.iter().all(|m| guard.fullscreen_on(m.id)) {
+            for surf in &mut self.surfaces {
+                surf.clock = FrameClock::default();
+            }
+            self.clock.next = None;
             return;
         }
-        self.last_frame = Instant::now();
+        if (!self.topology_matches(monitors) || self.renderer.is_none())
+            && self.retry_at.is_none_or(|t| now >= t)
+        {
+            self.rebuild(monitors, rctx);
+            if !self.topology_matches(monitors) || self.renderer.is_none() {
+                self.retry_at = Some(Instant::now() + Duration::from_secs(3));
+            }
+        }
+        if self.renderer.is_none() {
+            return;
+        }
+        self.update_interaction(dt.clamp(0.001, 0.05));
+        if self
+            .clock
+            .next
+            .is_some_and(|next| now + Duration::from_micros(650) < next)
+        {
+            return;
+        }
         self.render_all(mode, time_sec, audio_peak, guard, theme, rctx);
+    }
+
+    pub fn next_frame(&self) -> Option<Instant> {
+        self.clock.next
     }
 
     fn topology_matches(&self, monitors: &[MonitorInfo]) -> bool {
@@ -148,6 +175,7 @@ impl LiveWallpaperController {
             self.smooth_vel[1] += (inst_vy - self.smooth_vel[1]) * vk;
         }
         let (is_desktop, lbtn) = desktop_interaction_state();
+        self.trail.sample(raw_uv.filter(|_| is_desktop), dt);
         if let Some(uv) = raw_uv {
             if lbtn && !self.prev_lbtn && is_desktop {
                 self.spawn_ripple(uv[0], uv[1]);
@@ -195,14 +223,15 @@ impl LiveWallpaperController {
         self.next_ripple = (self.next_ripple + 1) % self.ripples.len();
     }
 
+    #[allow(clippy::too_many_lines)]
     fn render_all(
-        &self,
+        &mut self,
         mode: LiveWallpaperMode,
         time_sec: f32,
         audio_peak: f32,
         guard: &VelorAppState,
         theme: &ThemeConfig,
-        rctx: &RenderContext,
+        rctx: &mut RenderContext,
     ) {
         let Some(ref renderer) = self.renderer else {
             return;
@@ -215,7 +244,7 @@ impl LiveWallpaperController {
             LiveWallpaperMode::Off => return,
         };
         let audio = if guard.config.live_wallpaper_audio {
-            audio_peak
+            (audio_peak * guard.config.spectrum_strength).clamp(0., 1.)
         } else {
             0.0
         };
@@ -248,7 +277,26 @@ impl LiveWallpaperController {
             }
         }
         // Render every monitor from ONE seamless panoramic virtual canvas.
-        for surf in &self.surfaces {
+        let now = Instant::now();
+        self.clock.next = None;
+        for surf in &mut self.surfaces {
+            let Some(m) = guard.monitors.iter().find(|m| m.id.0 == surf.monitor_id) else {
+                continue;
+            };
+            if guard.fullscreen_on(m.id) {
+                surf.clock = FrameClock::default();
+                continue;
+            }
+            let hz = pacing::target(
+                m.refresh_hz,
+                guard.config.wallpaper_fps,
+                guard.config.display.fps_cap,
+            );
+            let draw = surf.clock.due(now, hz);
+            self.clock.next = self.clock.next.into_iter().chain(surf.clock.next).min();
+            if !draw {
+                continue;
+            }
             let (sw, sh) = surf.dcomp.size();
             let monitor_rect = [
                 (surf.bounds.left - vb.left) as f32 / vw,
@@ -278,22 +326,38 @@ impl LiveWallpaperController {
                     base_color,
                     time_sec,
                     audio_level: audio,
+                    sound: guard
+                        .sound
+                        .scaled(&guard.config, guard.config.live_wallpaper_audio),
+                    finger: self.trail.points,
                     mode: mode_id,
                     speed: guard.config.live_wallpaper_speed,
+                    intensity: guard.config.live_wallpaper_intensity.clamp(0.3, 2.2),
+                    interactive: guard.config.live_wallpaper_interactive.clamp(0.0, 1.6),
+                    bloom: guard.config.live_wallpaper_bloom.clamp(0.0, 1.6),
+                    detail: guard.config.live_wallpaper_detail.clamp(0.0, 1.6),
                 },
             );
+            rctx.wallpapers.publish(&rctx.gpu, &surf.dcomp, surf.bounds);
             let _ = surf.dcomp.present_immediate();
         }
     }
 
-    fn rebuild(&mut self, monitors: &[MonitorInfo], rctx: &RenderContext) {
+    fn rebuild(&mut self, monitors: &[MonitorInfo], rctx: &mut RenderContext) {
         self.clear();
+        rctx.wallpapers.clear();
         let shader_dir = PathBuf::from("assets/shaders");
         let dir_opt = shader_dir.exists().then_some(shader_dir.as_path());
-        let Ok(renderer) = LiveWallpaperRenderer::new(&rctx.gpu.device, dir_opt) else {
+        let Ok(mut renderer) = LiveWallpaperRenderer::new(&rctx.gpu.device, dir_opt) else {
             tracing::warn!("unable to compile live wallpaper shader");
             return;
         };
+        const RAIN_JPG: &[u8] = include_bytes!("../../../assets/previews/rain_city_bg.jpg");
+        if let Some(rgba) =
+            win_platform::image_decode::decode_bytes_scaled_rgba(RAIN_JPG, 1280, 720)
+        {
+            renderer.set_rain_backdrop_rgba(&rctx.gpu.device, 1280, 720, &rgba);
+        }
         let min_l = monitors.iter().map(|m| m.bounds.left).min().unwrap_or(0);
         let min_t = monitors.iter().map(|m| m.bounds.top).min().unwrap_or(0);
         let max_r = monitors
@@ -337,6 +401,7 @@ impl LiveWallpaperController {
             );
             next.push(MonitorWallpaperSurface {
                 monitor_id: mon.id.0,
+                clock: FrameClock::default(),
                 bounds: mon.bounds,
                 _host: host,
                 dcomp,
@@ -345,9 +410,58 @@ impl LiveWallpaperController {
         if !next.is_empty() {
             self.surfaces = next;
             self.renderer = Some(renderer);
-            self.last_frame = Instant::now()
-                .checked_sub(std::time::Duration::from_millis(60))
-                .unwrap_or_else(Instant::now);
+            self.clock = FrameClock::default();
         }
+    }
+}
+
+#[derive(Default)]
+struct PointerTrail {
+    points: [[f32; 4]; 12],
+    hold: f32,
+}
+impl PointerTrail {
+    fn sample(&mut self, pos: Option<[f32; 2]>, dt: f32) {
+        self.hold += dt;
+        for point in &mut self.points {
+            point[2] += dt;
+            if point[2] >= 1.4 {
+                point[3] = 0.;
+            }
+        }
+        let Some([x, y]) = pos else { return };
+        let p = self.points[0];
+        let d = (x - p[0]).hypot(y - p[1]);
+        if p[3] > 0. && d < 0.0005 {
+            return;
+        }
+        if d > 0.14 || p[2] > 0.35 {
+            self.points = [[0.; 4]; 12];
+        }
+        if self.hold > 0.068 || d > 0.025 {
+            self.points.rotate_right(1);
+            self.hold = 0.;
+        }
+        self.points[0] = [x, y, 0., 1.];
+    }
+}
+
+#[cfg(test)]
+mod contact_tests {
+    use super::*;
+    #[test]
+    fn strokes_follow_turns_expire_and_do_not_bridge_teleports() {
+        let mut t = PointerTrail::default();
+        for p in [[0.5, 0.5], [0.55, 0.5], [0.55, 0.55]] {
+            t.sample(Some(p), 0.08);
+        }
+        assert_eq!(t.points[2][3], 1.);
+        assert_eq!(t.points[1][0], 0.55);
+        t.sample(Some([0.1, 0.9]), 0.01);
+        assert_eq!(t.points[1][3], 0.);
+        for _ in 0..100 {
+            t.sample(None, 0.02);
+        }
+        assert!(t.points.iter().all(|p| p[3] == 0.));
     }
 }

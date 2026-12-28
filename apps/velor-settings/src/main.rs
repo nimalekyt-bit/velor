@@ -1,7 +1,12 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backend;
 mod pages;
+mod preview;
 mod theme_io;
+mod updates;
+mod webview;
 
 use clap::Parser;
 use config::VelorPaths;
@@ -20,6 +25,10 @@ struct Args {
     theme: Option<String>,
     #[arg(long)]
     inspect_theme: Option<PathBuf>,
+    #[arg(long)]
+    cli: bool,
+    #[arg(long)]
+    tab: Option<String>,
 }
 
 fn main() {
@@ -56,28 +65,44 @@ fn main() {
         return;
     }
 
-    let layout_model = pages::layout::LayoutChoiceModel {
-        layout: cfg.layout,
-        taskbar_mode: cfg.taskbar_mode,
-        win_key_action: cfg.win_key_action,
+    if args.cli {
+        let layout_model = pages::layout::LayoutChoiceModel {
+            layout: cfg.layout,
+            taskbar_mode: cfg.taskbar_mode,
+            win_key_action: cfg.win_key_action,
+        };
+        let tray_toggle = pages::widgets::WidgetToggle {
+            id: "clock",
+            enabled: true,
+        };
+        println!(
+            "{} | theme={} | themes={} | presets={} | channels={} | layout={:?} | taskbar={:?} | win_key={:?} | oled={} | game_guard={} | widget={} ({})",
+            i18n.text("app-name"),
+            cfg.active_theme,
+            pages::appearance::available_themes().len(),
+            pages::animations::presets().len(),
+            pages::updates_diag::channels().len(),
+            layout_model.layout,
+            layout_model.taskbar_mode,
+            layout_model.win_key_action,
+            pages::displays::is_oled_protection_enabled(&cfg.display),
+            pages::gaming::is_game_guard_enabled(&cfg.game_guard),
+            tray_toggle.id,
+            tray_toggle.enabled,
+        );
+        return;
+    }
+
+    let initial_tab = match args.tab.as_deref() {
+        Some("wallpapers") => "wallpapers",
+        Some("dock") => "dock",
+        Some("animations") | Some("glow") => "animations",
+        Some("display") | Some("gaming") => "display",
+        Some("system") => "system",
+        _ => "appearance",
     };
-    let tray_toggle = pages::widgets::WidgetToggle {
-        id: "clock",
-        enabled: true,
-    };
-    println!(
-        "{} | theme={} | themes={} | presets={} | channels={} | layout={:?} | taskbar={:?} | win_key={:?} | oled={} | game_guard={} | widget={} ({})",
-        i18n.text("app-name"),
-        cfg.active_theme,
-        pages::appearance::available_themes().len(),
-        pages::animations::presets().len(),
-        pages::updates_diag::channels().len(),
-        layout_model.layout,
-        layout_model.taskbar_mode,
-        layout_model.win_key_action,
-        pages::displays::is_oled_protection_enabled(&cfg.display),
-        pages::gaming::is_game_guard_enabled(&cfg.game_guard),
-        tray_toggle.id,
-        tray_toggle.enabled,
-    );
+    if let Err(err) = webview::run_webview(initial_tab) {
+        eprintln!("velor-settings UI error: {err}");
+        std::process::exit(1);
+    }
 }

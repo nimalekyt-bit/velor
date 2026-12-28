@@ -2,10 +2,10 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, GetDIBits, HBITMAP, SelectObject,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+    DeleteObject, GetDIBits, GetObjectW, HBITMAP, HGDIOBJ,
 };
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
 };
@@ -23,30 +23,54 @@ pub fn extract_jumbo_icon(path_str: &str, target_size: u32) -> Option<ExtractedI
     // Note: combining SIIGBF_ICONONLY with BIGGERSIZEOK|RESIZETOFIT returns E_FAIL on Windows Shell,
     // so we use clean SIIGBF_ICONONLY and trim Windows' Jumbo placeholder margin in macos_style.rs.
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                // SAFETY: only constructed after successful apartment initialization.
+                unsafe { CoUninitialize() }
+            }
+        }
+        let _apartment = CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .is_ok()
+            .then_some(())
+            .map(|_| Apartment);
         let factory: IShellItemImageFactory =
             SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
         let hbmp = factory
             .GetImage(SIZE { cx: sz, cy: sz }, SIIGBF_ICONONLY)
             .ok()?;
-        let result = hbitmap_to_rgba(hbmp, sz as u32);
+        let result = hbitmap_to_rgba(hbmp);
         let _ = DeleteObject(hbmp);
         result
     }
 }
 
-unsafe fn hbitmap_to_rgba(hbmp: HBITMAP, size: u32) -> Option<ExtractedIconRgba> {
+unsafe fn hbitmap_to_rgba(hbmp: HBITMAP) -> Option<ExtractedIconRgba> {
+    // Shell providers may return a smaller frame than requested, and
+    // GetDIBits requires the source bitmap to be unselected.
+    let mut info = BITMAP::default();
+    let bytes = unsafe {
+        GetObjectW(
+            HGDIOBJ(hbmp.0),
+            size_of::<BITMAP>() as i32,
+            Some((&raw mut info).cast()),
+        )
+    };
+    let width = info.bmWidth.unsigned_abs();
+    let height = info.bmHeight.unsigned_abs();
+    if bytes == 0 || !(1..=1024).contains(&width) || !(1..=1024).contains(&height) {
+        return None;
+    }
     let hdc = unsafe { CreateCompatibleDC(None) };
     if hdc.is_invalid() {
         return None;
     }
 
-    let prev = unsafe { SelectObject(hdc, hbmp) };
     let mut bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size as i32,
-            biHeight: -(size as i32),
+            biWidth: width as i32,
+            biHeight: -(height as i32),
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB.0,
@@ -55,24 +79,23 @@ unsafe fn hbitmap_to_rgba(hbmp: HBITMAP, size: u32) -> Option<ExtractedIconRgba>
         ..Default::default()
     };
 
-    let mut bgra = vec![0_u8; (size * size * 4) as usize];
+    let mut bgra = vec![0_u8; (width * height * 4) as usize];
     let lines = unsafe {
         GetDIBits(
             hdc,
             hbmp,
             0,
-            size,
+            height,
             Some(bgra.as_mut_ptr().cast()),
             &mut bmi,
             DIB_RGB_COLORS,
         )
     };
     unsafe {
-        let _ = SelectObject(hdc, prev);
         let _ = DeleteDC(hdc);
     }
 
-    if lines == 0 {
+    if lines != height as i32 {
         return None;
     }
 
@@ -105,8 +128,8 @@ unsafe fn hbitmap_to_rgba(hbmp: HBITMAP, size: u32) -> Option<ExtractedIconRgba>
     }
 
     Some(ExtractedIconRgba {
-        width: size,
-        height: size,
+        width,
+        height,
         pixels_rgba: bgra,
     })
 }

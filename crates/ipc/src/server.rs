@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::Arc;
@@ -45,13 +45,16 @@ impl LocalIpcServer {
                 while !stop_flag.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
-                            let _ = stream.set_nonblocking(false);
-                            let mut reader =
-                                BufReader::new(stream.try_clone().unwrap_or_else(|_| {
-                                    panic!("failed to clone local ipc stream");
-                                }));
+                            let timeout = Some(std::time::Duration::from_millis(750));
+                            if stream.set_nonblocking(false).is_err()
+                                || stream.set_read_timeout(timeout).is_err()
+                                || stream.set_write_timeout(timeout).is_err()
+                            {
+                                continue;
+                            }
                             let mut line = String::new();
-                            if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
+                            let mut reader = BufReader::new((&stream).take(65536));
+                            if reader.read_line(&mut line).is_ok() && line.ends_with('\n') {
                                 let resp = match serde_json::from_str::<IpcCommand>(line.trim()) {
                                     Ok(cmd) => handler(cmd),
                                     Err(err) => IpcResponse::Error(err.to_string()),

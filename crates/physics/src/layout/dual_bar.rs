@@ -12,14 +12,16 @@ pub fn compute(input: LayoutInput<'_>) -> LayoutFrame {
         let (lw, lh) = input.monitor.logical_size();
         DipRect::new(0.0, 0.0, lw, lh)
     };
+    // rcWork can already contain the bar reserved by Velor.
+    let top = area.y.max(TOP_BAR_H);
     let dock_area = DipRect::new(
         area.x,
-        area.y + TOP_BAR_H,
+        top,
         area.width,
-        (area.height - TOP_BAR_H).max(120.0),
+        (area.height + area.y - top).max(120.0),
     );
-    let mut frame = floating_dock::compute_in_area(input, dock_area, area.y + TOP_BAR_H);
-    let top_bar = DipRect::new(area.x, area.y, area.width, TOP_BAR_H);
+    let mut frame = floating_dock::compute_in_area(input, dock_area, top);
+    let top_bar = DipRect::new(area.x, 0., area.width, TOP_BAR_H);
     frame.islands.insert(0, top_bar);
     frame
 }

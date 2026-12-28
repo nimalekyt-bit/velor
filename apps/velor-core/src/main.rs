@@ -17,6 +17,7 @@ mod dock_fx;
 mod dock_indicators;
 mod dock_model;
 mod dock_springs;
+mod drag_reveal;
 mod event_dispatch;
 mod frame_render;
 mod glass_panel;
@@ -47,11 +48,13 @@ mod settings_theme_cards;
 mod settings_wallpapers;
 mod settings_window;
 mod single_instance;
+mod sound;
 mod spotlight;
 mod spotlight_catalog;
 mod spotlight_rows;
 mod stack_popover;
 mod state;
+mod switcher;
 mod theme_morph;
 mod top_bar;
 mod tray_chrome;
@@ -59,6 +62,7 @@ mod tray_popover;
 mod ui_surfaces;
 mod update_checker;
 mod vibes;
+mod window_transition;
 mod wireframe_ui;
 
 use clap::Parser;
@@ -73,10 +77,31 @@ fn main() {
     win_platform::dpi::enable_per_monitor_dpi_v2();
     let args = CliArgs::parse();
     let paths = VelorPaths::discover();
+    if args.shutdown {
+        std::process::exit(single_instance::shutdown(&paths.data_dir));
+    }
     let _ = paths.ensure_dirs();
 
     let default_filter = args.log_filter.as_deref().unwrap_or("info");
     let _log_guard = init_logging(&paths.logs_dir, default_filter);
+    let _owner = if args.smoke_test {
+        None
+    } else {
+        if single_instance::try_forward_or_claim(&paths.data_dir, &args) {
+            return;
+        }
+        match win_platform::shell_owner::ShellOwner::claim() {
+            Ok(Some(owner)) => Some(owner),
+            Ok(None) => {
+                tracing::warn!("Velor already owns this desktop session");
+                return;
+            }
+            Err(error) => {
+                tracing::error!(%error,"cannot claim desktop session");
+                return;
+            }
+        }
+    };
     if !args.smoke_test {
         diagnostics::crash_dump::install_crash_handlers(paths.data_dir.join("crashes"), || {
             let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
@@ -88,11 +113,6 @@ fn main() {
     let cfg = load_config_with_recovery(&paths.config_file()).unwrap_or_default();
     let locale_arg = args.locale.as_deref().unwrap_or(&cfg.locale);
     let i18n = I18nService::new(locale_arg, Some(&paths.locales_dir));
-
-    if !args.smoke_test && single_instance::try_forward_or_claim(&paths.data_dir, &args) {
-        safe_mode.mark_clean_shutdown();
-        return;
-    }
 
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),

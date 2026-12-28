@@ -225,10 +225,7 @@ impl GlassPopupMenu {
             self.host.hide();
             return (chosen, true);
         }
-        if rctx.use_capture
-            && let Some(ref mut cap) = self.capture
-            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
-        {
+        if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
             active = true;
         }
         if self.needs_redraw || active {

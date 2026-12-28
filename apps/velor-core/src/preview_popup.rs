@@ -21,6 +21,7 @@ pub const CARD_GAP: f32 = 10.0;
 pub const OUTER_PAD: f32 = 8.0;
 const HEADER_H: f32 = 28.0;
 const CLOSE_SZ: f32 = 18.0;
+mod paging;
 
 struct PreviewSlot {
     entry: AppWindowEntry,
@@ -42,6 +43,7 @@ pub struct WindowPreviewPopup {
     card_w: f32,
     morph: PreviewMorphState,
     slots: Vec<PreviewSlot>,
+    pages: paging::Pages,
     hovered_card: Option<usize>,
     hovered_close: Option<usize>,
     needs_redraw: bool,
@@ -64,6 +66,7 @@ impl WindowPreviewPopup {
     pub fn open(
         exe_path: &str,
         entries: Vec<AppWindowEntry>,
+        capacity: usize,
         card_w: f32,
         target_dip: DipRect,
         bounds: PhysicalRect,
@@ -98,7 +101,8 @@ impl WindowPreviewPopup {
         });
         morph.morph_to(target_dip, true);
 
-        let slots = build_slots(&entries, card_w, bounds, scale);
+        let pages = paging::Pages::new(entries, capacity);
+        let slots = build_slots(pages.visible(), card_w, bounds, scale);
         let pop = Self {
             exe_path: exe_path.to_owned(),
             host,
@@ -110,6 +114,7 @@ impl WindowPreviewPopup {
             card_w,
             morph,
             slots,
+            pages,
             hovered_card: None,
             hovered_close: None,
             needs_redraw: true,
@@ -149,10 +154,7 @@ impl WindowPreviewPopup {
         if active {
             self.sync_thumbnails(alpha);
         }
-        if rctx.use_capture
-            && let Some(ref mut cap) = self.capture
-            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
-        {
+        if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
             active = true;
         }
         if self.needs_redraw || active {
@@ -203,6 +205,11 @@ impl WindowPreviewPopup {
                         self.needs_redraw = true;
                     }
                 }
+                HostWindowEvent::MouseWheel { delta, .. } => {
+                    if self.pages.scroll(delta) {
+                        self.rebind_page();
+                    }
+                }
                 HostWindowEvent::MiddleClick(px, py) => {
                     let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
@@ -218,34 +225,10 @@ impl WindowPreviewPopup {
     }
 
     fn remove_slot(&mut self, idx: usize) {
-        let removed = self.slots.remove(idx);
-        close_window(removed.entry.id);
-        drop(removed);
-        if self.slots.is_empty() {
-            self.closing = true;
-            self.needs_redraw = true;
-            return;
-        }
-        for (i, slot) in self.slots.iter_mut().enumerate() {
-            let cx = OUTER_PAD + i as f32 * (self.card_w + CARD_GAP);
-            let cy = OUTER_PAD;
-            slot.card_dip = [cx, cy, self.card_w, CARD_H];
-            slot.close_dip = [
-                cx + self.card_w - CLOSE_SZ - 4.0,
-                cy + 5.0,
-                CLOSE_SZ,
-                CLOSE_SZ,
-            ];
-            slot.vp_dip = [
-                cx + 4.0,
-                cy + HEADER_H + 2.0,
-                self.card_w - 8.0,
-                CARD_H - HEADER_H - 6.0,
-            ];
-        }
-        let alpha = self.morph.opacity.value.clamp(0.0, 1.0);
-        self.sync_thumbnails(alpha);
-        self.needs_redraw = true;
+        let id = self.slots[idx].entry.id;
+        close_window(id);
+        self.pages.remove(id);
+        self.rebind_page();
     }
 
     fn sync_thumbnails(&self, alpha: f32) {
@@ -388,6 +371,7 @@ impl WindowPreviewPopup {
         } else {
             slot.entry.title.clone()
         };
+        let title = self.pages.label(idx, title);
         let close_hov = self.hovered_close == Some(idx);
         let close_bg = if close_hov {
             [0.98, 0.36, 0.34, alpha]
@@ -471,7 +455,7 @@ fn build_slots(
     slots
 }
 
-fn fit_aspect_rect(src: Option<(i32, i32)>, dst_w: i32, dst_h: i32) -> PhysicalRect {
+pub(crate) fn fit_aspect_rect(src: Option<(i32, i32)>, dst_w: i32, dst_h: i32) -> PhysicalRect {
     let Some((sw, sh)) = src else {
         return PhysicalRect {
             left: 0,

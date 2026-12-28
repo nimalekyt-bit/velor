@@ -14,7 +14,7 @@ cbuffer QuadUniforms : register(b0)
     float TimeSec;
     float PhaseOffset;
     float ActiveEnergy;
-    float4 GlowParams; // x: radius (0.5..1.6), y: speed (0.2..2.5), z: custom_pure (0/1), w: reserved
+    float4 GlowParams; // x: radius (0.5..1.6), y: speed (0.2..2.5), z: custom_pure (0/1), w: dock elevation + 1 (0 for plain icons, negative for reduced motion)
 };
 
 struct VSOut
@@ -45,15 +45,22 @@ float4 sample_zero_border(float2 uv)
     return IconTex.Sample(LinearClamp, uv);
 }
 
-float4 sample_mip_falloff(float2 uv, float mip)
+// Keep the sampler from repeating opaque edge texels beyond a square icon.
+// A wider border on coarser mips gives a smooth falloff at the silhouette.
+float4 soft_sample(float2 uv, float mip, float width)
 {
-    float2 edge = smoothstep(-0.34, 0.04, uv) * (1.0 - smoothstep(0.96, 1.34, uv));
-    float mask = edge.x * edge.y;
-    if (mask <= 0.001)
-    {
-        return float4(0.0, 0.0, 0.0, 0.0);
-    }
-    return IconTex.SampleLevel(LinearClamp, clamp(uv, 0.02, 0.98), mip) * mask;
+    float2 edge = 1.0 - smoothstep(0.5 - width, 0.5 + width, abs(uv - 0.5));
+    return IconTex.SampleLevel(LinearClamp, saturate(uv), mip) * edge.x * edge.y;
+}
+
+float soft_shadow(float2 uv, float mip, float spread)
+{
+    float2 d = float2(spread, spread * 0.65);
+    return 0.36 * soft_sample(uv, mip, spread * 1.5).a
+         + 0.16 * (soft_sample(uv + d, mip, spread * 1.5).a
+                 + soft_sample(uv - d, mip, spread * 1.5).a
+                 + soft_sample(uv + float2(d.x, -d.y), mip, spread * 1.5).a
+                 + soft_sample(uv - float2(d.x, -d.y), mip, spread * 1.5).a);
 }
 
 float3 boost_chroma(float3 col)
@@ -64,52 +71,46 @@ float3 boost_chroma(float3 col)
     return mx > 0.005 ? saturate(boosted / max(mx, 0.45)) : float3(0.25, 0.58, 1.0);
 }
 
-float tight_edge_alpha(float2 uv, float r)
-{
-    float d = r * 0.7071;
-    float sum =
-        sample_zero_border(uv + float2( r,  0)).a +
-        sample_zero_border(uv + float2(-r,  0)).a +
-        sample_zero_border(uv + float2( 0,  r)).a +
-        sample_zero_border(uv + float2( 0, -r)).a +
-        sample_zero_border(uv + float2( d,  d)).a +
-        sample_zero_border(uv + float2(-d,  d)).a +
-        sample_zero_border(uv + float2( d, -d)).a +
-        sample_zero_border(uv + float2(-d, -d)).a;
-    return sum * 0.125;
-}
-
 float4 ps_main(VSOut i) : SV_TARGET
 {
     float4 tex = sample_zero_border(i.uv);
-
-    // Directional grounded contact shadow beneath icon silhouette.
-    float s0 = sample_zero_border(i.uv - float2(0.0, 0.042)).a;
-    float s1 = sample_zero_border(i.uv - float2(0.020, 0.050)).a;
-    float s2 = sample_zero_border(i.uv - float2(-0.020, 0.050)).a;
-    float s3 = sample_zero_border(i.uv - float2(0.0, 0.072)).a;
-    float s4 = sample_zero_border(i.uv - float2(0.036, 0.068)).a;
-    float s5 = sample_zero_border(i.uv - float2(-0.036, 0.068)).a;
-    float shadowMask = s0 * 0.28 + s1 * 0.18 + s2 * 0.18 + s3 * 0.18 + s4 * 0.09 + s5 * 0.09;
-    float shadowAlpha = shadowMask * 0.30 * (1.0 - tex.a);
-
     float hoverE = saturate(Highlight);
-    float topEdge = saturate((0.55 - i.uv.y) * 1.4) * saturate(1.0 - tight_edge_alpha(i.uv - float2(0.0, 0.015), 0.014));
-    float diag = i.uv.x * 0.68 + i.uv.y * 0.52;
-    float sheenBand = exp(-pow(diag - (0.15 + hoverE * 0.52), 2.0) * 32.0) * hoverE * 0.22 * tex.a;
-    float3 iconRgb = tex.rgb * (1.0 + hoverE * 0.14)
-        + float3(0.96, 0.98, 1.0) * (hoverE * topEdge * 0.18 * tex.a + sheenBand);
-    float3 glowRgb = float3(0.0, 0.0, 0.0);
+    float lift = saturate(abs(GlowParams.w) - 1.0);
+    bool dock = abs(GlowParams.w) >= 1.0;
+    float edgePx = clamp(1.1 / max(RectSize.x, 1.0), 0.008, 0.03);
+    float2 light = float2(0.38, 1.0) * edgePx;
+    float above = sample_zero_border(i.uv - light).a;
+    float below = sample_zero_border(i.uv + light).a;
+    float bevel = clamp(below - above, -1.0, 1.0);
+    float shadowAlpha = 0.0;
+    if (tex.a < 0.998)
+    {
+        float contact = soft_shadow(i.uv - float2(0.0, 0.029), 2.0, 0.021);
+        float ambient = soft_shadow(i.uv - float2(0.008, 0.074 + lift * 0.065),
+                                    3.65 + 0.55 * lift, 0.066 + 0.044 * lift);
+        float nearA = contact * lerp(0.44, 0.20, lift);
+        float farA = ambient * lerp(0.35, 0.25, lift);
+        shadowAlpha = (nearA + farA * (1.0 - nearA)) * (dock ? 1.0 : 0.58);
+    }
+
+    // Light only has room to brighten the energy not already reflected.
+    float diag = dot(i.uv, float2(0.66, 0.54));
+    float sweep = diag - lerp(-0.25, 1.38, hoverE);
+    float gloss = exp(-sweep * sweep * 25.0) * hoverE * 0.115;
+    float rimLight = saturate(bevel) * (dock ? 0.27 : 0.10);
+    float3 iconRgb = tex.rgb * (1.0 - saturate(-bevel) * 0.18);
+    iconRgb += max(tex.a - iconRgb, 0.0) * (rimLight + gloss + 0.038 * hoverE);
+    float3 glowRgb = 0.0;
     float glowA = 0.0;
 
     if (GlowMode > 0.5 && GlowColor.a > 0.005)
     {
         float rad = clamp(GlowParams.x > 0.1 ? GlowParams.x : 1.0, 0.5, 1.6);
         float spd = clamp(GlowParams.y > 0.05 ? GlowParams.y : 1.0, 0.2, 2.5);
-        float t = TimeSec * spd;
-        float2 guv = (i.uv - 0.5) / rad + 0.5;
-        float4 m4 = sample_mip_falloff(guv, 3.8);
-        float4 mSil = sample_mip_falloff(guv, 2.8);
+        float t = GlowParams.w < 0.0 ? 0.0 : TimeSec * spd;
+        float2 guv = (i.uv - 0.5) / (0.92 + 0.12 * rad) + 0.5;
+        float4 m4 = soft_sample(guv, 4.2, 0.19);
+        float4 mSil = soft_sample(guv, 3.2, 0.09);
         float3 iconChroma = boost_chroma(m4.rgb / max(m4.a, 0.08));
 
         // Sculpted silhouette-aware + soft radial glow with smooth vertical taper so it never looks like a milky square box.
@@ -117,23 +118,24 @@ float4 ps_main(VSOut i) : SV_TARGET
         float cLen = length(cD);
         float radialMask = 1.0 - smoothstep(0.54, 0.98, length((i.uv - 0.5) / 0.92));
         float edgeTaper = smoothstep(-0.38, 0.02, i.uv.y) * (1.0 - smoothstep(0.98, 1.38, i.uv.y));
-        float softHalo = (exp(-cLen * cLen * 3.1) * 0.52 + saturate(mSil.a) * 0.58) * radialMask * edgeTaper;
+        float softHalo = (exp(-cLen * cLen * 1.12) * 0.78 + m4.a * 0.40 + mSil.a * 0.28) * radialMask * edgeTaper;
         float coreHalo = exp(-cLen * cLen * 6.8) * radialMask * edgeTaper;
 
         // Sleek elliptical ambient reflection pool resting cleanly beneath the icon on the dock glass.
-        float2 floorD = (i.uv - float2(0.5, 0.93)) * float2(1.65 / rad, 4.2 / rad);
+        float2 floorD = (i.uv - float2(0.5, 0.99 + 0.08 * lift)) * float2(2.8 / rad, 7.0 / rad);
         float floorPool = exp(-dot(floorD, floorD)) * smoothstep(0.62, 0.96, i.uv.y) * radialMask * edgeTaper;
 
-        float tightRim = saturate(tight_edge_alpha(i.uv, 0.014 * rad) * 1.18 - tex.a) * (1.0 - tex.a) * 0.58;
-        float coreFil = saturate(tight_edge_alpha(i.uv, 0.015 * (0.9 + 0.1 * rad)) * 1.35 - tex.a) * (1.0 - tex.a);
+        float fillet = saturate(max(max(above, below), mSil.a) - tex.a);
+        float tightRim = fillet * 0.50;
+        float coreFil = fillet * 1.12;
 
         float wave = 0.5 + 0.5 * sin(t * 2.1 - PhaseOffset + (i.uv.x * 2.6 + i.uv.y * 1.8));
         float breathe = 0.86 + 0.14 * sin(t * 1.9 - PhaseOffset);
-        float idleFloor = (GlowColor2.a > 0.5 ? 0.22 : 0.0) * (0.35 + 0.65 * ActiveEnergy) * breathe;
-        float energy = saturate(max(idleFloor, hoverE + ActiveEnergy * 0.26)) * GlowColor.a;
+        float idleFloor = GlowColor2.a * (0.035 + 0.24 * ActiveEnergy) * breathe;
+        float energy = saturate(idleFloor + hoverE * (1.0 - idleFloor)) * GlowColor.a;
 
         // Keep user-picked custom colors rich & pure; avoid washing them out.
-        float iconMix = GlowParams.z > 0.5 ? 0.05 : 0.38;
+        float iconMix = GlowParams.z > 0.5 ? 0.0 : 0.21;
         float3 baseGlowCol = lerp(GlowColor.rgb, iconChroma, iconMix);
         float3 glowCol = baseGlowCol;
         float glowPower = 0.0;
@@ -152,7 +154,8 @@ float4 ps_main(VSOut i) : SV_TARGET
             glowCol = lerp(baseGlowCol, GlowColor2.rgb, 0.58 * caustic + 0.24 * harmonic);
             glowPower = (softHalo * 0.58 + coreHalo * 0.34) * (0.72 + 0.48 * caustic) + tightRim * (0.35 + hoverE * 0.65) + floorPool * 0.40;
             float scanPos = frac(t * 0.52 - PhaseOffset * 0.12) * 2.2 - 0.6;
-            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 40.0);
+            float delta = diag - scanPos;
+            float band = exp(-delta * delta * 40.0);
             sheen = band * hoverE * 0.22 * tex.a;
         }
         else if (GlowMode < 3.5)
@@ -169,7 +172,8 @@ float4 ps_main(VSOut i) : SV_TARGET
             glowCol = lerp(lerp(baseGlowCol, GlowColor2.rgb, wave), prism, GlowParams.z > 0.5 ? 0.32 : 0.72);
             glowPower = softHalo * 0.64 + coreHalo * 0.32 + tightRim * (0.28 + hoverE * 0.52) + floorPool * 0.36;
             float scanPos = frac(t * 0.46 - PhaseOffset * 0.14) * 2.2 - 0.6;
-            float band = exp(-pow((i.uv.x * 0.7 + i.uv.y * 0.5) - scanPos, 2.0) * 34.0);
+            float delta = diag - scanPos;
+            float band = exp(-delta * delta * 34.0);
             sheen = band * (0.08 + hoverE * 0.20) * tex.a;
         }
         else
@@ -184,14 +188,20 @@ float4 ps_main(VSOut i) : SV_TARGET
             sheen = (0.04 + 0.14 * hoverE) * corePulse * tex.a;
         }
 
-        // Rich saturated premultiplied optical glow without milky haze bleeding outside the icon.
-        float outside = (1.0 - tex.a) * radialMask * edgeTaper;
-        glowRgb = glowCol * (glowPower * energy * 0.72 * outside);
-        glowA = saturate(glowPower * energy * 0.28) * outside;
-        iconRgb += glowCol * (sheen + hoverE * 0.08 * tex.a);
+        // The luminous pool widens as the icon rises, with a falloff
+        // that stays inside the quad even at maximum radius.
+        float outside = radialMask * edgeTaper;
+        float2 spill = (i.uv - float2(0.5, 1.05 + 0.045 * lift)) * float2(3.0, 6.4);
+        glowPower += (0.18 + 0.28 * lift) * exp(-dot(spill, spill));
+        glowA = (1.0 - exp(-glowPower * energy * 1.10)) * outside;
+        glowRgb = saturate(glowCol) * glowA;
+        iconRgb += max(tex.a - iconRgb, 0.0) * glowCol * (sheen * 0.55 + hoverE * 0.035);
     }
 
-    float3 outRgb = saturate(iconRgb + glowRgb) * Opacity;
-    float outAlpha = saturate(tex.a + max(shadowAlpha, glowA)) * Opacity;
-    return float4(outRgb, outAlpha);
+    // Source-over composition in premultiplied space. Keep the contact
+    // shadow between the luminous glass and the original app artwork.
+    float reveal = (1.0 - tex.a) * (1.0 - shadowAlpha);
+    float3 rgb = min(iconRgb, tex.a) + glowRgb * reveal;
+    float alpha = tex.a + shadowAlpha * (1.0 - tex.a) + glowA * reveal;
+    return float4(rgb, alpha) * saturate(Opacity);
 }

@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use core_types::{DipRect, DockPosition, LayoutMode, MonitorInfo, PhysicalRect, WindowState};
+use core_types::{DipRect, DockPosition, LayoutMode, MonitorInfo, PhysicalRect};
 use physics::layout::LayoutFrame;
 use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::dcomp_surface::PresentOutcome;
@@ -10,14 +10,21 @@ use render_engine::{
     D2DOverlayRenderer, DCompSurface, GpuDevice, IndicatorDrawItem, MaterialFrameParams,
     MaterialUniforms, PanelRenderEngine, RenderFrameRequest, RenderScheduler,
 };
-use win_platform::icons::extract_app_icon_styled;
+mod app_icons;
+use app_icons::ensure_icon_uploaded;
 
 use crate::glow_style::{
     ResolvedIconGlow, build_dock_dividers, icon_hide_wave_offset, resolve_icon_glow,
 };
 use crate::state::VelorAppState;
 
+mod backdrop;
+pub use backdrop::capture_static_roi;
+pub use backdrop::check_dock_cover;
+
 pub struct RenderContext {
+    pub sound: [f32; 4],
+    pub wallpapers: render_engine::capture_dxgi::WallpaperFrames,
     pub gpu: GpuDevice,
     pub dcomp: DCompSurface,
     pub render_engine: PanelRenderEngine,
@@ -27,25 +34,7 @@ pub struct RenderContext {
     pub scheduler: RenderScheduler,
     pub hdr_info: HdrOutputInfo,
     pub use_capture: bool,
-}
-
-pub fn capture_static_roi(
-    bounds: PhysicalRect,
-    mon_bounds: PhysicalRect,
-    cap: &mut DesktopCaptureRoi,
-    gpu: &GpuDevice,
-    guard: &mut VelorAppState,
-) {
-    let bgra = win_platform::image_decode::sample_wallpaper_roi_bgra(bounds, mon_bounds)
-        .or_else(|| win_platform::desktop_snapshot::capture_desktop_roi_bgra(bounds));
-    if let Some(bgra) = bgra {
-        let w = bounds.width().max(1) as u32;
-        let h = bounds.height().max(1) as u32;
-        if cap.upload_bgra_fallback(&gpu.context, w, h, &bgra) {
-            guard.background_luma =
-                render_engine::luminance::estimate_luma_from_rgba_sample(&bgra).background_luma;
-        }
-    }
+    pub capture_allowed: bool,
 }
 
 #[must_use]
@@ -103,7 +92,10 @@ pub fn render_single_frame(
         .collect();
 
     let (sw, sh) = rctx.dcomp.size();
-    let has_live_bg = rctx.capture.as_ref().is_some_and(|c| c.has_valid_frame);
+    let has_live_bg = rctx
+        .capture
+        .as_ref()
+        .is_some_and(|c| c.has_valid_frame && (c.desktop_frame || !guard.dock_covered));
     let uniforms = build_uniforms(
         cur_frame,
         theme,
@@ -179,6 +171,12 @@ fn present_with_overlays(
     }
     crate::dock_drop_ui::draw_external_drop_overlay(cur_frame, theme, scale, guard, rctx);
     crate::wireframe_ui::draw_wireframe_overlay(cur_frame, scale, guard, rctx);
+    if guard.secondary_pass {
+        if rctx.dcomp.present_immediate().is_err() {
+            guard.gpu_recovery_needed |= rctx.gpu.is_device_lost();
+        }
+        return;
+    }
     if matches!(rctx.dcomp.present_checked(), PresentOutcome::DeviceLost(_)) {
         guard.gpu_recovery_needed = true;
     }
@@ -202,7 +200,7 @@ struct PreparedIconDraw {
 
 type TooltipAnchor = Option<(String, [f32; 2])>;
 
-fn compute_icon_geometry(
+pub(crate) fn compute_icon_geometry(
     idx: usize,
     item_rect: DipRect,
     item_scale: f32,
@@ -269,7 +267,7 @@ fn make_dragged_item(
         glow_mode: glow.mode,
         phase_offset: idx as f32 * 0.65,
         active_energy: 1.0,
-        glow_params: glow.params,
+        glow_params: [glow.params[0], glow.params[1], glow.params[2], 2.0],
         badge_count: app.badge_count,
     })
 }
@@ -304,12 +302,12 @@ fn push_item_draw_and_ind(
         (x_dip - sb.x) * scale + slide[0] + wave[0],
         (y_dip - sb.y) * scale + slide[1] + wave[1],
     );
-    let active_energy = if guard.hovered_index == Some(idx) {
-        1.0
-    } else if app.state == WindowState::Focused {
-        0.72
-    } else if app.window_count > 0 {
-        0.38
+    let focus = guard
+        .icon_focus
+        .get(idx)
+        .map_or(0.0, |s| s.value.clamp(0.0, 1.0));
+    let active_energy = if app.window_count > 0 {
+        0.18 + focus * 0.82
     } else {
         0.0
     };
@@ -317,18 +315,30 @@ fn push_item_draw_and_ind(
         .icon_glows
         .get(idx)
         .map_or((sz_dip / base - 1.0).max(0.0), |s| s.value);
+    let elevation = ((sz_dip / base - 1.0) * 1.7
+        + guard
+            .icon_bounce_y
+            .get(idx)
+            .map_or(0.0, |s| s.value / base * 2.0))
+    .clamp(0.0, 1.0);
+    let mut params = glow.params;
+    params[3] = if guard.config.animation_preset == config::schema::AnimationPreset::ReduceMotion {
+        -1.0
+    } else {
+        1.0 + elevation
+    };
     draw_icons.push(PreparedIconDraw {
         key: app.exe_path.clone(),
         pos: [px, py],
         size: [sz_dip * scale, sz_dip * scale],
-        highlight: hl,
+        highlight: hl.max(crate::dock_fx::light(guard, idx)),
         opacity: 1.0,
         glow_color: glow.color1,
         glow_color2: glow.color2,
         glow_mode: glow.mode,
         phase_offset: idx as f32 * 0.65,
         active_energy,
-        glow_params: glow.params,
+        glow_params: params,
         badge_count: app.badge_count,
     });
     if guard.hovered_index == Some(idx)
@@ -364,7 +374,7 @@ fn collect_draw_items(
         let Some(app) = guard.apps.get(idx) else {
             continue;
         };
-        ensure_icon_uploaded(&app.exe_path, guard.config.uniform_macos_icons, rctx);
+        ensure_icon_uploaded(app, guard.config.uniform_macos_icons, rctx);
         let glow = resolve_icon_glow(
             &guard.config,
             theme,
@@ -401,20 +411,6 @@ fn collect_draw_items(
         draw_icons.push(dragged);
     }
     (draw_icons, indicators, hovered_tip)
-}
-
-fn ensure_icon_uploaded(exe_path: &str, uniform_squircle: bool, rctx: &mut RenderContext) {
-    if rctx.icon_cache.get(exe_path).is_none()
-        && let Some(extracted) = extract_app_icon_styled(exe_path, 128, uniform_squircle)
-    {
-        let _ = rctx.icon_cache.get_or_upload(
-            &rctx.gpu.device,
-            exe_path,
-            extracted.width,
-            extracted.height,
-            &extracted.pixels_rgba,
-        );
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -474,14 +470,21 @@ fn build_uniforms(
         panel_center: [rel_cx, rel_cy],
         panel_half_size,
         cursor_pos,
-        tint_color: theme.tint_color,
+        tint_color: [
+            theme.tint_color[0],
+            theme.tint_color[1],
+            theme.tint_color[2],
+            (theme.tint_color[3] * theme.opacity_scale).clamp(0.0, 1.0),
+        ],
         rim_color: theme.rim_color,
         accent_color: theme.accent_color,
         corner_radius: theme.corner_radius * scale,
         squircle_power: theme.squircle_power,
         refraction_ior: theme.refraction_ior,
         chromatic_aberration: theme.chromatic_aberration,
-        specular_strength: theme.specular_strength * hdr_specular_scale,
+        specular_strength: theme.specular_strength
+            * hdr_specular_scale
+            * (1. + crate::dock_fx::light(guard, 1)),
         background_luma: if has_live_bg {
             guard.background_luma
         } else {

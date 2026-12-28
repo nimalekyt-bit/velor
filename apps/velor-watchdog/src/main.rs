@@ -12,6 +12,8 @@ struct Args {
     #[arg(long)]
     parent_pid: Option<u32>,
     #[arg(long)]
+    lease: Option<String>,
+    #[arg(long)]
     restore_now: bool,
 }
 
@@ -26,6 +28,13 @@ fn main() {
         return;
     };
 
+    if let Some(id) = args.lease {
+        if win_platform::watchdog::supervise(pid, &id).unwrap_or(false) {
+            let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+            win_platform::appbar::restore_default_work_area();
+        }
+        return;
+    }
     // SAFETY: Waiting on parent process handle and restoring Windows taskbar if parent exits unexpectedly.
     unsafe {
         if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {

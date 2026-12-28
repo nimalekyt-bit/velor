@@ -340,6 +340,11 @@ pub fn apply_popup_action(
         }
         PopupAction::OpenSettings => guard.open_settings_requested = true,
         PopupAction::ToggleFullMacos => toggle_full_macos_mode(guard),
+        PopupAction::OpenStart
+            if guard.config.win_key_action == core_types::WinKeyAction::VelorLauncher =>
+        {
+            guard.toggle_spotlight_requested = true
+        }
         PopupAction::OpenStart => win_platform::window_tracker::open_start_menu(),
         PopupAction::OpenExplorer => win_platform::window_tracker::open_explorer(),
         PopupAction::OpenTerminal => win_platform::window_tracker::open_terminal(),
@@ -402,12 +407,10 @@ fn toggle_full_macos_mode(guard: &mut VelorAppState) {
         && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
     if currently_full {
         guard.config.taskbar_mode = TaskbarMode::KeepWindows;
-        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
     } else {
         guard.config.layout = LayoutMode::DualBar;
         guard.config.position = DockPosition::Bottom;
         guard.config.taskbar_mode = TaskbarMode::ReplaceWindows;
-        let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
     }
     guard.island_width_spring = physics::Spring::new(0.0);
     guard.config_dirty = true;

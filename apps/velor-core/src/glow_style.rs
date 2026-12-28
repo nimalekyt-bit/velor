@@ -52,7 +52,10 @@ pub fn effective_glow_mode(cfg: &VelorConfig, theme: &ThemeConfig) -> f32 {
 
 #[must_use]
 pub fn is_animated_glow(cfg: &VelorConfig, theme: &ThemeConfig) -> bool {
-    cfg.glow_idle_flow && cfg.glow_intensity > 0.01 && effective_glow_mode(cfg, theme) >= 1.0
+    cfg.animation_preset != config::schema::AnimationPreset::ReduceMotion
+        && cfg.glow_idle_flow
+        && cfg.glow_intensity > 0.01
+        && effective_glow_mode(cfg, theme) >= 1.0
 }
 
 fn theme_glow_pair(theme: &ThemeConfig) -> ([f32; 3], [f32; 3]) {

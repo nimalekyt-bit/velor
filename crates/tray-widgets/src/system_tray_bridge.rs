@@ -23,6 +23,7 @@ use crate::tray_protocol::{
 };
 
 const WM_BRIDGE_QUIT: u32 = WM_APP + 1;
+const WM_RESCAN: u32 = WM_APP + 2;
 const NIN_SELECT: u32 = WM_USER;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,8 +44,7 @@ struct BridgeWindowContext {
     store: Arc<Mutex<TrayStore>>,
     visible_count: Arc<AtomicUsize>,
     last_clicked_rect: AnchorSlot,
-    explorer_hwnd: isize,
-    self_hwnd: isize,
+    created_msg: u32,
 }
 
 pub struct SystemTrayBridge {
@@ -121,8 +121,13 @@ impl SystemTrayBridge {
     }
 
     pub fn request_rescan(&self) {
-        if self.enabled {
-            broadcast_taskbar_created();
+        if self.enabled
+            && let Some(raw) = *self.proxy_hwnd.lock().expect("proxy hwnd lock")
+        {
+            // SAFETY: queue work on our own proxy thread. Do not broadcast on the render thread.
+            unsafe {
+                let _ = PostMessageW(HWND(raw as _), WM_RESCAN, WPARAM(0), LPARAM(0));
+            }
         }
     }
 
@@ -248,7 +253,6 @@ fn run_proxy_thread(
     last_clicked_rect: AnchorSlot,
     proxy_slot: Arc<Mutex<Option<isize>>>,
 ) {
-    let explorer_hwnd = find_explorer_taskbar().map_or(0, |h| h.0 as isize);
     // SAFETY: Creating hidden proxy Shell_TrayWnd window on its own dedicated message loop thread.
     unsafe {
         let Ok(hinst) = GetModuleHandleW(None) else {
@@ -300,8 +304,7 @@ fn run_proxy_thread(
             store,
             visible_count,
             last_clicked_rect,
-            explorer_hwnd,
-            self_hwnd: hwnd.0 as isize,
+            created_msg: RegisterWindowMessageW(w!("TaskbarCreated")),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(ctx) as isize);
         let _ = SetWindowPos(
@@ -387,7 +390,10 @@ unsafe extern "system" fn proxy_wnd_proc(
         return LRESULT(0);
     }
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const BridgeWindowContext };
-    if msg == WM_COPYDATA && !ptr.is_null() {
+    if !ptr.is_null() && handle_rescan(hwnd, msg, unsafe { (*ptr).created_msg }) {
+        return LRESULT(0);
+    }
+    if msg == WM_COPYDATA && !ptr.is_null() && lparam.0 != 0 {
         let ctx = unsafe { &*ptr };
         let cds = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
         if cds.dwData == 1 && !cds.lpData.is_null() && cds.cbData >= 8 + 152 {
@@ -413,8 +419,11 @@ unsafe extern "system" fn proxy_wnd_proc(
         {
             return res;
         }
-        if ctx.explorer_hwnd != 0 && ctx.explorer_hwnd != ctx.self_hwnd {
-            let target = HWND(ctx.explorer_hwnd as *mut core::ffi::c_void);
+        // A cached HWND may be stale after Explorer restarts. The lookup
+        // excludes our proxy and resolves the shell on the current desktop.
+        if let Some(target) = find_explorer_taskbar()
+            && target != hwnd
+        {
             let mut result = 0_usize;
             let ok = unsafe {
                 SendMessageTimeoutW(
@@ -436,4 +445,27 @@ unsafe extern "system" fn proxy_wnd_proc(
         return LRESULT(1);
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn handle_rescan(hwnd: HWND, msg: u32, created: u32) -> bool {
+    if msg != WM_RESCAN && (created == 0 || msg != created) {
+        return false;
+    }
+    // SAFETY: Our hidden window needs to remain discoverable after Explorer
+    // has recreated the taskbar. Only our explicit request broadcasts.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+    if msg == WM_RESCAN {
+        broadcast_taskbar_created();
+    }
+    true
 }

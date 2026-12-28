@@ -55,77 +55,191 @@ pub fn shutdown_surfaces_and_restore(
     endpoint_file: &Path,
 ) {
     let should_restore = !smoke_test
-        && (state.lock().expect("lock").config.taskbar_mode == TaskbarMode::ReplaceWindows
+        && (state.lock().expect("lock").replacement_ready
             || win_platform::taskbar_hider::was_taskbar_hidden());
     if should_restore {
         surfaces.work_area.disarm();
     }
+    let watchdog = surfaces.watchdog.take();
     drop(surfaces);
-    let _ = std::fs::remove_file(endpoint_file);
     if should_restore {
         let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
         win_platform::appbar::restore_default_work_area();
     }
+    if let Some(watchdog) = watchdog {
+        watchdog.lease.disarm();
+    }
+    let _ = std::fs::remove_file(endpoint_file);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct WorkAreaSignature {
+    layout: core_types::LayoutMode,
+    taskbar: TaskbarMode,
+    hidden: bool,
+    extra_bars: bool,
+    extra_docks: bool,
+    icon_size: u32,
+    smart_hide: bool,
+    edge: core_types::DockPosition,
+}
+impl WorkAreaSignature {
+    pub fn new(state: &VelorAppState) -> Self {
+        let cfg = &state.config;
+        Self {
+            layout: cfg.layout,
+            taskbar: cfg.taskbar_mode,
+            hidden: state.hidden_by_user,
+            extra_bars: cfg.display.multi_monitor_bars,
+            extra_docks: cfg.display.multi_monitor_docks,
+            icon_size: cfg.icon_size_dip.to_bits(),
+            smart_hide: cfg.smart_autohide,
+            edge: cfg.position,
+        }
+    }
 }
 
 pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut UiSurfaces) {
-    if smoke_test || guard.game_guard_paused {
+    if smoke_test
+        || guard.session_locked
+        || guard.game_guard_paused
+        || (guard.config.taskbar_mode == TaskbarMode::ReplaceWindows && !guard.replacement_ready)
+    {
         return;
     }
     let top_bar_enabled =
         guard.config.layout == core_types::LayoutMode::DualBar && !guard.hidden_by_user;
     let replace = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
     let dock_reserve = if replace && !guard.config.smart_autohide && !guard.hidden_by_user {
-        let thickness = guard.config.icon_size_dip + 24.0 + 18.0;
-        Some((guard.config.position, thickness))
+        use core_types::{DockPosition, LayoutMode};
+        let pos = guard.config.position;
+        let size = guard.config.icon_size_dip;
+        let horizontal = if pos == DockPosition::Top {
+            pos
+        } else {
+            DockPosition::Bottom
+        };
+        Some(match guard.config.layout {
+            LayoutMode::FullTaskbar => (horizontal, size.min(40.) + 16.),
+            LayoutMode::SplitIslands => (horizontal, size.min(42.) + 34.),
+            _ => (pos, size + 42.),
+        })
     } else {
         None
     };
-    if surfaces.work_area.sync_monitors(
+    surfaces.work_area.sync_monitors(
         top_bar_enabled,
         guard.config.display.multi_monitor_bars,
         replace,
         dock_reserve,
-    ) {
-        clamp_all_active_monitors(&surfaces.work_area);
-    }
+        guard.config.display.multi_monitor_docks && !guard.safe_mode,
+    );
 }
 
-pub fn clamp_all_active_monitors(work_area: &win_platform::appbar::WorkAreaReservation) {
-    for &(work, mon_bounds) in work_area.active_regions() {
-        win_platform::window_tracker::clamp_windows_to_work_area(work, mon_bounds);
-    }
-}
-
-pub fn ensure_watchdog_spawned(spawned: &mut bool) {
-    use std::os::windows::process::CommandExt;
-    use std::process::Stdio;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    if *spawned {
+pub fn clamp_all_active_monitors(
+    work_area: &win_platform::appbar::WorkAreaReservation,
+    guard: &VelorAppState,
+) {
+    if guard.session_locked
+        || (guard.config.taskbar_mode == TaskbarMode::ReplaceWindows && !guard.replacement_ready)
+    {
         return;
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let wd = dir.join("velor-watchdog.exe");
-        if !wd.exists() {
-            tracing::warn!(path = %wd.display(), "velor-watchdog.exe missing next to velor.exe");
-            return;
+    for &(work, mon_bounds) in work_area.active_regions() {
+        if guard
+            .monitors
+            .iter()
+            .any(|m| m.bounds == mon_bounds && !guard.fullscreen_on(m.id))
+        {
+            win_platform::window_tracker::clamp_windows_to_work_area(work, mon_bounds);
         }
-        if std::process::Command::new(wd)
+    }
+}
+
+pub struct Watchdog {
+    child: std::process::Child,
+    lease: win_platform::watchdog::Lease,
+}
+
+impl Watchdog {
+    fn start() -> Option<Self> {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let lease = win_platform::watchdog::Lease::create().ok()?;
+        let wd = std::env::current_exe()
+            .ok()?
+            .parent()?
+            .join("velor-watchdog.exe");
+        let child = Command::new(wd)
             .arg("--parent-pid")
             .arg(std::process::id().to_string())
+            .arg("--lease")
+            .arg(lease.id())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn()
-            .is_ok()
-        {
-            *spawned = true;
+            .ok()?;
+        Some(Self { child, lease })
+    }
+
+    fn status(&mut self) -> win_platform::watchdog::Status {
+        match self.child.try_wait() {
+            Ok(None) => self.lease.pulse(),
+            _ => win_platform::watchdog::Status::Failed,
         }
+    }
+}
+
+/// Called from the UI thread at startup, when switching mode and at least once
+/// per two seconds, including idle and Game Guard. Never block a frame on launch.
+pub fn ensure_watchdog_spawned(
+    smoke_test: bool,
+    guard: &mut VelorAppState,
+    surfaces: &mut UiSurfaces,
+) {
+    use win_platform::watchdog::Status;
+    if smoke_test {
+        return;
+    }
+    if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows && !guard.safe_mode {
+        if surfaces.watchdog.is_none() {
+            surfaces.watchdog = Watchdog::start();
+        }
+        match surfaces.watchdog.as_mut().map(Watchdog::status) {
+            Some(Status::Starting) => return,
+            Some(Status::Ready) => {
+                if guard.game_guard_paused && !guard.replacement_ready {
+                    return;
+                }
+                let ready = win_platform::taskbar_hider::hide_explorer_taskbar();
+                if ready != guard.replacement_ready {
+                    guard.backdrop_refresh_requested = true;
+                }
+                guard.replacement_ready = ready;
+                if !ready && win_platform::taskbar_hider::was_taskbar_hidden() {
+                    // A partial replacement should never leave a monitor without a bar.
+                    let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+                    surfaces.work_area.disarm();
+                    win_platform::appbar::restore_default_work_area();
+                }
+                return;
+            }
+            _ => {
+                tracing::warn!("watchdog unavailable or lease revoked, restoring Windows");
+                guard.config.taskbar_mode = TaskbarMode::KeepWindows;
+                guard.config_dirty = true;
+            }
+        }
+    }
+    guard.replacement_ready = false;
+    if win_platform::taskbar_hider::was_taskbar_hidden() {
+        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+        surfaces.work_area.disarm();
+        win_platform::appbar::restore_default_work_area();
+    }
+    if let Some(watchdog) = surfaces.watchdog.take() {
+        watchdog.lease.disarm();
     }
 }

@@ -1,9 +1,11 @@
 use config::ThemeConfig;
 use core_types::{TaskbarMode, WindowId};
 use i18n::I18nService;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use win_platform::window_tracker::{activate_window, launch_path};
+use win_platform::window_tracker::{activate_if_current, launch_path};
+mod documents;
+pub mod home;
+mod program_index;
+pub use program_index::ProgramIndex;
 
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
@@ -11,10 +13,18 @@ use crate::state::VelorAppState;
 use crate::spotlight_rows::clean_path_subtitle;
 pub use crate::spotlight_rows::push_spot_row;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum EntryTarget {
-    Window(WindowId),
+    Page(home::Page),
+    NativeStart,
+    Notifications,
+    QuickSettings,
+    PowerDialog,
+    Lock,
+    Window(WindowId, u32),
     Path(String),
+    Program(String),
+    Recent(String),
     CopyText(String),
     VelorSettings,
     ControlCenter,
@@ -35,14 +45,24 @@ pub struct SpotEntry {
     pub target: EntryTarget,
 }
 
-pub fn execute_entry(target: &EntryTarget, guard: &mut VelorAppState, theme: &mut ThemeConfig) {
+pub fn execute_entry(
+    target: &EntryTarget,
+    guard: &mut VelorAppState,
+    theme: &mut ThemeConfig,
+) -> bool {
     match target {
-        EntryTarget::Window(wid) => activate_window(*wid),
-        EntryTarget::Path(path) => {
-            let _ = launch_path(path);
+        EntryTarget::Page(_) => return false,
+        EntryTarget::PowerDialog => return win_platform::window_tracker::power_dialog(),
+        EntryTarget::Lock => return win_platform::window_tracker::lock_session(),
+        EntryTarget::Notifications => win_platform::window_tracker::open_notification_center(),
+        EntryTarget::QuickSettings => win_platform::window_tracker::open_quick_settings(),
+        EntryTarget::NativeStart => win_platform::window_tracker::open_start_menu(),
+        EntryTarget::Window(wid, pid) => return activate_if_current(*wid, *pid),
+        EntryTarget::Path(path) | EntryTarget::Program(path) | EntryTarget::Recent(path) => {
+            return launch_path(path);
         }
         EntryTarget::CopyText(text) => {
-            let _ = win_platform::clipboard::copy_text(text);
+            return win_platform::clipboard::copy_text(text);
         }
         EntryTarget::VelorSettings => guard.open_settings_requested = true,
         EntryTarget::ControlCenter => guard.toggle_control_center_requested = true,
@@ -64,171 +84,192 @@ pub fn execute_entry(target: &EntryTarget, guard: &mut VelorAppState, theme: &mu
         }
         EntryTarget::RestoreTaskbar => {
             guard.config.taskbar_mode = TaskbarMode::KeepWindows;
-            let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
             guard.config_dirty = true;
         }
     }
+    true
 }
 
-pub fn build_catalog(guard: &VelorAppState, i18n: &I18nService) -> Vec<SpotEntry> {
-    let mut seen = HashSet::new();
-    let mut items = Vec::new();
+fn append_actions(items: &mut Vec<SpotEntry>, i18n: &I18nService) {
+    let ru = i18n.active_locale().starts_with("ru");
     let actions = [
         (
-            "Velor: Settings",
-            "spotlight-cmd",
+            i18n.text("settings-title"),
             [0.18, 0.56, 1.0],
             EntryTarget::VelorSettings,
         ),
         (
-            "Velor: Control Center",
-            "spotlight-cmd",
+            i18n.text("cc-title"),
             [0.34, 0.42, 0.96],
             EntryTarget::ControlCenter,
         ),
         (
-            "Velor: Next Theme",
-            "spotlight-cmd",
+            if ru {
+                "Следующая тема Velor"
+            } else {
+                "Next Velor theme"
+            }
+            .into(),
             [0.76, 0.34, 0.88],
             EntryTarget::NextTheme,
         ),
         (
-            "Terminal",
-            "spotlight-cmd",
+            i18n.text("menu-terminal"),
             [0.22, 0.24, 0.30],
             EntryTarget::Terminal,
         ),
         (
-            "Task Manager",
-            "spotlight-cmd",
+            i18n.text("sys-task-manager"),
             [0.18, 0.68, 0.48],
             EntryTarget::TaskManager,
         ),
         (
-            "Toggle Desktop Icons",
-            "spotlight-cmd",
+            i18n.text("cc-clean-desktop"),
             [0.92, 0.56, 0.18],
             EntryTarget::ToggleDesktopIcons,
         ),
         (
-            "Restore Windows Taskbar",
-            "spotlight-cmd",
+            if ru {
+                "Вернуть панель задач Windows"
+            } else {
+                "Restore Windows taskbar"
+            }
+            .into(),
             [0.84, 0.30, 0.32],
             EntryTarget::RestoreTaskbar,
         ),
     ];
-    for (title, tag_key, col, target) in actions {
-        seen.insert(title.to_lowercase());
+    let cmd = i18n.text("spotlight-cmd");
+    for (title, col, target) in actions {
         items.push(SpotEntry {
-            title: title.to_owned(),
-            subtitle: i18n.text(tag_key),
-            kind_tag: i18n.text(tag_key),
+            title,
+            subtitle: cmd.clone(),
+            kind_tag: cmd.clone(),
             badge_color: col,
             icon_path: None,
             target,
         });
     }
-    for app in &guard.apps {
-        if let Some(wid) = app.primary_hwnd
-            && seen.insert(app.title.to_lowercase())
-        {
-            items.push(SpotEntry {
-                title: app.title.clone(),
-                subtitle: clean_path_subtitle(&app.exe_path, &i18n.text("spotlight-open")),
-                kind_tag: i18n.text("spotlight-open"),
-                badge_color: [0.14, 0.54, 0.92],
-                icon_path: Some(app.exe_path.clone()),
-                target: EntryTarget::Window(wid),
-            });
+}
+
+pub fn build_catalog(guard: &VelorAppState, i18n: &I18nService) -> Vec<SpotEntry> {
+    let mut items =
+        Vec::with_capacity(guard.windows.len() + guard.program_index.programs.len() + 7);
+    append_actions(&mut items, i18n);
+    home::append_shortcuts(&mut items, i18n.active_locale().starts_with("ru"));
+    let open = i18n.text("spotlight-open");
+    let app = i18n.text("spotlight-app");
+    let mut same_title = std::collections::HashMap::new();
+    for w in &guard.windows {
+        let key = (&w.title, &w.exe_path);
+        let ordinal = same_title.entry(key).or_insert(0usize);
+        *ordinal += 1;
+        let mut subtitle = clean_path_subtitle(&w.exe_path, &open);
+        if *ordinal > 1 {
+            subtitle.push_str(&format!(" · {ordinal}"));
         }
+        items.push(SpotEntry {
+            title: w.title.clone(),
+            subtitle,
+            kind_tag: open.clone(),
+            badge_color: [0.14, 0.54, 0.92],
+            icon_path: Some(w.exe_path.clone()),
+            target: EntryTarget::Window(w.id, w.pid),
+        });
     }
-    for root in start_menu_dirs() {
-        scan_lnk_dir(&root, 0, &mut seen, &mut items, i18n);
+    for program in &guard.program_index.programs {
+        items.push(SpotEntry {
+            title: program.title.clone(),
+            subtitle: if program.packaged {
+                "Windows".into()
+            } else {
+                clean_path_subtitle(&program.path, &app)
+            },
+            kind_tag: app.clone(),
+            badge_color: [0.24, 0.50, 0.86],
+            icon_path: Some(program.path.clone()),
+            target: EntryTarget::Program(program.path.clone()),
+        });
     }
+    home::append_search_links(&mut items, i18n.active_locale().starts_with("ru"));
+    let ru = i18n.active_locale().starts_with("ru");
+    items.extend(guard.program_index.recent.iter().cloned().map(|mut item| {
+        if let EntryTarget::Path(file) = item.target {
+            item.target = EntryTarget::Recent(file);
+        }
+        item.kind_tag = if ru { "Недавние" } else { "Recent" }.into();
+        item.subtitle = if ru {
+            "История Windows"
+        } else {
+            "Windows history"
+        }
+        .into();
+        item
+    }));
+    items.extend(guard.program_index.documents.iter().map(|d| d.entry(ru)));
     items
 }
 
-fn start_menu_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Ok(pd) = std::env::var("ProgramData") {
-        dirs.push(Path::new(&pd).join(r"Microsoft\Windows\Start Menu\Programs"));
-    }
-    if let Ok(ad) = std::env::var("APPDATA") {
-        dirs.push(Path::new(&ad).join(r"Microsoft\Windows\Start Menu\Programs"));
-    }
-    dirs
-}
-
-fn scan_lnk_dir(
-    dir: &Path,
-    depth: u8,
-    seen: &mut HashSet<String>,
-    out: &mut Vec<SpotEntry>,
-    i18n: &I18nService,
-) {
-    if depth > 2 || out.len() > 160 {
-        return;
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for ent in rd.flatten() {
-        let p = ent.path();
-        if p.is_dir() {
-            scan_lnk_dir(&p, depth + 1, seen, out, i18n);
-        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
-        {
-            let lower = stem.to_lowercase();
-            if lower.contains("uninstall") || !seen.insert(lower) {
-                continue;
-            }
-            let p_str = p.to_string_lossy().into_owned();
-            out.push(SpotEntry {
-                title: stem.to_owned(),
-                subtitle: clean_path_subtitle(&p_str, &i18n.text("spotlight-app")),
-                kind_tag: i18n.text("spotlight-app"),
-                badge_color: [0.24, 0.50, 0.86],
-                icon_path: Some(p_str.clone()),
-                target: EntryTarget::Path(p_str),
-            });
-        }
-    }
-}
-
-pub fn score_catalog(catalog: &[SpotEntry], query: &str, max_rows: usize) -> Vec<usize> {
-    let q = query.trim().to_lowercase();
-    let mut scored: Vec<(i32, usize)> = Vec::new();
-    for (idx, item) in catalog.iter().enumerate() {
-        if q.is_empty() {
-            if matches!(
-                item.target,
-                EntryTarget::VelorSettings
-                    | EntryTarget::ControlCenter
-                    | EntryTarget::NextTheme
-                    | EntryTarget::Terminal
-                    | EntryTarget::Window(_)
-            ) {
-                scored.push((idx as i32, idx));
-            }
-            continue;
-        }
-        let title_l = item.title.to_lowercase();
-        let sub_l = item.subtitle.to_lowercase();
-        if title_l.starts_with(&q) {
-            scored.push((0, idx));
-        } else if title_l.contains(&q) {
-            scored.push((1, idx));
-        } else if sub_l.contains(&q) {
-            scored.push((2, idx));
-        }
-    }
-    scored.sort_by_key(|&(score, idx)| (score, idx));
-    scored
-        .into_iter()
-        .map(|(_, idx)| idx)
-        .take(max_rows)
+fn swap_layout(query: &str) -> String {
+    let latin = "qwertyuiop[]asdfghjkl;'zxcvbnm,./".chars();
+    let russian = "йцукенгшщзхъфывапролджэячсмитьбю.".chars();
+    let pairs = latin.zip(russian);
+    let to_latin = query.chars().any(|c| ('а'..='я').contains(&c));
+    query
+        .chars()
+        .map(|ch| {
+            pairs
+                .clone()
+                .find_map(|(en, ru)| {
+                    if to_latin {
+                        (ru == ch).then_some(en)
+                    } else {
+                        (en == ch).then_some(ru)
+                    }
+                })
+                .unwrap_or(ch)
+        })
         .collect()
+}
+
+fn score(title: &str, subtitle: &str, query: &str) -> Option<u8> {
+    if title == query {
+        Some(0)
+    } else if title.starts_with(query) {
+        Some(1)
+    } else if title.contains(query) {
+        Some(2)
+    } else if query.contains(' ') && query.split_whitespace().all(|word| title.contains(word)) {
+        Some(3)
+    } else if subtitle.contains(query) {
+        Some(4)
+    } else {
+        None
+    }
+}
+
+pub fn score_catalog(catalog: &[SpotEntry], query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return (0..catalog.len()).collect();
+    }
+    let alt = swap_layout(&q);
+    let mut scored = Vec::new();
+    for (idx, item) in catalog.iter().enumerate() {
+        let title = item.title.to_lowercase();
+        let subtitle = item.subtitle.to_lowercase();
+        let rank = score(&title, &subtitle, &q).or_else(|| {
+            if q == alt {
+                return None;
+            }
+            score(&title, &subtitle, &alt).map(|rank| rank + 5)
+        });
+        if let Some(rank) = rank {
+            scored.push((rank, idx));
+        }
+    }
+    scored.sort_unstable();
+    scored.into_iter().map(|(_, idx)| idx).collect()
 }
 
 pub fn make_calc_entry(expr: &str, result: &str, i18n: &I18nService) -> SpotEntry {
@@ -245,7 +286,7 @@ pub fn make_calc_entry(expr: &str, result: &str, i18n: &I18nService) -> SpotEntr
 #[must_use]
 pub fn eval_math_expr(input: &str) -> Option<String> {
     let trimmed = input.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > 256 {
         return None;
     }
     let has_digit = trimmed.bytes().any(|b| b.is_ascii_digit());
@@ -409,5 +450,39 @@ pub fn ensure_spot_icon(path: &str, uniform: bool, rctx: &mut crate::frame_rende
             ext.height,
             &ext.pixels_rgba,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn multiword_search_prefers_contiguous_match() {
+        assert_eq!(score("visual studio code", "", "studio code"), Some(2));
+        assert_eq!(score("visual studio code", "", "code visual"), Some(3));
+        assert_eq!(score("visual studio code", "", "studio viewer"), None);
+    }
+    #[test]
+    fn typo_layout_matches_in_both_directions() {
+        assert_eq!(swap_layout("сркщьу"), "chrome");
+        assert_eq!(swap_layout("ghbdtn"), "привет");
+    }
+    #[test]
+    fn search_keeps_all_equal_titles_in_input_order() {
+        let catalog: Vec<_> = (0..12)
+            .map(|id| SpotEntry {
+                title: "Chrome".into(),
+                subtitle: "Web".into(),
+                kind_tag: String::new(),
+                badge_color: [0.; 3],
+                icon_path: None,
+                target: EntryTarget::Window(WindowId(id), 1),
+            })
+            .collect();
+        assert_eq!(
+            score_catalog(&catalog, "сркщьу"),
+            (0..12).collect::<Vec<_>>()
+        );
+        assert_eq!(score_catalog(&catalog, "").len(), 12);
     }
 }

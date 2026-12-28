@@ -163,6 +163,34 @@ mod tests {
     }
 
     #[test]
+    fn reserving_top_bar_in_windows_does_not_move_dock_twice() {
+        for dpi in [96, 120, 144, 192] {
+            let mut mon = make_monitor(2560, 1440, dpi);
+            let bounds = |m: &MonitorInfo| {
+                compute_layout(LayoutInput {
+                    monitor: m,
+                    mode: LayoutMode::DualBar,
+                    position: DockPosition::Top,
+                    use_work_area: true,
+                    item_count: 8,
+                    icon_size_dip: 48.,
+                    spacing_dip: 8.,
+                    max_content_width_ultrawide: 2200.,
+                    cursor_local_dip: None,
+                    magnification_scale: 1.4,
+                    magnification_radius_dip: 140.,
+                })
+                .surface_bounds
+            };
+            let before = bounds(&mon);
+            mon.work_area.top = mon.bounds.top + (26. * mon.scale_factor().factor()).round() as i32;
+            let after = bounds(&mon);
+            assert!((before.y - after.y).abs() <= 0.5);
+            assert_eq!(before.width, after.width);
+        }
+    }
+
+    #[test]
     fn dual_bar_supports_all_positions_below_top_bar() {
         let mon = make_monitor(1920, 1080, 96);
         let (lw, lh) = mon.logical_size();

@@ -1,12 +1,16 @@
 use std::path::Path;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_SHADER_RESOURCE, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
     D3D11_VIEWPORT, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader,
-    ID3D11RenderTargetView, ID3D11VertexShader,
+    ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11VertexShader,
 };
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
 
 use crate::materials::compile_or_embedded;
-use crate::materials::d3d_helpers::{create_dynamic_cb, create_ps, create_vs, update_cb};
+use crate::materials::d3d_helpers::{
+    create_dynamic_cb, create_linear_sampler, create_ps, create_vs, update_cb,
+};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -26,12 +30,20 @@ pub struct LiveWallpaperUniforms {
     pub audio_level: f32,
     pub mode: f32,
     pub speed: f32,
+    pub intensity: f32,
+    pub interactive: f32,
+    pub bloom: f32,
+    pub detail: f32,
+    pub sound: [f32; 4],
+    pub finger: [[f32; 4]; 12],
 }
 
 pub struct LiveWallpaperRenderer {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
     cb: ID3D11Buffer,
+    sampler: ID3D11SamplerState,
+    rain_srv: Option<ID3D11ShaderResourceView>,
 }
 
 impl LiveWallpaperRenderer {
@@ -50,12 +62,67 @@ impl LiveWallpaperRenderer {
             "main",
             "ps_5_0",
         )?;
-        // SAFETY: Creating D3D11 shader objects and dynamic constant buffer from validated bytecode.
+        // SAFETY: Creating D3D11 shader objects, sampler, and dynamic constant buffer from validated bytecode.
         unsafe {
             let vs = create_vs(device, &vs_bytes)?;
             let ps = create_ps(device, &ps_bytes)?;
             let cb = create_dynamic_cb(device, std::mem::size_of::<LiveWallpaperUniforms>())?;
-            Ok(Self { vs, ps, cb })
+            let sampler = create_linear_sampler(device)?;
+            Ok(Self {
+                vs,
+                ps,
+                cb,
+                sampler,
+                rain_srv: None,
+            })
+        }
+    }
+
+    pub fn set_rain_backdrop_rgba(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
+            return;
+        }
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let init = D3D11_SUBRESOURCE_DATA {
+            pSysMem: rgba.as_ptr().cast(),
+            SysMemPitch: width * 4,
+            SysMemSlicePitch: 0,
+        };
+        // SAFETY: Uploading caller-owned RGBA8 backdrop texture for GlassRain refraction sampling.
+        unsafe {
+            let mut tex = None;
+            if device
+                .CreateTexture2D(&desc, Some(&init), Some(&mut tex))
+                .is_ok()
+                && let Some(t) = tex
+            {
+                let mut srv = None;
+                if device
+                    .CreateShaderResourceView(&t, None, Some(&mut srv))
+                    .is_ok()
+                {
+                    self.rain_srv = srv;
+                }
+            }
         }
     }
 
@@ -86,7 +153,13 @@ impl LiveWallpaperRenderer {
             context.VSSetShader(&self.vs, None);
             context.PSSetShader(&self.ps, None);
             context.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+            context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+            if let Some(ref srv) = self.rain_srv {
+                context.PSSetShaderResources(0, Some(&[Some(srv.clone())]));
+            }
             context.Draw(3, 0);
+            let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
+            context.PSSetShaderResources(0, Some(&null_srv));
         }
     }
 }

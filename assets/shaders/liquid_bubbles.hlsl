@@ -16,6 +16,7 @@ cbuffer BubbleParams : register(b0)
     float HasLiveBg;
     float2 CursorPx;
     float4 Rects[16];      // (cx, cy, half_w, half_h) in px
+    float4 Sound;
     float4 RadiiFlags[16]; // (corner_radius_px, is_white_active, hover_amount, 0)
 };
 
@@ -120,6 +121,18 @@ float4 main(PSIn i) : SV_TARGET
     body += RimColor.rgb * (domeSheen * 0.07 + cursorGlow);
     float arcSpec = rimLine * (0.24 + 0.92 * topLeft + 0.48 * botRight) * RimColor.a * (1.0 + bestHover * 0.45);
     body += RimColor.rgb * (lens * 0.16 * (0.35 + 0.65 * topLeft) + arcSpec);
+    // Frequency-dependent reflections travel along the perimeter only.
+    // The inner face stays clear for text, icons and artwork.
+    float2 uv = (px - bestRect.xy) / max(bestRect.zw, 1.0);
+    float bass = saturate(0.5 + 0.5 * uv.y);
+    float mid = saturate(0.5 + 0.5 * uv.x);
+    float ray = uv.x - 0.55 * uv.y - (Sound.x - Sound.y) * 0.87;
+    float flare = exp2(-ray * ray * 13.0);
+    float3 wash = float3(0.25,0.52,1.0) * (Sound.x * bass)
+                + float3(0.16,0.94,0.81) * (Sound.y * mid)
+                + float3(0.85,0.44,1.0) * (Sound.z * (1.0 - bass));
+    body += wash * (0.19 * lens + 0.26 * rimLine)
+          + float3(0.56,0.81,1.0) * (0.49 * Sound.w * flare * lens);
     body = saturate(applyDither(body, px));
 
     float bodyAlpha = lerp(saturate(TintColor.a + 0.34 + rimLine * 0.42), 1.0, HasLiveBg);

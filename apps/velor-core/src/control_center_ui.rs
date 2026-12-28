@@ -21,7 +21,6 @@ pub const CC_H_DIP: f32 = 478.0;
 pub struct CcDrawCtx<'a> {
     pub s: f32,
     pub alpha: f32,
-    pub time_sec: f32,
     pub fg: [f32; 4],
     pub sub: [f32; 4],
     pub net_online: bool,

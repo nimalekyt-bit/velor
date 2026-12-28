@@ -160,7 +160,8 @@ impl ControlCenterPopup {
         theme: &mut ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
-        let mut dirty = self.now_playing.as_ref().is_some_and(|n| n.is_playing)
+        let mut dirty = self.now_playing.is_some()
+            && guard.config.audio_header
             && self.last_eq_frame.elapsed().as_millis() >= 33;
         if dirty {
             self.last_eq_frame = Instant::now();
@@ -190,13 +191,10 @@ impl ControlCenterPopup {
             self.host.hide();
             return true;
         }
-        if rctx.use_capture
-            && let Some(ref mut cap) = self.capture
-            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
-        {
+        if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
             dirty = true;
         }
-        if self.needs_redraw || dirty {
+        if self.needs_redraw || dirty || guard.sound.repaint {
             self.needs_redraw = false;
             self.render(time_sec, i18n, guard, theme, rctx);
         }
@@ -257,8 +255,11 @@ impl ControlCenterPopup {
                     );
                 }
             }
-            HostWindowEvent::RightClick { .. } => {
-                if let Some(a) = toggle_master_mute() {
+            HostWindowEvent::RightClick { local_y, .. } => {
+                if !(326.0..=395.0).contains(&(local_y as f32 / self.scale - FLOATING_SHADOW_PAD)) {
+                    self.closing = true;
+                    win_platform::window_tracker::open_quick_settings();
+                } else if let Some(a) = toggle_master_mute() {
                     self.volume = a.volume_scalar;
                     self.muted = a.muted;
                 }
@@ -419,6 +420,7 @@ impl ControlCenterPopup {
                 bg_srv,
                 bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
+                    sound: rctx.sound,
                     surface_size: [sw as f32, sh as f32],
                     count: count as f32,
                     alpha,
@@ -433,7 +435,7 @@ impl ControlCenterPopup {
                 icons: &art_icons,
             },
         );
-        self.draw_overlay(alpha, dark, time_sec, i18n, guard, theme, rctx);
+        self.draw_overlay(alpha, dark, i18n, guard, theme, rctx);
         let _ = self.dcomp.present_immediate();
     }
 
@@ -442,7 +444,6 @@ impl ControlCenterPopup {
         &self,
         alpha: f32,
         dark: bool,
-        time_sec: f32,
         i18n: &I18nService,
         guard: &VelorAppState,
         theme: &ThemeConfig,
@@ -462,7 +463,6 @@ impl ControlCenterPopup {
         let mut cmds = build_control_center_cmds(&CcDrawCtx {
             s: self.scale,
             alpha,
-            time_sec,
             fg,
             sub: [fg[0], fg[1], fg[2], 0.76 * alpha],
             net_online: self.net_online,

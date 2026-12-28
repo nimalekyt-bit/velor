@@ -15,6 +15,45 @@ use crate::intellihide::IntelliHideController;
 use crate::state::VelorAppState;
 use crate::ui_surfaces::{UiSurfaces, init_render_context, update_bounds_and_capture};
 
+/// Display notifications and the periodic topology poll can both replace the
+/// monitor list. Use the same primary output for layout, hit testing and rendering.
+pub fn sync_primary_monitor(
+    smoke_test: bool,
+    current: &mut MonitorInfo,
+    guard: &mut VelorAppState,
+    rctx: &mut RenderContext,
+    surfaces: &mut UiSurfaces,
+) {
+    let Some(next) = guard
+        .monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .or_else(|| guard.monitors.first())
+    else {
+        return;
+    };
+    if next.id == current.id
+        && next.bounds == current.bounds
+        && next.dpi == current.dpi
+        && next.refresh_hz == current.refresh_hz
+    {
+        current.work_area = next.work_area;
+        return;
+    }
+    current.clone_from(next);
+    surfaces.top_bar = None;
+    surfaces.previews.clear();
+    guard.cursor_local_dip = None;
+    guard.backdrop_refresh_requested = true;
+    guard.icon_cache_dirty = true;
+    rctx.scheduler.target_hz = current.refresh_hz.max(1);
+    rctx.scheduler.request_redraw();
+    if let Some(cap) = &mut rctx.capture {
+        cap.invalidate();
+    }
+    crate::autostart::sync_work_area(smoke_test, guard, surfaces);
+}
+
 #[must_use]
 pub fn frame_to_abs_rect(mon: &MonitorInfo, frame: &LayoutFrame) -> PhysicalRect {
     let phys = frame.surface_bounds.to_physical(mon.scale_factor());
@@ -73,7 +112,7 @@ pub fn start_dock_hotkey_hook(
     if smoke_test {
         return None;
     }
-    let enabled = state.lock().expect("lock").config.taskbar_mode == TaskbarMode::ReplaceWindows;
+    let enabled = state.lock().expect("lock").replacement_ready;
     Some(DockHotkeyHook::start(enabled))
 }
 
@@ -85,11 +124,48 @@ pub fn poll_dock_hotkeys(
     let Some((hook, slot_rx)) = kbd_hook else {
         return;
     };
-    hook.set_enabled(
-        guard.config.taskbar_mode == TaskbarMode::ReplaceWindows && !guard.game_guard_paused,
-    );
+    let enabled = guard.replacement_ready
+        && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows
+        && guard.fullscreen_monitor.is_none()
+        && !guard.session_locked
+        && !guard.safe_mode;
+    let launcher =
+        enabled && guard.config.win_key_action == core_types::WinKeyAction::VelorLauncher;
+    let slots = if enabled {
+        guard
+            .apps
+            .iter()
+            .filter(|app| {
+                !matches!(
+                    app.id.as_str(),
+                    "velor:recycle_bin" | "velor:stack_downloads"
+                )
+            })
+            .take(9)
+            .count() as u8
+    } else {
+        0
+    };
+    let fresh = hook.configure(slots, launcher);
+    let switching = fresh && rctx.overlay.is_some() && crate::switcher::available(guard);
+    win_platform::keyboard_hook::switch::enable(switching);
     while let Ok(slot) = slot_rx.try_recv() {
-        if crate::actions::activate_dock_slot(guard, slot as usize) {
+        if slot >= win_platform::keyboard_hook::switch::NEXT {
+            if switching {
+                guard.switch_commands.push(slot);
+            }
+            continue;
+        }
+        if !fresh || !enabled {
+            continue;
+        }
+        if slot == win_platform::keyboard_hook::LAUNCHER && launcher {
+            guard.toggle_spotlight_requested = true;
+            rctx.scheduler.request_redraw();
+        } else if slot > 0
+            && slot <= slots
+            && crate::actions::activate_dock_slot(guard, slot as usize)
+        {
             rctx.scheduler.request_redraw();
         }
     }
@@ -106,7 +182,9 @@ pub fn sync_game_guard_visibility(
     }
     if guard.game_guard_paused || guard.session_locked || guard.hidden_by_user || guard.auto_hidden
     {
-        if guard.hide_spring.value <= 0.008 && guard.host_visible {
+        if (guard.game_guard_paused || guard.session_locked || guard.hide_spring.value <= 0.008)
+            && guard.host_visible
+        {
             host.hide();
             guard.host_visible = false;
         }
@@ -157,7 +235,8 @@ pub fn check_and_recover_gpu(
     }
 
     guard.gpu_recovery_needed = false;
-    if let Some(new_ctx) = rebuilt {
+    if let Some(mut new_ctx) = rebuilt {
+        new_ctx.capture_allowed = rctx.capture_allowed;
         *rctx = new_ctx;
         guard.icon_cache_dirty = true;
         guard.backdrop_refresh_requested = true;
@@ -167,5 +246,21 @@ pub fn check_and_recover_gpu(
     } else {
         tracing::error!("GPU device recovery failed on all attempts");
         false
+    }
+}
+
+pub fn sync_shortcut(
+    smoke_test: bool,
+    host: &win_platform::window_host::HostWindow,
+    guard: &mut crate::state::VelorAppState,
+) {
+    let shortcut = guard.config.spotlight_shortcut;
+    if !smoke_test && guard.spotlight_shortcut != Some(shortcut) {
+        guard.spotlight_registered =
+            host.set_spotlight_shortcut(shortcut, guard.spotlight_registered);
+        guard.spotlight_shortcut = Some(shortcut);
+        if !guard.spotlight_registered && shortcut != core_types::SpotlightShortcut::Disabled {
+            tracing::warn!(?shortcut, "Spotlight shortcut unavailable");
+        }
     }
 }

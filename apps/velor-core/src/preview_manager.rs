@@ -2,7 +2,7 @@ use config::ThemeConfig;
 use core_types::{DipRect, DockPosition, MonitorInfo, PhysicalRect};
 use i18n::I18nService;
 use std::time::Instant;
-use win_platform::window_tracker::enumerate_windows_for_exe;
+use win_platform::window_tracker::AppWindowEntry;
 
 use crate::frame_render::RenderContext;
 use crate::glass_panel::FLOATING_SHADOW_PAD;
@@ -106,11 +106,23 @@ impl PreviewManager {
                 .hover_since
                 .is_some_and(|t| t.elapsed().as_millis() >= delay_ms);
             if ready && let Some(anchor) = guard.hovered_anchor_screen {
-                let entries = enumerate_windows_for_exe(&exe_path);
+                let entries: Vec<_> = guard
+                    .windows
+                    .iter()
+                    .filter(|w| w.exe_path.eq_ignore_ascii_case(&exe_path))
+                    .map(|w| AppWindowEntry {
+                        id: w.id,
+                        title: w.title.clone(),
+                        minimized: w.state == core_types::WindowState::Minimized,
+                    })
+                    .collect();
                 if !entries.is_empty() {
                     let scale = mon.scale_factor().factor();
-                    let count = entries.len().clamp(1, 6);
                     let mon_w_dip = mon.bounds.width() as f32 / scale - 48.0;
+                    let capacity = (((mon_w_dip - OUTER_PAD * 2.0 + CARD_GAP) / (160.0 + CARD_GAP))
+                        as usize)
+                        .clamp(1, 6);
+                    let count = entries.len().min(capacity);
                     let card_w = ((mon_w_dip - OUTER_PAD * 2.0 - (count - 1) as f32 * CARD_GAP)
                         / count as f32)
                         .clamp(160.0, CARD_W);
@@ -122,7 +134,7 @@ impl PreviewManager {
                     let bounds = dip_to_padded_bounds(target_dip, scale);
                     let prev_morph = self.active.as_ref().map(|p| p.morph());
                     if let Ok(pop) = WindowPreviewPopup::open(
-                        &exe_path, entries, card_w, target_dip, bounds, mon.bounds, scale,
+                        &exe_path, entries, count, card_w, target_dip, bounds, mon.bounds, scale,
                         prev_morph, guard, rctx,
                     ) {
                         self.active = Some(pop);

@@ -15,6 +15,7 @@ pub const NIF_MESSAGE: u32 = 0x0000_0001;
 pub const NIF_ICON: u32 = 0x0000_0002;
 pub const NIF_TIP: u32 = 0x0000_0004;
 pub const NIF_STATE: u32 = 0x0000_0008;
+pub const NIF_GUID: u32 = 0x0000_0020;
 pub const NIS_HIDDEN: u32 = 0x0000_0001;
 
 #[repr(C)]
@@ -86,7 +87,10 @@ pub fn prepare_notify_assets(dw_message: u32, nid: &NotifyIconData32) -> Prepare
         icon_rgba =
             extract_hicon_rgba(hicon_raw, 32).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
     }
-    if icon_rgba.is_none() && dw_message == NIM_ADD && !exe_path.is_empty() {
+    if icon_rgba.is_none()
+        && (dw_message == NIM_ADD || (nid.u_flags & NIF_ICON) != 0)
+        && !exe_path.is_empty()
+    {
         icon_rgba = extract_app_icon(&exe_path, 32).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
     }
     PreparedTrayAssets {
@@ -130,6 +134,26 @@ impl TrayStore {
             }
             NIM_ADD | NIM_MODIFY => {
                 if let Some(existing) = self.entries.iter_mut().find(|e| e.key == key) {
+                    // A new ADD supersedes the old registration, including hidden
+                    // state and callback version. GUIDs can survive a window restart.
+                    if dw_message == NIM_ADD {
+                        existing.hidden = false;
+                        existing.version = 0;
+                        existing.callback_msg = 0;
+                        existing.tooltip.clear();
+                    }
+                    if hwnd_raw != 0 && existing.hwnd_raw != hwnd_raw {
+                        existing.hwnd_raw = hwnd_raw;
+                        existing.callback_msg = 0;
+                        existing.version = 0;
+                        existing.exe_path.clear();
+                        existing.process_name.clear();
+                        existing.icon_rgba = None;
+                        existing.icon_revision = 0;
+                    }
+                    if hwnd_raw != 0 {
+                        existing.uid = nid.uid;
+                    }
                     merge_entry(existing, nid, assets, &mut self.revision);
                 } else {
                     let mut entry = TrayIconEntry {
@@ -182,10 +206,12 @@ impl Default for TrayStore {
 }
 
 fn make_tray_key(hwnd_raw: isize, nid: &NotifyIconData32) -> String {
-    if hwnd_raw != 0 {
-        format!("{hwnd_raw:x}:{}", nid.uid)
+    // NIF_GUID switches the identity from (HWND,uID) to guidItem.
+    // Multiple shell extensions can own the same callback window and uID.
+    if nid.u_flags & NIF_GUID != 0 && nid.guid_item != [0; 16] {
+        format!("guid:{:032x}", u128::from_le_bytes(nid.guid_item))
     } else {
-        format!("guid:{:02x?}:{}", nid.guid_item, nid.uid)
+        format!("{hwnd_raw:x}:{}", nid.uid)
     }
 }
 
@@ -205,15 +231,15 @@ fn merge_entry(
         entry.callback_msg = nid.u_callback_message;
     }
     if (nid.u_flags & NIF_TIP) != 0 {
-        let tip = decode_utf16_z(&nid.sz_tip);
-        if !tip.is_empty() {
-            entry.tooltip = tip;
-        }
+        entry.tooltip = decode_utf16_z(&nid.sz_tip);
     }
     if (nid.u_flags & NIF_STATE) != 0 && (nid.dw_state_mask & NIS_HIDDEN) != 0 {
         entry.hidden = (nid.dw_state & NIS_HIDDEN) != 0;
     }
-    if let Some(rgba) = assets.icon_rgba {
+    if let Some(rgba) = assets.icon_rgba
+        && rgba.2.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0)
+        && entry.icon_rgba.as_ref() != Some(&rgba)
+    {
         *revision += 1;
         entry.icon_revision = *revision;
         entry.icon_rgba = Some(rgba);
@@ -249,6 +275,70 @@ fn resolve_tray_process(hwnd_raw: isize) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinct_guid_icons_can_share_owner_and_numeric_id() {
+        let mut store = TrayStore::new();
+        let mut nid = NotifyIconData32 {
+            hwnd: 5,
+            uid: 0,
+            u_flags: NIF_GUID | NIF_MESSAGE,
+            u_callback_message: 0x8001,
+            ..Default::default()
+        };
+        for i in 1..=3 {
+            nid.guid_item = [i; 16];
+            store.apply_notify_message(NIM_ADD, &nid, PreparedTrayAssets::default());
+        }
+        assert_eq!(store.visible_count(), 3);
+        nid.hwnd = 9;
+        nid.uid = 17;
+        nid.u_callback_message = 0x8123;
+        store.apply_notify_message(NIM_ADD, &nid, PreparedTrayAssets::default());
+        assert_eq!(store.visible_count(), 3);
+        let moved = &store.visible_snapshot()[2];
+        assert_eq!(
+            (moved.hwnd_raw, moved.uid, moved.callback_msg),
+            (9, 17, 0x8123)
+        );
+        nid.hwnd = 0;
+        nid.uid = 0;
+        store.apply_notify_message(NIM_DELETE, &nid, PreparedTrayAssets::default());
+        assert_eq!(store.visible_count(), 2);
+    }
+
+    #[test]
+    fn re_registered_icons_return_and_same_pixels_do_not_trigger_uploads() {
+        let mut store = TrayStore::new();
+        let mut nid = NotifyIconData32 {
+            hwnd: 5,
+            uid: 7,
+            u_flags: NIF_STATE,
+            dw_state: NIS_HIDDEN,
+            dw_state_mask: NIS_HIDDEN,
+            ..Default::default()
+        };
+        let icon = PreparedTrayAssets {
+            icon_rgba: Some((1, 1, vec![120, 30, 40, 255])),
+            ..Default::default()
+        };
+        store.apply_notify_message(NIM_ADD, &nid, icon.clone());
+        assert_eq!(store.visible_count(), 0);
+        nid.u_flags = NIF_ICON;
+        store.apply_notify_message(NIM_ADD, &nid, icon.clone());
+        let entry = &store.visible_snapshot()[0];
+        assert_eq!(entry.icon_revision, 1);
+        store.apply_notify_message(NIM_MODIFY, &nid, icon);
+        store.apply_notify_message(
+            NIM_MODIFY,
+            &nid,
+            PreparedTrayAssets {
+                icon_rgba: Some((1, 1, vec![0; 4])),
+                ..Default::default()
+            },
+        );
+        assert_eq!(store.visible_snapshot()[0].icon_revision, 1);
+    }
 
     #[test]
     fn notify_icon_data32_matches_wire_size() {

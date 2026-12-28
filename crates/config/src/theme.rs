@@ -30,6 +30,14 @@ pub struct ThemeConfig {
     pub accent_color: [f32; 4],
     pub adaptive_contrast: bool,
     pub custom_shader_path: Option<String>,
+    /// Runtime opacity multiplier derived from `VelorConfig::dock_opacity` (never persisted in
+    /// theme files; defaults to 1.0 for hand-written themes).
+    #[serde(default = "default_opacity_scale")]
+    pub opacity_scale: f32,
+}
+
+fn default_opacity_scale() -> f32 {
+    1.0
 }
 
 impl ThemeConfig {
@@ -104,6 +112,7 @@ impl Default for ThemeConfig {
             accent_color: [0.35, 0.72, 1.0, 1.0],
             adaptive_contrast: false,
             custom_shader_path: None,
+            opacity_scale: 1.0,
         })
     }
 }

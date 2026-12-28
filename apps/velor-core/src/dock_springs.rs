@@ -11,6 +11,7 @@ struct PreservedSprings {
     axis: Spring,
     bounce: Spring,
     glow: Spring,
+    focus: Spring,
 }
 
 impl VelorAppState {
@@ -62,6 +63,11 @@ impl VelorAppState {
                         axis: ax,
                         bounce: bn,
                         glow,
+                        focus: self
+                            .icon_focus
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(Spring::new(0.0)),
                     },
                 );
             }
@@ -73,6 +79,7 @@ impl VelorAppState {
         let mut new_axes = Vec::with_capacity(n);
         let mut new_bounces = Vec::with_capacity(n);
         let mut new_glows = Vec::with_capacity(n);
+        let mut new_focus = Vec::with_capacity(n);
 
         for (idx, item) in frame.items.iter().enumerate() {
             let id = self
@@ -84,7 +91,9 @@ impl VelorAppState {
             } else {
                 item.rect.y + item.rect.height * 0.5
             };
-            if let Some(p) = prev.remove(&id) {
+            let previous = prev.remove(&id);
+            new_focus.push(previous.as_ref().map_or(Spring::new(0.0), |p| p.focus));
+            if let Some(p) = previous {
                 new_scales.push(p.scale);
                 new_axes.push(p.axis);
                 new_bounces.push(p.bounce);
@@ -112,6 +121,7 @@ impl VelorAppState {
         self.icon_x_offsets = new_axes;
         self.icon_bounce_y = new_bounces;
         self.icon_glows = new_glows;
+        self.icon_focus = new_focus;
     }
 
     pub fn sync_icon_springs(&mut self, frame: &LayoutFrame, dt_sec: f32) -> bool {
@@ -143,8 +153,13 @@ impl VelorAppState {
 
         let mut active = self.step_hover_presence_and_cursor(dt_sec, base_tuning);
         let prev_gap = self.external_drag_gap.value;
-        self.external_drag_gap
-            .set_target(if self.external_drag_active { 1.0 } else { 0.0 });
+        self.external_drag_gap.set_target(
+            if self.external_drag_active && self.external_drag_slot.is_some() {
+                1.0
+            } else {
+                0.0
+            },
+        );
         active |= self.external_drag_gap.step(dt_sec, base_tuning);
         let gap_px = (frame.effective_icon_size + self.config.icon_spacing_dip)
             * self.external_drag_gap.value.clamp(0.0, 1.0);
@@ -200,10 +215,40 @@ impl VelorAppState {
                     gap_px * 0.5
                 };
             }
-            self.icon_scales[idx].set_target(item.scale);
+            let focused = self
+                .apps
+                .get(idx)
+                .is_some_and(|app| app.state == core_types::WindowState::Focused);
+            let focus = f32::from(focused);
+            if self.icon_x_offsets[idx].value == 0.0 && self.icon_x_offsets[idx].target == 0.0 {
+                // The first frame already knows every slot position.
+                self.icon_x_offsets[idx] = Spring::new(axis_c);
+            }
+            if self.config.animation_preset == AnimationPreset::ReduceMotion {
+                self.icon_scales[idx] = Spring::new(item.scale);
+                self.icon_x_offsets[idx] = Spring::new(axis_c);
+                self.icon_bounce_y[idx] = Spring::new(0.0);
+                self.icon_glows[idx] = Spring::new(f32::from(self.hovered_index == Some(idx)));
+                self.icon_focus[idx] = Spring::new(focus);
+                continue;
+            }
+            self.icon_focus[idx].set_target(focus);
+            active |= self.icon_focus[idx].step(
+                dt_sec,
+                SpringParams {
+                    stiffness: 420.0,
+                    damping: 35.0,
+                },
+            );
+            let press = if self.pressed_index == Some(idx) && self.dragging_index.is_none() {
+                0.936
+            } else {
+                1.0
+            };
+            self.icon_scales[idx].set_target(item.scale * press);
             self.icon_x_offsets[idx].set_target(axis_c);
             let bounce_target = if self.pressed_index == Some(idx) {
-                -4.0
+                -2.2
             } else {
                 0.0
             };
@@ -219,14 +264,14 @@ impl VelorAppState {
             };
             let glow_tuning = if glow_target > self.icon_glows[idx].value {
                 SpringParams {
-                    stiffness: 260.0,
-                    damping: 24.0,
+                    stiffness: 440.0,
+                    damping: 34.0,
                 }
             } else {
                 // Luminous comet trail tail as cursor moves or leaves
                 SpringParams {
-                    stiffness: 95.0,
-                    damping: 17.5,
+                    stiffness: 155.0,
+                    damping: 24.0,
                 }
             };
             self.icon_glows[idx].set_target(glow_target);
@@ -237,39 +282,15 @@ impl VelorAppState {
 
     fn step_hover_presence_and_cursor(&mut self, dt_sec: f32, _base_tuning: SpringParams) -> bool {
         let mut active = false;
-        let tip_target = if self.hovered_index.is_some()
+        let show = self.hovered_index.is_some()
             && self.dragging_index.is_none()
             && !self.external_drag_active
-        {
-            1.0
-        } else {
-            0.0
-        };
-        let tip_alpha_params = if tip_target > 0.5 {
-            SpringParams {
-                stiffness: 340.0,
-                damping: 27.0,
-            }
-        } else {
-            SpringParams {
-                stiffness: 180.0,
-                damping: 22.0,
-            }
-        };
-        self.tooltip_alpha.set_target(tip_target);
-        active |= self.tooltip_alpha.step(dt_sec, tip_alpha_params);
-        if self.tooltip_init {
-            let glide = SpringParams {
-                stiffness: 320.0,
-                damping: 27.0,
-            };
-            active |= self.tooltip_x.step(dt_sec, glide);
-            active |= self.tooltip_y.step(dt_sec, glide);
-            active |= self.tooltip_w.step(dt_sec, glide);
-            if self.tooltip_alpha.value < 0.02 && tip_target <= 0.01 {
-                self.tooltip_init = false;
-            }
-        }
+            && !self.preview_open;
+        active |= self.tooltip.tick(
+            dt_sec,
+            show,
+            self.config.animation_preset == AnimationPreset::ReduceMotion,
+        );
 
         let hovering = self.cursor_local_dip.is_some();
         let presence_params = if hovering {

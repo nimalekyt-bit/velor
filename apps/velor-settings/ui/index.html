@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Velor Settings</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="signature.css" />
+  <link rel="stylesheet" href="prism.css" />
+</head>
+<body>
+  <div class="shell" id="shell">
+    <div class="window-lens" aria-hidden="true"></div>
+    <!-- Custom Frameless Liquid Glass Titlebar -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-left">
+        <div class="traffic-lights" id="lights">
+          <button class="tl tl-close" data-win="close" aria-label="Close"><span>×</span></button>
+          <button class="tl tl-min" data-win="minimize" aria-label="Minimize"><span>−</span></button>
+          <button class="tl tl-max" data-win="toggle_max" aria-label="Maximize"><span>+</span></button>
+        </div>
+        <div class="brand-chip">
+          <div class="brand-logo-wrap">
+            <img src="assets/logo.png" alt="Velor" class="brand-logo" />
+          </div>
+          <span class="brand-name">Velor</span>
+        </div>
+      </div>
+
+      <div class="titlebar-center">
+        <div class="status-pill" id="statusPill">
+          <span class="status-dot"></span>
+          <span id="statusText">…</span>
+        </div>
+      </div>
+
+      <div class="titlebar-right">
+        <div class="save-toast" id="saveToast" role="status">
+          <span id="saveToastIcon"></span>
+          <span id="saveToastText">Сохранено</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Frosted Navigation Sidebar -->
+      <aside class="sidebar">
+        <div class="search-box" id="searchBox">
+          <span class="search-icon" id="searchIcon"></span>
+          <input type="text" id="searchInput" autocomplete="off" spellcheck="false" />
+          <span class="kbd-hint">Ctrl K</span>
+          <button id="searchClear" class="search-clear" type="button" hidden></button>
+        </div>
+
+        <nav class="nav" id="nav">
+          <div class="nav-pill" id="navPill"></div>
+          <!-- Grouped nav items injected by app.js -->
+        </nav>
+
+        <div class="sidebar-footer">
+          <button id="activeProfile" type="button" aria-controls="tabBody">
+            <span class="profile-art" id="apSwatch" aria-hidden="true"></span>
+            <span class="profile-copy"><strong id="apTheme"></strong><span id="apMeta"></span></span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span hidden id="apLiveDot"></span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Scrollable Glass Content Canvas -->
+      <main class="content" id="content">
+        <div class="page-head" id="pageHead">
+          <div class="page-head-row">
+            <h1 id="pageTitle"></h1>
+          </div>
+          <div class="page-tools">
+            <button class="quiet" id="compare" type="button" disabled></button>
+            <button id="undo" class="quiet" type="button" disabled></button>
+            <button id="themePicker" class="quiet" type="button" aria-expanded="false"></button>
+          </div>
+        </div>
+
+        <!-- Direct material preview on the user's own dock configuration -->
+        <section class="stage-wrap" id="stageWrap">
+          <div class="stage" id="stage">
+            <img class="stage-bg" id="stageBg" src="assets/sonoma.jpg" alt="" />
+            <canvas class="stage-fx" id="stageFx"></canvas>
+            <div class="stage-vignette"></div>
+            <div class="scene-copy"><span id="sceneHint"></span><strong id="sceneName"></strong></div>
+            <div class="scene-actions"><button type="button" id="editBackground"></button><button type="button" id="editBar"></button></div>
+            <!-- Floating hovered app tooltip -->
+            <div class="dock-tooltip" id="dockTooltip"></div>
+
+            <!-- Frosted Liquid Glass Dock Capsule + subtle ground reflection -->
+            <div class="dock-wrap">
+              <div class="dock-capsule" id="dockCapsule">
+                <div class="dock-sheen" aria-hidden="true"></div>
+                <canvas class="dock-audio" id="dockAudio"></canvas>
+                <div class="dock-icons" id="dockIcons"></div>
+              </div>
+              <div class="dock-reflection" aria-hidden="true"></div>
+            </div>
+
+            <div class="ripple-layer" id="rippleLayer"></div>
+          </div>
+        </section>
+
+        <div class="tab-body" id="tabBody"></div>
+      </main>
+    </div>
+  </div>
+
+  <script src="icons.js"></script>
+  <script src="prism.js"></script>
+  <script src="live-stage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

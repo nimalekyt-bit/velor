@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{BOOL, HWND};
 use windows::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+    FindWindowExW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
 };
 use windows::core::w;
 
@@ -14,6 +14,10 @@ static GUARD_INSTALLED: AtomicBool = AtomicBool::new(false);
 #[must_use]
 pub fn find_explorer_taskbar() -> Option<HWND> {
     let self_pid = std::process::id();
+    // The watchdog has its own PID. Do not mistake Velor's tray proxy for Explorer.
+    let mut shell_pid = 0;
+    // SAFETY: the shell window belongs to the current interactive desktop.
+    unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut shell_pid)) };
     let mut prev = HWND::default();
     loop {
         // SAFETY: Enumerating top-level Shell_TrayWnd windows and skipping Velor's proxy window.
@@ -26,7 +30,7 @@ pub fn find_explorer_taskbar() -> Option<HWND> {
         }
         let mut pid = 0_u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if pid != 0 && pid != self_pid {
+        if pid != 0 && pid != self_pid && (shell_pid == 0 || pid == shell_pid) {
             return Some(hwnd);
         }
         prev = hwnd;
@@ -79,32 +83,24 @@ unsafe fn show_taskbar_hwnd(hwnd: HWND) {
 }
 
 pub fn hide_explorer_taskbar() -> bool {
-    let mut any = false;
-    let mut hid_any = false;
-    if let Some(hwnd) = find_explorer_taskbar() {
-        // SAFETY: Hiding primary Shell_TrayWnd only when currently visible.
+    let Some(primary) = find_explorer_taskbar() else {
+        return false;
+    };
+    let mut verified = true;
+    for hwnd in std::iter::once(primary).chain(find_secondary_taskbars()) {
+        // SAFETY: Shell handles are only borrowed for the visibility check.
         unsafe {
             if IsWindowVisible(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_HIDE);
-                hid_any = true;
+                if !IsWindowVisible(hwnd).as_bool() {
+                    TASKBAR_HIDDEN_BY_PROCESS.store(true, Ordering::SeqCst);
+                } else {
+                    verified = false;
+                }
             }
         }
-        any = true;
     }
-    for hwnd in find_secondary_taskbars() {
-        // SAFETY: Hiding secondary monitor taskbar only when currently visible.
-        unsafe {
-            if IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-                hid_any = true;
-            }
-        }
-        any = true;
-    }
-    if hid_any || any {
-        TASKBAR_HIDDEN_BY_PROCESS.store(true, Ordering::SeqCst);
-    }
-    any
+    verified
 }
 
 pub fn restore_explorer_taskbar() -> bool {

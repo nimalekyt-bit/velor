@@ -5,6 +5,15 @@ use crate::window::WindowId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum SpotlightShortcut {
+    #[default]
+    AltSpace,
+    CtrlAltSpace,
+    Disabled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum MaterialKind {
     FlatMinimal,
     NativeBackdrop,

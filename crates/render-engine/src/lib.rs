@@ -10,6 +10,7 @@ pub mod icon_atlas;
 pub mod luminance;
 pub mod materials;
 pub mod oled_care;
+pub mod preview;
 pub mod scheduler;
 pub mod shader_compiler;
 

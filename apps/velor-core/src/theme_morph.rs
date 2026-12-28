@@ -25,6 +25,7 @@ impl ThemeMorpher {
         self.displayed.blur_radius = target.blur_radius;
         self.displayed.squircle_power = target.squircle_power;
         self.displayed.chromatic_aberration = target.chromatic_aberration;
+        self.displayed.opacity_scale = target.opacity_scale;
 
         let k = (1.0 - (-12.0 * dt.clamp(0.001, 0.05)).exp()).clamp(0.0, 1.0);
         let mut active = false;

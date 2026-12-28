@@ -59,8 +59,8 @@ pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDraw
             316.0 * s,
             32.0 * s,
             s,
-            ctx.time_sec,
-            np.is_playing,
+            &ctx.guard.audio_bands,
+            ctx.guard.config.audio_header,
             ctx.fg,
             cmds,
         );
@@ -182,18 +182,15 @@ pub fn push_eq_bars(
     rx: f32,
     top_y: f32,
     s: f32,
-    t: f32,
-    playing: bool,
+    bands: &[f32; 16],
+    enabled: bool,
     fg: [f32; 4],
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     for idx in 0..3 {
-        let phase = idx as f32 * 1.4;
-        let h = if playing {
-            5.0 + 7.0 * (0.5 + 0.5 * (t * 6.5 + phase).sin())
-        } else {
-            4.0
-        };
+        let range = [0..5, 5..11, 11..16][idx].clone();
+        let level = bands[range].iter().copied().fold(0., f32::max);
+        let h = if enabled { 3. + 10. * level } else { 4. };
         cmds.push(OverlayDrawCmd::RoundedPill {
             x: rx + idx as f32 * 4.5 * s,
             y: top_y + (12.0 - h) * s,

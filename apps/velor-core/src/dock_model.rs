@@ -111,13 +111,20 @@ pub fn build_layout_frame(
         monitor: mon,
         mode: guard.config.layout,
         position: guard.config.position,
-        use_work_area: guard.config.taskbar_mode == core_types::TaskbarMode::KeepWindows,
+        use_work_area: !guard.replacement_ready
+            || guard.config.taskbar_mode == core_types::TaskbarMode::KeepWindows,
         item_count: guard.apps.len().max(1),
         icon_size_dip: guard.config.icon_size_dip,
         spacing_dip: guard.config.icon_spacing_dip,
         max_content_width_ultrawide: guard.config.display.max_content_width_ultrawide,
         cursor_local_dip: guard.cursor_local_dip,
-        magnification_scale: guard.config.magnification_scale,
+        magnification_scale: if guard.config.animation_preset
+            == config::schema::AnimationPreset::ReduceMotion
+        {
+            1.0
+        } else {
+            guard.config.magnification_scale
+        },
         magnification_radius_dip: guard.config.magnification_radius_dip,
     })
 }

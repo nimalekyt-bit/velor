@@ -312,7 +312,6 @@ impl SettingsWindow {
                 guard.config.position = DockPosition::Bottom;
                 guard.config.taskbar_mode = TaskbarMode::ReplaceWindows;
                 guard.config_dirty = true;
-                let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
                 return;
             }
         }

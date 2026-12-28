@@ -13,7 +13,13 @@ pub fn spot_byte_idx(s: &str, char_idx: usize) -> usize {
 
 pub fn spot_insert_str(query: &mut String, caret: &mut usize, text: &str) {
     let b = spot_byte_idx(query, *caret);
-    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let remaining = 256usize.saturating_sub(query.chars().count());
+    let clean: String = text
+        .chars()
+        .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
+        .filter(|c| !c.is_control())
+        .take(remaining)
+        .collect();
     let added = clean.chars().count();
     query.insert_str(b, &clean);
     *caret += added;
@@ -155,6 +161,67 @@ pub fn clean_path_subtitle(path: &str, fallback: &str) -> String {
     }
 }
 
+fn push_section_glyph(
+    page: &crate::spotlight_catalog::home::Page,
+    cx: f32,
+    cy: f32,
+    gs: f32,
+    fg: [f32; 4],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    use crate::spotlight_catalog::home::Page;
+    match page {
+        Page::System => push_gear_icon(cx, cy, gs, fg, cmds),
+        Page::Windows => push_dock_bar_icon(cx, cy, gs, fg, cmds),
+        Page::Pins => push_sparkle_icon(cx, cy, gs, fg, cmds),
+        Page::Recent => {
+            cmds.push(OverlayDrawCmd::StrokeCircle {
+                cx,
+                cy,
+                r: 7. * gs,
+                width: 1.45 * gs,
+                color: fg,
+            });
+            for (dx, dy) in [(0., -4.), (3., 2.)] {
+                cmds.push(OverlayDrawCmd::Line {
+                    x1: cx,
+                    y1: cy,
+                    x2: cx + dx * gs,
+                    y2: cy + dy * gs,
+                    width: 1.5 * gs,
+                    color: fg,
+                });
+            }
+        }
+        Page::Places => push_desktop_clean_icon(cx, cy, gs, fg, cmds),
+        Page::Apps => {
+            for i in 0..4 {
+                cmds.push(OverlayDrawCmd::RoundedPill {
+                    x: cx + (-7. + 8. * (i % 2) as f32) * gs,
+                    y: cy + (-7. + 8. * (i / 2) as f32) * gs,
+                    w: 6. * gs,
+                    h: 6. * gs,
+                    radius: 1.5 * gs,
+                    fill: fg,
+                    border: [0.; 4],
+                });
+            }
+        }
+        Page::Home => {
+            for dy in [-5., 5.] {
+                cmds.push(OverlayDrawCmd::Line {
+                    x1: cx - 3. * gs,
+                    y1: cy,
+                    x2: cx + 2. * gs,
+                    y2: cy + dy * gs,
+                    width: 1.8 * gs,
+                    color: fg,
+                });
+            }
+        }
+    }
+}
+
 fn push_cmd_glyph(
     target: &EntryTarget,
     cx: f32,
@@ -165,6 +232,7 @@ fn push_cmd_glyph(
 ) {
     let gs = s * 0.86;
     match target {
+        EntryTarget::Page(page) => push_section_glyph(page, cx, cy, gs, fg, cmds),
         EntryTarget::VelorSettings => push_gear_icon(cx, cy, gs, fg, cmds),
         EntryTarget::ControlCenter => push_cc_icon(cx, cy, gs * 0.92, fg, cmds),
         EntryTarget::NextTheme => push_sparkle_icon(cx, cy, gs * 0.9, fg, cmds),
@@ -301,4 +369,19 @@ pub fn push_spot_row(
             align: OverlayTextAlign::Right,
         },
     ]);
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+    #[test]
+    fn pasted_lines_keep_words_separate_and_are_bounded() {
+        let mut q = String::new();
+        let mut caret = 0;
+        spot_insert_str(&mut q, &mut caret, "Мой\nфайл");
+        assert_eq!(q, "Мой файл");
+        spot_insert_str(&mut q, &mut caret, &"ю".repeat(1024));
+        assert_eq!(caret, 256);
+        assert_eq!(q.chars().count(), 256);
+    }
 }

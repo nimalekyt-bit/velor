@@ -1,5 +1,8 @@
-use core_types::{AppItem, PhysicalRect, WindowId, WindowState};
-use std::collections::BTreeMap;
+use core_types::{AppItem, PhysicalRect, WindowId};
+mod apps_folder;
+mod snapshot;
+pub use apps_folder::packaged_apps;
+pub use snapshot::{TrackedWindow, WindowSnapshot, activate_if_current, snapshot_windows};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
@@ -30,8 +33,8 @@ pub struct AppWindowEntry {
     pub minimized: bool,
 }
 
-fn collect_raw_windows() -> Vec<(HWND, String, String, bool)> {
-    let mut raw_windows: Vec<(HWND, String, String, bool)> = Vec::new();
+fn collect_raw_windows() -> Vec<TrackedWindow> {
+    let mut raw_windows: Vec<TrackedWindow> = Vec::new();
     let ptr = (&raw mut raw_windows).cast::<std::ffi::c_void>();
     // SAFETY: EnumWindows calls enum_proc synchronously with valid pointer to raw_windows.
     unsafe {
@@ -55,65 +58,7 @@ pub fn enumerate_real_windows_filtered(
     filter_bounds: Option<PhysicalRect>,
     current_desktop_only: bool,
 ) -> Vec<AppItem> {
-    let raw_windows = collect_raw_windows();
-
-    let fg = unsafe { GetForegroundWindow() };
-    let mut grouped: BTreeMap<String, AppItem> = BTreeMap::new();
-
-    for (hwnd, title, exe_path, is_minimized) in raw_windows {
-        if current_desktop_only
-            && crate::virtual_desktop::is_window_on_current_desktop(hwnd) == Some(false)
-        {
-            continue;
-        }
-        if let Some(mon_rect) = filter_bounds {
-            let mut wr = RECT::default();
-            if unsafe { GetWindowRect(hwnd, &mut wr).is_ok() } {
-                let cx = (wr.left + wr.right) / 2;
-                let cy = (wr.top + wr.bottom) / 2;
-                if cx < mon_rect.left
-                    || cx > mon_rect.right
-                    || cy < mon_rect.top
-                    || cy > mon_rect.bottom
-                {
-                    continue;
-                }
-            }
-        }
-        let key = exe_path.to_lowercase();
-        let state = if is_minimized {
-            WindowState::Minimized
-        } else if hwnd == fg {
-            WindowState::Focused
-        } else {
-            WindowState::Normal
-        };
-
-        grouped
-            .entry(key.clone())
-            .and_modify(|item| {
-                item.window_count += 1;
-                let promote = state == WindowState::Focused
-                    || (item.state == WindowState::Minimized && state == WindowState::Normal);
-                if promote {
-                    item.state = state;
-                    item.primary_hwnd = Some(WindowId(hwnd.0 as isize));
-                }
-            })
-            .or_insert_with(|| AppItem {
-                id: key,
-                title,
-                exe_path,
-                aumid: None,
-                pinned: false,
-                primary_hwnd: Some(WindowId(hwnd.0 as isize)),
-                window_count: 1,
-                state,
-                badge_count: 0,
-            });
-    }
-
-    grouped.into_values().collect()
+    snapshot_windows(filter_bounds, current_desktop_only).apps
 }
 
 #[must_use]
@@ -121,12 +66,11 @@ pub fn enumerate_windows_for_exe(exe_path: &str) -> Vec<AppWindowEntry> {
     let target = exe_path.to_lowercase();
     collect_raw_windows()
         .into_iter()
-        .filter(|(_, _, exe, _)| exe.to_lowercase() == target)
-        .take(8)
-        .map(|(hwnd, title, _, minimized)| AppWindowEntry {
-            id: WindowId(hwnd.0 as isize),
-            title,
-            minimized,
+        .filter(|w| w.exe_path.to_lowercase() == target)
+        .map(|w| AppWindowEntry {
+            id: w.id,
+            title: w.title,
+            minimized: w.state == core_types::WindowState::Minimized,
         })
         .collect()
 }
@@ -134,7 +78,14 @@ pub fn enumerate_windows_for_exe(exe_path: &str) -> Vec<AppWindowEntry> {
 pub fn launch_app(exe_path: &str) -> bool {
     let lower = exe_path.to_lowercase();
     if lower.ends_with(".exe") {
-        std::process::Command::new(exe_path).spawn().is_ok()
+        let mut cmd = std::process::Command::new(exe_path);
+        let path = std::path::Path::new(exe_path);
+        if path.is_absolute()
+            && let Some(parent) = path.parent()
+        {
+            cmd.current_dir(parent);
+        }
+        cmd.spawn().is_ok() || launch_path(exe_path)
     } else {
         launch_path(exe_path)
     }
@@ -233,6 +184,10 @@ pub fn open_windows_search() {
     send_key_combo(&[VK_LWIN, VK_S]);
 }
 
+pub fn open_quick_settings() {
+    send_key_combo(&[VK_LWIN, windows::Win32::UI::Input::KeyboardAndMouse::VK_A]);
+}
+
 pub fn open_notification_center() {
     send_key_combo(&[VK_LWIN, VK_N]);
 }
@@ -313,7 +268,7 @@ pub fn is_foreground_overlapping_rect(
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let list = unsafe { &mut *(lparam.0 as *mut Vec<(HWND, String, String, bool)>) };
+    let list = unsafe { &mut *(lparam.0 as *mut Vec<TrackedWindow>) };
 
     let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
     if !visible {
@@ -373,7 +328,17 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             return BOOL(1);
         }
     }
-    list.push((hwnd, title, exe_path, is_minimized));
+    list.push(TrackedWindow {
+        id: WindowId(hwnd.0 as isize),
+        pid,
+        title,
+        exe_path,
+        state: if is_minimized {
+            core_types::WindowState::Minimized
+        } else {
+            core_types::WindowState::Normal
+        },
+    });
     BOOL(1)
 }
 
@@ -417,4 +382,98 @@ pub fn poll_global_mouse_and_fg() -> (bool, (i32, i32), isize, u32) {
         }
         (down, (pt.x, pt.y), fg.0 as isize, pid)
     }
+}
+
+/// Test the visible dock rectangle, not the much larger host/tooltip surface.
+/// Count background apps as well when the user is working on another display.
+pub fn covered_by_app(rect: PhysicalRect) -> bool {
+    struct Probe {
+        rect: PhysicalRect,
+        covered: bool,
+    }
+    unsafe extern "system" fn check(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: enumeration is synchronous. The caller owns Probe for the full call.
+        unsafe {
+            let probe = &mut *(data.0 as *mut Probe);
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == std::process::id() || pid == 0 {
+                return BOOL(1);
+            }
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_err() {
+                return BOOL(1);
+            }
+            let b = probe.rect;
+            let intersects = |r: &RECT| {
+                r.left < b.right && r.top < b.bottom && r.right > b.left && r.bottom > b.top
+            };
+            if !intersects(&r) {
+                return BOOL(1);
+            }
+            let mut cls = [0u16; 96];
+            let len = GetClassNameW(hwnd, &mut cls) as usize;
+            if matches!(
+                String::from_utf16_lossy(&cls[..len]).as_ref(),
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "Windows.UI.Core.CoreWindow.DesktopWindowXamlSource"
+                    | "tooltips_class32"
+            ) {
+                return BOOL(1);
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            if cloaked != 0 {
+                return BOOL(1);
+            }
+            let _ = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&raw mut r).cast(),
+                size_of::<RECT>() as u32,
+            );
+            if !intersects(&r) {
+                return BOOL(1);
+            }
+            probe.covered = true;
+            BOOL(0)
+        }
+    }
+    let mut probe = Probe {
+        rect,
+        covered: false,
+    };
+    // SAFETY: no reference escapes the synchronous EnumWindows callback.
+    unsafe {
+        let _ = EnumWindows(Some(check), LPARAM((&raw mut probe) as isize));
+    }
+    probe.covered
+}
+
+pub fn power_dialog() -> bool {
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{IShellDispatch, Shell};
+    // SAFETY: the shell opens its own confirmation dialog. No action is pre-confirmed.
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = CoCreateInstance::<_, IShellDispatch>(&Shell, None, CLSCTX_ALL)
+            .and_then(|shell| shell.ShutdownWindows())
+            .is_ok();
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+pub fn lock_session() -> bool {
+    // SAFETY: only called from the explicit Lock action on the interactive desktop.
+    unsafe { windows::Win32::System::Shutdown::LockWorkStation().is_ok() }
 }

@@ -143,12 +143,20 @@ pub fn set_primary_work_area(rect: PhysicalRect) -> bool {
 }
 
 fn subtract_taskbar_rect(work: &mut PhysicalRect, mon_bounds: PhysicalRect, tr: RECT) {
-    let cy = (tr.top + tr.bottom) / 2;
-    let mid_y = (mon_bounds.top + mon_bounds.bottom) / 2;
-    if cy >= mid_y {
-        work.bottom = tr.top.min(mon_bounds.bottom);
+    let b = mon_bounds;
+    if tr.left >= b.right || tr.right <= b.left || tr.top >= b.bottom || tr.bottom <= b.top {
+        return;
+    }
+    if tr.bottom - tr.top > tr.right - tr.left {
+        if tr.left + tr.right < b.left + b.right {
+            work.left = tr.right.min(b.right);
+        } else {
+            work.right = tr.left.max(b.left);
+        }
+    } else if tr.top + tr.bottom < b.top + b.bottom {
+        work.top = tr.bottom.min(b.bottom);
     } else {
-        work.top = tr.bottom.max(mon_bounds.top);
+        work.bottom = tr.top.max(b.top);
     }
 }
 
@@ -187,10 +195,42 @@ pub fn restore_default_work_area() {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Saved {
+    bounds: PhysicalRect,
+    dpi: u32,
+    original: PhysicalRect,
+    applied: PhysicalRect,
+}
+
 #[derive(Debug, Default)]
 pub struct WorkAreaReservation {
-    originals: HashMap<u64, PhysicalRect>,
+    originals: HashMap<u64, Saved>,
     active: Vec<(PhysicalRect, PhysicalRect)>,
+}
+
+fn target_area(
+    bounds: PhysicalRect,
+    original: PhysicalRect,
+    replace: bool,
+    top: i32,
+    dock: Option<(DockPosition, i32)>,
+) -> PhysicalRect {
+    let mut target = if replace { bounds } else { original };
+    target.top = target.top.max(bounds.top + top);
+    if let Some((pos, px)) = dock {
+        match pos {
+            DockPosition::Bottom => target.bottom -= px,
+            DockPosition::Top => target.top += px,
+            DockPosition::Left => target.left += px,
+            DockPosition::Right => target.right -= px,
+        }
+    }
+    if target.width() < 200 || target.height() < 120 {
+        original
+    } else {
+        target
+    }
 }
 
 impl WorkAreaReservation {
@@ -200,63 +240,70 @@ impl WorkAreaReservation {
         multi_monitor_bars: bool,
         replace_taskbar: bool,
         dock_reserve: Option<(DockPosition, f32)>,
+        multi_monitor_docks: bool,
     ) -> bool {
         let monitors = enumerate_monitors();
         if monitors.is_empty() {
             return false;
         }
+        // HMONITOR can be reused after a display or DPI change. Never write a
+        // stale rectangle into another physical display on shutdown.
+        self.originals.retain(|id, s| {
+            monitors
+                .iter()
+                .any(|m| m.id.0 == *id && s.bounds == m.bounds && s.dpi == m.dpi)
+        });
         let mut changed = false;
-        let mut next_active = Vec::with_capacity(monitors.len());
-
+        self.active.clear();
         for mon in monitors {
-            let orig = *self.originals.entry(mon.id.0).or_insert(mon.work_area);
+            let prev = self.originals.get(&mon.id.0).copied();
+            let mut original = prev.map_or(mon.work_area, |s| s.original);
+            if !replace_taskbar && let Some(saved) = prev {
+                // Respect another appbar moving on a different edge.
+                if mon.work_area.left != saved.applied.left {
+                    original.left = mon.work_area.left;
+                }
+                if mon.work_area.right != saved.applied.right {
+                    original.right = mon.work_area.right;
+                }
+                if mon.work_area.top != saved.applied.top {
+                    original.top = mon.work_area.top;
+                }
+                if mon.work_area.bottom != saved.applied.bottom {
+                    original.bottom = mon.work_area.bottom;
+                }
+            }
             let scale = mon.scale_factor().factor();
-            let has_bar = top_bar_enabled && (mon.is_primary || multi_monitor_bars);
-            let top_bar_px = if has_bar {
-                (26.0 * scale).round() as i32
+            let top = if top_bar_enabled && (mon.is_primary || multi_monitor_bars) {
+                (26. * scale).round() as i32
             } else {
                 0
             };
-            let dock_px = if mon.is_primary {
-                dock_reserve.map(|(p, dip)| (p, (dip * scale).round() as i32))
-            } else {
-                None
-            };
-            if top_bar_px <= 0 && !replace_taskbar && dock_px.is_none() {
-                if mon.work_area != orig && set_monitor_work_area(orig) {
-                    changed = true;
+            let dock = dock_reserve
+                .filter(|_| mon.is_primary || multi_monitor_docks)
+                .map(|(p, dip)| (p, (dip * scale).round() as i32));
+            let target = target_area(mon.bounds, original, replace_taskbar, top, dock);
+            if mon.work_area != target {
+                if !set_monitor_work_area(target) {
+                    continue;
                 }
-                continue;
-            }
-            let mut target = PhysicalRect {
-                left: mon.bounds.left,
-                top: mon.bounds.top + top_bar_px.max(0),
-                right: mon.bounds.right,
-                bottom: if replace_taskbar {
-                    mon.bounds.bottom
-                } else {
-                    orig.bottom.min(mon.bounds.bottom)
-                },
-            };
-            if let Some((pos, px)) = dock_px {
-                match pos {
-                    DockPosition::Bottom => {
-                        target.bottom = (target.bottom - px).max(target.top + 120)
-                    }
-                    DockPosition::Top => target.top = (target.top + px).min(target.bottom - 120),
-                    DockPosition::Left => target.left = (target.left + px).min(target.right - 200),
-                    DockPosition::Right => {
-                        target.right = (target.right - px).max(target.left + 200)
-                    }
-                }
-            }
-            if mon.work_area != target && set_monitor_work_area(target) {
                 changed = true;
             }
-            next_active.push((target, mon.bounds));
+            if !replace_taskbar && top == 0 && dock.is_none() {
+                self.originals.remove(&mon.id.0);
+                continue;
+            }
+            self.originals.insert(
+                mon.id.0,
+                Saved {
+                    bounds: mon.bounds,
+                    dpi: mon.dpi,
+                    original,
+                    applied: target,
+                },
+            );
+            self.active.push((target, mon.bounds));
         }
-
-        self.active = next_active;
         changed
     }
 
@@ -264,30 +311,94 @@ impl WorkAreaReservation {
     pub fn active_regions(&self) -> &[(PhysicalRect, PhysicalRect)] {
         &self.active
     }
-
     pub fn disarm(&mut self) {
         self.active.clear();
         self.originals.clear();
     }
-
     pub fn restore(&mut self) {
-        if self.active.is_empty() && self.originals.is_empty() {
+        if self.originals.is_empty() {
             return;
         }
-        self.active.clear();
-        if !self.originals.is_empty() {
-            for orig in self.originals.values().copied() {
-                let _ = set_primary_work_area(orig);
+        for mon in enumerate_monitors() {
+            if let Some(saved) = self.originals.get(&mon.id.0)
+                && saved.bounds == mon.bounds
+                && saved.dpi == mon.dpi
+                && saved.applied == mon.work_area
+                && saved.original != mon.work_area
+            {
+                let _ = set_primary_work_area(saved.original);
             }
-            self.originals.clear();
-        } else {
-            restore_default_work_area();
         }
+        self.disarm();
     }
 }
-
 impl Drop for WorkAreaReservation {
     fn drop(&mut self) {
         self.restore();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const MON: PhysicalRect = PhysicalRect {
+        left: -1920,
+        top: -400,
+        right: 0,
+        bottom: 680,
+    };
+    #[test]
+    fn dual_bar_respects_existing_work_area_and_never_stacks_its_own_inset() {
+        let orig = PhysicalRect {
+            left: -1860,
+            bottom: 630,
+            ..MON
+        };
+        let first = target_area(MON, orig, false, 39, None);
+        assert_eq!(first, PhysicalRect { top: -361, ..orig });
+        assert_eq!(target_area(MON, first, false, 39, None), first);
+        assert_eq!(
+            target_area(MON, orig, true, 39, Some((DockPosition::Top, 91))),
+            PhysicalRect { top: -270, ..MON }
+        );
+    }
+    #[test]
+    fn releasing_one_edge_restores_its_space_without_hiding_the_bar() {
+        let docked = target_area(MON, MON, true, 26, Some((DockPosition::Bottom, 90)));
+        let hidden = target_area(MON, docked, true, 26, None);
+        assert_eq!(docked.bottom, 590);
+        assert_eq!(hidden.bottom, 680);
+        assert_eq!(hidden.top, docked.top);
+        assert_eq!(
+            target_area(MON, hidden, true, 26, Some((DockPosition::Bottom, 90))),
+            docked
+        );
+    }
+
+    #[test]
+    fn secondary_taskbar_can_be_vertical_or_absent() {
+        let mut work = MON;
+        subtract_taskbar_rect(
+            &mut work,
+            MON,
+            RECT {
+                left: 0,
+                right: 70,
+                top: 0,
+                bottom: 1080,
+            },
+        );
+        assert_eq!(work, MON);
+        subtract_taskbar_rect(
+            &mut work,
+            MON,
+            RECT {
+                left: -55,
+                right: 0,
+                top: -400,
+                bottom: 680,
+            },
+        );
+        assert_eq!(work, PhysicalRect { right: -55, ..MON });
     }
 }

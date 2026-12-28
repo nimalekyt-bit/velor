@@ -27,6 +27,31 @@ pub enum GlowColorMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum SpectrumStyle {
+    #[default]
+    Crystal,
+    Halo,
+    Pearls,
+    Wings,
+    Tide,
+    Prism,
+    Orbit,
+    Silk,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Finish {
+    #[default]
+    Theme,
+    Liquid,
+    Frost,
+    Opal,
+    Matte,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum ClickFxStyle {
     #[default]
     Ripple,
@@ -125,6 +150,8 @@ pub struct DisplaySettings {
     pub fps_cap: Option<u32>,
     #[serde(default = "default_true")]
     pub multi_monitor_bars: bool,
+    #[serde(default)]
+    pub multi_monitor_docks: bool,
     #[serde(default = "default_true")]
     pub show_windows_all_monitors: bool,
 }
@@ -138,6 +165,7 @@ impl Default for DisplaySettings {
             oled_pixel_shift_px: 1.5,
             fps_cap: None,
             multi_monitor_bars: true,
+            multi_monitor_docks: false,
             show_windows_all_monitors: true,
         }
     }
@@ -201,6 +229,10 @@ pub struct VelorConfig {
     pub position: DockPosition,
     pub taskbar_mode: TaskbarMode,
     pub win_key_action: WinKeyAction,
+    #[serde(default)]
+    pub velor_alt_tab: bool,
+    #[serde(default)]
+    pub spotlight_shortcut: core_types::SpotlightShortcut,
     pub custom_launcher_cmd: Option<String>,
     pub animation_preset: AnimationPreset,
     pub icon_size_dip: f32,
@@ -250,6 +282,22 @@ pub struct VelorConfig {
     #[serde(default = "default_true")]
     pub audio_reactive_dock: bool,
     #[serde(default)]
+    pub spectrum_style: SpectrumStyle,
+    #[serde(default = "default_one")]
+    pub spectrum_strength: f32,
+    #[serde(default)]
+    pub finish: Finish,
+    #[serde(default = "default_true")]
+    pub audio_header: bool,
+    #[serde(default = "default_true")]
+    pub audio_light: bool,
+    #[serde(default = "default_one")]
+    pub spectrum_gain: f32,
+    #[serde(default = "default_one")]
+    pub spectrum_decay: f32,
+    #[serde(default = "default_mix")]
+    pub spectrum_mix: [f32; 3],
+    #[serde(default)]
     pub click_fx_style: ClickFxStyle,
     #[serde(default = "default_true")]
     pub click_ripple_enabled: bool,
@@ -259,6 +307,43 @@ pub struct VelorConfig {
     pub live_wallpaper_audio: bool,
     #[serde(default = "default_one")]
     pub live_wallpaper_speed: f32,
+    /// Overall glass opacity multiplier (0.15..=1.0) applied to dock, top bar and popups.
+    #[serde(default = "default_one")]
+    pub dock_opacity: f32,
+    /// Frosted blur radius multiplier for optical surfaces (0.0..=2.0).
+    #[serde(default = "default_one")]
+    pub dock_blur: f32,
+    /// Custom dock corner radius in DIP (0 = use the active theme radius).
+    #[serde(default)]
+    pub dock_corner_radius: f32,
+    /// Optional custom glass tint replacing the theme tint RGB.
+    #[serde(default)]
+    pub dock_tint_enabled: bool,
+    #[serde(default = "default_glass_tint")]
+    pub dock_tint_color: [f32; 3],
+    /// Glass refraction (IOR deviation from 1.0) multiplier.
+    #[serde(default = "default_one")]
+    pub glass_refraction: f32,
+    /// Chromatic aberration multiplier.
+    #[serde(default = "default_one")]
+    pub glass_chromatic: f32,
+    /// Specular highlight multiplier.
+    #[serde(default = "default_one")]
+    pub glass_specular: f32,
+    /// Live wallpaper exposure / vibrancy (0.4..=2.0).
+    #[serde(default = "default_one")]
+    pub live_wallpaper_intensity: f32,
+    /// Live wallpaper cursor, ripple and drag influence (0.0..=1.5).
+    #[serde(default = "default_one")]
+    pub live_wallpaper_interactive: f32,
+    /// Live wallpaper luminous bloom / glow boost (0.0..=1.5).
+    #[serde(default = "default_one")]
+    pub live_wallpaper_bloom: f32,
+    /// Live wallpaper micro-detail density: stars, droplets, ribbons (0.0..=1.5).
+    #[serde(default = "default_one")]
+    pub live_wallpaper_detail: f32,
+    #[serde(default)]
+    pub wallpaper_fps: Option<u32>,
     pub pinned_apps: Vec<String>,
     pub display: DisplaySettings,
     pub game_guard: GameGuardConfig,
@@ -266,6 +351,9 @@ pub struct VelorConfig {
     pub auto_profiles: AutoProfileConfig,
 }
 
+fn default_mix() -> [f32; 3] {
+    [1.; 3]
+}
 fn default_true() -> bool {
     true
 }
@@ -282,6 +370,10 @@ fn default_one() -> f32 {
     1.0
 }
 
+fn default_glass_tint() -> [f32; 3] {
+    [0.10, 0.12, 0.18]
+}
+
 impl Default for VelorConfig {
     fn default() -> Self {
         Self {
@@ -292,6 +384,8 @@ impl Default for VelorConfig {
             position: DockPosition::Bottom,
             taskbar_mode: TaskbarMode::KeepWindows,
             win_key_action: WinKeyAction::NativeStart,
+            velor_alt_tab: false,
+            spotlight_shortcut: Default::default(),
             custom_launcher_cmd: None,
             animation_preset: AnimationPreset::MacOs,
             icon_size_dip: 48.0,
@@ -322,15 +416,57 @@ impl Default for VelorConfig {
             perf_hud_enabled: false,
             indicator_style: IndicatorStyle::Pill,
             audio_reactive_dock: true,
+            spectrum_style: SpectrumStyle::default(),
+            spectrum_strength: default_one(),
+            finish: Finish::Theme,
+            audio_header: true,
+            audio_light: true,
+            spectrum_gain: 1.,
+            spectrum_decay: 1.,
+            spectrum_mix: default_mix(),
             click_fx_style: ClickFxStyle::Ripple,
             click_ripple_enabled: true,
             live_wallpaper_mode: LiveWallpaperMode::Off,
             live_wallpaper_audio: true,
             live_wallpaper_speed: default_one(),
+            dock_opacity: default_one(),
+            dock_blur: default_one(),
+            dock_corner_radius: 0.0,
+            dock_tint_enabled: false,
+            dock_tint_color: default_glass_tint(),
+            glass_refraction: default_one(),
+            glass_chromatic: default_one(),
+            glass_specular: default_one(),
+            live_wallpaper_intensity: default_one(),
+            live_wallpaper_interactive: default_one(),
+            live_wallpaper_bloom: default_one(),
+            live_wallpaper_detail: default_one(),
+            wallpaper_fps: None,
             pinned_apps: Vec::new(),
             display: DisplaySettings::default(),
             game_guard: GameGuardConfig::default(),
             auto_profiles: AutoProfileConfig::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod spectrum_config_tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_keeps_old_dock_settings_and_roundtrips_new_styles() {
+        let mut table: toml::Table =
+            toml::from_str(&toml::to_string(&VelorConfig::default()).unwrap()).unwrap();
+        table.remove("spectrum_style");
+        table.remove("spectrum_strength");
+        let mut cfg: VelorConfig = toml::from_str(&toml::to_string(&table).unwrap()).unwrap();
+        assert_eq!(cfg.spectrum_style, SpectrumStyle::Crystal);
+        assert_eq!(cfg.spectrum_strength, 1.0);
+        cfg.spectrum_style = SpectrumStyle::Wings;
+        cfg.spectrum_strength = 0.65;
+        let saved = toml::to_string(&cfg).unwrap();
+        let loaded: VelorConfig = toml::from_str(&saved).unwrap();
+        assert_eq!(cfg, loaded);
     }
 }

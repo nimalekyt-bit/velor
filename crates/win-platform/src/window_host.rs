@@ -1,3 +1,4 @@
+mod shortcuts;
 use core_types::PhysicalRect;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -7,9 +8,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, ReleaseCapture, SetActiveWindow,
-    SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_ESCAPE,
-    VK_F11, VK_F12, VK_SPACE,
+    ReleaseCapture, SetActiveWindow, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, UnregisterHotKey, VK_ESCAPE,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -259,27 +259,6 @@ impl HostWindow {
                 SWP_NOACTIVATE | SWP_NOZORDER,
             );
         }
-    }
-
-    pub fn register_global_hotkeys(&self) {
-        // SAFETY: Registering Alt+Space, Ctrl+Shift+F12 hotkeys and session lock notifications.
-        unsafe {
-            let _ = RegisterHotKey(self.hwnd, 1, MOD_ALT | MOD_NOREPEAT, u32::from(VK_SPACE.0));
-            let _ = RegisterHotKey(
-                self.hwnd,
-                2,
-                MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
-                u32::from(VK_F12.0),
-            );
-            let _ = RegisterHotKey(
-                self.hwnd,
-                3,
-                MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
-                u32::from(VK_F11.0),
-            );
-        }
-        let _ = crate::session_watcher::register_session_notifications(self.hwnd);
-        self.has_hotkeys.store(true, Ordering::Relaxed);
     }
 
     pub fn pump_messages(&self) -> bool {

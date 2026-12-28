@@ -50,13 +50,16 @@ impl IntelliHideController {
         );
 
         let edge_pad = (14.0 * s).round() as i32;
-        let in_edge_band =
-            cursor_screen_pos().is_some_and(|(cx, cy)| match guard.config.position {
-                DockPosition::Bottom => cy >= mon.bounds.bottom - edge_pad,
-                DockPosition::Top => cy <= mon.bounds.top + edge_pad,
-                DockPosition::Left => cx <= mon.bounds.left + edge_pad,
-                DockPosition::Right => cx >= mon.bounds.right - edge_pad,
-            });
+        let in_edge_band = cursor_screen_pos().is_some_and(|(cx, cy)| {
+            (mon.bounds.left..mon.bounds.right).contains(&cx)
+                && (mon.bounds.top..mon.bounds.bottom).contains(&cy)
+                && match guard.config.position {
+                    DockPosition::Bottom => cy >= mon.bounds.bottom - edge_pad,
+                    DockPosition::Top => cy <= mon.bounds.top + edge_pad,
+                    DockPosition::Left => cx <= mon.bounds.left + edge_pad,
+                    DockPosition::Right => cx >= mon.bounds.right - edge_pad,
+                }
+        });
         let hovered_dock =
             (guard.cursor_local_dip.is_some() || guard.preview_open) && !self.is_auto_hidden;
         if in_edge_band || hovered_dock {

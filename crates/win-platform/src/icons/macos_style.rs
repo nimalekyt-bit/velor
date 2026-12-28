@@ -143,6 +143,9 @@ fn generic_app_sample(nx: f32, ny: f32) -> [f32; 4] {
     [rgb[0], rgb[1], rgb[2], outer_a]
 }
 
+mod dock_art;
+use dock_art::{downloads_folder_sample, tile_finish};
+
 fn finder_sample(nx: f32, ny: f32) -> [f32; 4] {
     let body_d = squircle_sdf(nx, ny, 0.88);
     let outer_a = smoothstep(0.014, -0.014, body_d);
@@ -151,11 +154,11 @@ fn finder_sample(nx: f32, ny: f32) -> [f32; 4] {
     }
 
     let t = ((ny + 0.88) / 1.76).clamp(0.0, 1.0);
-    let seam_x = 0.01 + 0.095 * (-((ny + 0.02) / 0.30).powi(2)).exp() - 0.065 * ny;
+    let seam_x = 0.05 - 0.16 * (-((ny + 0.14) / 0.32).powi(2)).exp() - 0.095 * ny;
     let side = smoothstep(seam_x - 0.012, seam_x + 0.012, nx);
 
-    let blue = mix3([0.24, 0.78, 1.00], [0.06, 0.44, 0.96], t);
-    let silver = mix3([0.97, 0.98, 1.00], [0.83, 0.89, 0.97], t);
+    let blue = mix3([0.18, 0.86, 1.00], [0.015, 0.285, 0.91], t);
+    let silver = mix3([1.0, 1.0, 1.00], [0.69, 0.83, 0.99], t);
     let mut rgb = mix3(blue, silver, side);
 
     if nx > seam_x {
@@ -163,6 +166,9 @@ fn finder_sample(nx: f32, ny: f32) -> [f32; 4] {
         rgb = mix3(rgb, [0.06, 0.15, 0.34], crease);
     }
 
+    let glint = (-((nx - seam_x - 0.025) * 43.0).powi(2)).exp();
+    rgb = mix3(rgb, [1.0; 3], glint * 0.58);
+    rgb = tile_finish(rgb, nx, ny, body_d);
     let eye_l = sd_segment(nx, ny, -0.34, -0.23, -0.34, -0.11) - 0.042;
     let eye_r = sd_segment(nx, ny, 0.34, -0.23, 0.34, -0.11) - 0.042;
     let eyes = smoothstep(0.011, -0.011, eye_l.min(eye_r));
@@ -193,13 +199,19 @@ fn terminal_sample(nx: f32, ny: f32) -> [f32; 4] {
 
     // Sleek dark titanium macOS Terminal bezel without harsh white halo.
     let t = ((ny + 0.88) / 1.76).clamp(0.0, 1.0);
-    let frame_rgb = mix3([0.34, 0.37, 0.43], [0.16, 0.18, 0.22], t);
+    let metal = (0.5 + 0.5 * (nx * 4.4 + ny * 3.6).cos()).powi(4);
+    let frame_rgb = mix3(
+        [0.16, 0.19, 0.26],
+        [0.77, 0.85, 0.94],
+        0.37 * (1.0 - t) + 0.51 * metal,
+    );
     let top_rim = smoothstep(-0.025, 0.0, outer_d) * ((0.5 - ny * 0.5).clamp(0.0, 1.0)) * 0.18;
     let mut rgb = mix3(frame_rgb, [0.68, 0.72, 0.80], top_rim);
 
-    let inner_d = squircle_sdf(nx, ny, 0.79);
+    rgb = tile_finish(rgb, nx, ny, outer_d);
+    let inner_d = squircle_sdf(nx, ny, 0.80);
     let inner_mask = smoothstep(0.014, -0.014, inner_d);
-    let screen = mix3([0.11, 0.12, 0.16], [0.05, 0.06, 0.08], t);
+    let screen = mix3([0.10, 0.135, 0.20], [0.018, 0.031, 0.058], t);
     let inner_rim = smoothstep(-0.025, 0.0, inner_d) * 0.28;
     let screen_shaded = mix3(screen, [0.02, 0.02, 0.03], inner_rim);
     rgb = mix3(rgb, screen_shaded, inner_mask);
@@ -210,9 +222,12 @@ fn terminal_sample(nx: f32, ny: f32) -> [f32; 4] {
     let d_top = sd_segment(nx, ny, -0.43, -0.25, -0.17, -0.07);
     let d_bot = sd_segment(nx, ny, -0.17, -0.07, -0.43, 0.11);
     let d_bar = sd_segment(nx, ny, -0.06, 0.15, 0.22, 0.15);
-    let d_glyph = d_top.min(d_bot).min(d_bar);
+    let d_glyph = d_top.min(d_bot);
+    let teal = [0.24, 0.97, 0.84];
+    rgb = mix3(rgb, teal, 0.28 * (-(d_bar * 6.5).powi(2)).exp());
+    rgb = mix3(rgb, teal, smoothstep(0.055, 0.031, d_bar));
 
-    let glyph_fill = smoothstep(0.052, 0.034, d_glyph);
+    let glyph_fill = smoothstep(0.056, 0.038, d_glyph);
     rgb = mix3(rgb, [0.94, 0.96, 0.99], glyph_fill);
     [rgb[0], rgb[1], rgb[2], outer_a]
 }
@@ -284,11 +299,11 @@ fn recycle_bin_sample(nx: f32, ny: f32, full: bool) -> [f32; 4] {
         if body_a > 0.001 {
             let xn = (nx / half_w).clamp(-1.0, 1.0);
             let cyl = (1.0 - (xn + 0.30).powi(2) * 0.52).clamp(0.32, 1.0);
-            let flutes = 0.055 * (xn * std::f32::consts::PI * 9.0).cos();
+            let flutes = 0.075 * (xn * std::f32::consts::PI * 9.0).cos();
             let lip_ao = smoothstep(top_y + 0.12, top_y, ny) * 0.16;
             let foot_ring = smoothstep(0.05, 0.0, (vt - 0.94).abs()) * 0.10;
             let base = mix3(
-                [0.52, 0.57, 0.65],
+                [0.23, 0.31, 0.46],
                 [0.95, 0.97, 0.99],
                 cyl + flutes - lip_ao + foot_ring,
             );
@@ -416,50 +431,18 @@ fn trim_transparent_padding(
                 s[c] = (s[c] + (s[c] - avg) * 0.55).clamp(0.0, s[3].max(0.001));
             }
         }
+        // The sampler returns premultiplied RGBA, render_supersampled expects
+        // straight color and applies coverage once after the corner mask.
+        if s[3] > 0.0 {
+            let alpha = s[3];
+            for channel in &mut s[..3] {
+                *channel /= alpha;
+            }
+        }
         if round_corners {
             let d = squircle_sdf(nx, ny, 0.88);
             s[3] *= smoothstep(0.018, -0.018, d);
         }
         s
     })
-}
-
-fn downloads_folder_sample(nx: f32, ny: f32) -> [f32; 4] {
-    let tab_d = sd_rot_box([nx, ny], [-0.42, -0.50], 0.0, [0.36, 0.14], 0.08);
-    let back_d = sd_rot_box([nx, ny], [0.0, -0.04], 0.0, [0.78, 0.54], 0.12);
-    let back_sd = tab_d.min(back_d);
-    let front_d = sd_rot_box([nx, ny], [0.0, 0.14], 0.0, [0.79, 0.48], 0.12);
-    let shadow_d = sd_rot_box([nx, ny], [0.0, 0.65], 0.0, [0.68, 0.05], 0.04);
-
-    if front_d <= 0.0 {
-        let t = ((ny + 0.34) / 0.96).clamp(0.0, 1.0);
-        let mut r = 0.36 - 0.21 * t;
-        let mut g = 0.76 - 0.22 * t;
-        let mut b = 1.00 - 0.10 * t;
-        if ny < -0.26 {
-            let rim = ((-0.26 - ny) / 0.08).clamp(0.0, 1.0);
-            r += 0.16 * rim;
-            g += 0.12 * rim;
-        }
-        // Clean recessed macOS downward arrow glyph.
-        let shaft = nx.abs() < 0.075 && (-0.08..=0.22).contains(&ny);
-        let head = (0.09..=0.31).contains(&ny) && nx.abs() <= (0.31 - ny) * 1.15;
-        let bar = nx.abs() < 0.24 && (0.34..=0.40).contains(&ny);
-        if shaft || head || bar {
-            r = r * 0.58 + 0.05;
-            g = g * 0.58 + 0.18;
-            b = b * 0.62 + 0.34;
-        }
-        let aa = (1.0 - smoothstep(-0.025, 0.025, front_d)).clamp(0.0, 1.0);
-        return [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), aa];
-    }
-    if back_sd <= 0.0 {
-        let aa = (1.0 - smoothstep(-0.025, 0.025, back_sd)).clamp(0.0, 1.0);
-        return [0.20, 0.56, 0.90, aa];
-    }
-    if shadow_d < 0.12 {
-        let sh = (1.0 - smoothstep(0.0, 0.12, shadow_d)) * 0.24;
-        return [0.0, 0.0, 0.0, sh];
-    }
-    [0.0, 0.0, 0.0, 0.0]
 }

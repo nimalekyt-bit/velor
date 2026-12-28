@@ -357,10 +357,8 @@ fn apply_toggle_action(action: &ControlAction, guard: &mut VelorAppState) {
         ControlAction::ToggleReplaceTaskbar => {
             if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
                 guard.config.taskbar_mode = TaskbarMode::KeepWindows;
-                let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
             } else {
                 guard.config.taskbar_mode = TaskbarMode::ReplaceWindows;
-                let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
             }
         }
         ControlAction::ToggleSmartAutoHide => {

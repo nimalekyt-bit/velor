@@ -1,14 +1,8 @@
 use core_types::WindowId;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-use windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, GWL_EXSTYLE, GetForegroundWindow,
-    GetLastActivePopup, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOP,
-    HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, SC_RESTORE, SMTO_ABORTIFHUNG, SMTO_NORMAL,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
-    SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, SwitchToThisWindow,
-    WM_SYSCOMMAND, WS_EX_TOPMOST,
+    GetForegroundWindow, GetLastActivePopup, IsIconic, IsWindow, IsWindowVisible, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow,
 };
 
 unsafe fn resolve_target_hwnd(hwnd: HWND) -> HWND {
@@ -25,95 +19,129 @@ unsafe fn resolve_target_hwnd(hwnd: HWND) -> HWND {
     }
 }
 
-unsafe fn restore_if_minimized(hwnd: HWND) {
-    unsafe {
-        if IsIconic(hwnd).as_bool() {
-            let _ = SendMessageTimeoutW(
-                hwnd,
-                WM_SYSCOMMAND,
-                WPARAM(SC_RESTORE as usize),
-                LPARAM(0),
-                SMTO_ABORTIFHUNG | SMTO_NORMAL,
-                150,
-                None,
-            );
-            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        } else if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-        }
-    }
-}
-
-unsafe fn pop_z_order(target: HWND) {
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
-    unsafe {
-        let _ = SetWindowPos(target, HWND_TOPMOST, 0, 0, 0, 0, flags);
-        let _ = SetWindowPos(target, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
-        let _ = SetForegroundWindow(target);
-    }
-}
-
+// A single asynchronous restore lets the owning application run its normal
+// transition. Repeating SC_RESTORE or temporarily forcing TOPMOST causes flashes.
 unsafe fn bring_window_to_foreground(hwnd: HWND) {
+    // SAFETY: borrowed handles are checked on this desktop before use.
     unsafe {
-        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+        if hwnd.is_invalid() || !IsWindow(hwnd).as_bool() {
             return;
         }
         let target = resolve_target_hwnd(hwnd);
-        let was_topmost = (GetWindowLongPtrW(target, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
-        let _ = AllowSetForegroundWindow(u32::MAX);
-
-        let cur_tid = GetCurrentThreadId();
-        let fg = GetForegroundWindow();
-        let fg_tid = if fg.0.is_null() {
-            0
-        } else {
-            GetWindowThreadProcessId(fg, None)
-        };
-        let target_tid = GetWindowThreadProcessId(target, None);
-        let attached_fg =
-            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
-        let attached_target = target_tid != 0
-            && target_tid != cur_tid
-            && target_tid != fg_tid
-            && AttachThreadInput(cur_tid, target_tid, true).as_bool();
-
-        restore_if_minimized(hwnd);
-        if target != hwnd {
-            restore_if_minimized(target);
+        for window in [Some(hwnd), (target != hwnd).then_some(target)]
+            .into_iter()
+            .flatten()
+        {
+            if IsIconic(window).as_bool() {
+                use windows::Win32::Foundation::{LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    PostMessageW, SC_RESTORE, WM_SYSCOMMAND,
+                };
+                if PostMessageW(
+                    window,
+                    WM_SYSCOMMAND,
+                    WPARAM(SC_RESTORE as usize),
+                    LPARAM(0),
+                )
+                .is_err()
+                {
+                    let _ = ShowWindowAsync(window, SW_RESTORE);
+                }
+            } else if !IsWindowVisible(window).as_bool() {
+                let _ = ShowWindowAsync(window, SW_SHOW);
+            }
         }
-        SwitchToThisWindow(target, true);
-        let _ = BringWindowToTop(target);
-        let _ = SetWindowPos(
-            target,
-            HWND_TOP,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
-        let _ = SetForegroundWindow(target);
-        let _ = SetActiveWindow(target);
-
-        if attached_target {
-            let _ = AttachThreadInput(cur_tid, target_tid, false);
-        }
-        if attached_fg {
-            let _ = AttachThreadInput(cur_tid, fg_tid, false);
-        }
-
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-            SwitchToThisWindow(hwnd, true);
-        }
-        if !was_topmost && GetForegroundWindow() != target {
-            pop_z_order(target);
+        // A minimized Electron window can still be iconic when the asynchronous
+        // restore is queued. Let the shell complete that switch on the owner thread.
+        if !SetForegroundWindow(target).as_bool()
+            || IsIconic(target).as_bool()
+            || GetForegroundWindow() != target
+        {
+            focus_from_dock(target);
         }
     }
 }
 
+fn focus_from_dock(target: HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowThreadProcessId, HWND_TOP, IsHungAppWindow, SWP_ASYNCWINDOWPOS, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+    };
+    // SAFETY: Only use the owning thread for a live, responsive window on this desktop.
+    // Never pin an outside app topmost or synthesize keyboard input.
+    unsafe {
+        let flags = SWP_ASYNCWINDOWPOS | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(target, HWND_TOP, 0, 0, 0, 0, flags);
+        let fg = GetForegroundWindow();
+        if fg == target && !IsIconic(target).as_bool() {
+            return;
+        }
+        if fg.is_invalid() || IsHungAppWindow(fg).as_bool() || IsHungAppWindow(target).as_bool() {
+            return;
+        }
+        let current = GetCurrentThreadId();
+        let owner = GetWindowThreadProcessId(fg, None);
+        let attached =
+            owner != 0 && owner != current && AttachThreadInput(current, owner, true).as_bool();
+        let accepted = SetForegroundWindow(target).as_bool();
+        if attached {
+            let _ = AttachThreadInput(current, owner, false);
+        }
+        if !accepted && GetForegroundWindow() != target && !IsIconic(target).as_bool() {
+            SwitchToThisWindow(target, true);
+        }
+    }
+}
+
+// Follow the asynchronous restore on the UI thread, keeping only the newest
+// gesture. Never toggle twice and never chase a different foreground window.
+#[derive(Clone, Copy)]
+struct Pending {
+    hwnd: isize,
+    pid: u32,
+    origin: isize,
+    started: std::time::Instant,
+}
+thread_local! {
+    static PENDING: std::cell::Cell<Option<Pending>>=const {std::cell::Cell::new(None)};
+}
+fn retry_valid(request: Pending, pid: u32, foreground: isize, elapsed: u128) -> bool {
+    pid != 0
+        && request.pid == pid
+        && elapsed < 380
+        && (foreground == request.origin || foreground == request.hwnd)
+}
+pub fn finish_restore() {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let Some(request) = PENDING.take() else {
+        return;
+    };
+    let elapsed = request.started.elapsed().as_millis();
+    let target = HWND(request.hwnd as _);
+    // SAFETY: Verify that the original window still exists and belongs to its owner.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(target, Some(&mut pid));
+        let fg = GetForegroundWindow();
+        if !retry_valid(request, pid, fg.0 as isize, elapsed) {
+            return;
+        }
+        if fg == target && !IsIconic(target).as_bool() {
+            return;
+        }
+        if elapsed < 115 {
+            PENDING.set(Some(request));
+            return;
+        }
+        if IsIconic(target).as_bool() {
+            let _ = ShowWindowAsync(target, SW_RESTORE);
+        }
+        focus_from_dock(resolve_target_hwnd(target));
+    }
+}
 pub fn activate_or_toggle_window(window_id: WindowId) {
+    PENDING.set(None);
     let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
     // SAFETY: Activating or toggling a previously enumerated top-level HWND.
     unsafe {
@@ -124,14 +152,25 @@ pub fn activate_or_toggle_window(window_id: WindowId) {
         let fg = GetForegroundWindow();
         if !IsIconic(hwnd).as_bool() && !IsIconic(target).as_bool() && (fg == hwnd || fg == target)
         {
-            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+            let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
         } else {
+            let mut pid = 0;
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
             bring_window_to_foreground(hwnd);
+            if IsIconic(hwnd).as_bool() || GetForegroundWindow() != target {
+                PENDING.set(Some(Pending {
+                    hwnd: window_id.0,
+                    pid,
+                    origin: fg.0 as isize,
+                    started: std::time::Instant::now(),
+                }));
+            }
         }
     }
 }
 
 pub fn activate_window(window_id: WindowId) {
+    PENDING.set(None);
     let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
     // SAFETY: Restoring (if minimized) and focusing a previously enumerated top-level HWND.
     unsafe {
@@ -139,17 +178,26 @@ pub fn activate_window(window_id: WindowId) {
     }
 }
 
-pub fn activate_or_toggle_app(window_id: WindowId, exe_path: &str) {
+pub fn activate_or_toggle_app(window_id: WindowId, exe_path: &str) -> bool {
     let hwnd = HWND(window_id.0 as *mut std::ffi::c_void);
-    // SAFETY: Validating whether cached HWND is still a live window handle.
-    if !hwnd.0.is_null() && unsafe { IsWindow(hwnd).as_bool() } {
+    let mut pid = 0;
+    // SAFETY: revalidate the cached handle before acting on a user gesture.
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid))
+    };
+    if pid != 0
+        && crate::uipi_access::query_process_image_path(pid)
+            .is_some_and(|p| p.to_lowercase() == exe_path.to_lowercase())
+    {
         activate_or_toggle_window(window_id);
-        return;
+        return true;
     }
     let live = crate::window_tracker::enumerate_windows_for_exe(exe_path);
     if let Some(entry) = live.iter().find(|e| !e.minimized).or_else(|| live.first()) {
         activate_or_toggle_window(entry.id);
+        return true;
     }
+    false
 }
 
 pub fn cycle_app_windows(exe_path: &str, forward: bool) -> bool {
@@ -174,4 +222,23 @@ pub fn cycle_app_windows(exe_path: &str, forward: bool) -> bool {
     };
     activate_window(live[next_idx].id);
     true
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    #[test]
+    fn pending_restore_does_not_steal_focus_or_follow_recycled_handles() {
+        let p = Pending {
+            hwnd: 42,
+            pid: 7,
+            origin: 22,
+            started: std::time::Instant::now(),
+        };
+        assert!(retry_valid(p, 7, 22, 127));
+        assert!(retry_valid(p, 7, 42, 150));
+        assert!(!retry_valid(p, 7, 33, 145));
+        assert!(!retry_valid(p, 8, 22, 130));
+        assert!(!retry_valid(p, 7, 22, 450));
+    }
 }

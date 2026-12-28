@@ -3,7 +3,7 @@
 
 #define AppName "Velor"
 #ifndef AppVersion
-  #define AppVersion "0.1.2"
+  #define AppVersion "0.11.0"
 #endif
 #define AppPublisher "Velor Project"
 #define AppUrl "https://github.com/nimalekyt-bit/velor"
@@ -34,7 +34,7 @@ WizardSmallImageFile=..\assets\branding\wizard_small.bmp
 WizardImageStretch=yes
 UninstallDisplayIcon={app}\{#AppExeName}
 CloseApplications=yes
-VersionInfoVersion=0.1.2.0
+VersionInfoVersion={#AppVersion}.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription=Velor Setup — Native macOS-Style Shell for Windows
 VersionInfoProductName={#AppName}
@@ -43,18 +43,26 @@ VersionInfoProductName={#AppName}
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
+[CustomMessages]
+english.AutoStart=Start Velor when I sign in
+russian.AutoStart=Запускать Velor при входе в Windows
+english.SettingsLink=Velor Settings
+russian.SettingsLink=Настройки Velor
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Launch Velor automatically on Windows startup"; GroupDescription: "Startup:"
+Name: "autostart"; Description: "{cm:AutoStart}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\stage\velor.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\stage\velor-watchdog.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\stage\velor-updater.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\stage\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\stage-v{#AppVersion}\velor.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\stage-v{#AppVersion}\velor-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\stage-v{#AppVersion}\velor-watchdog.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\stage-v{#AppVersion}\velor-updater.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\stage-v{#AppVersion}\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{group}\{cm:SettingsLink}"; Filename: "{app}\velor-settings.exe"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
@@ -62,7 +70,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Velor"; ValueData: """{app}\{#AppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Check: not ShouldRelaunch
 Filename: "{app}\{#AppExeName}"; Flags: nowait; Check: ShouldRelaunch
 
 [Code]
@@ -72,5 +80,4 @@ begin
 end;
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/IM velor.exe /F"; Flags: runhidden skipifdoesntexist; RunOnceId: "StopVelor"
-Filename: "{app}\velor-watchdog.exe"; Parameters: "--restore-now"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RestoreTaskbar"
+Filename: "{app}\velor.exe"; Parameters: "--shutdown"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "StopVelor"

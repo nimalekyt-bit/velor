@@ -1,4 +1,4 @@
-use config::atomic_io::{load_config_with_recovery, save_config_atomic};
+use config::atomic_io::{commit_config_changes, load_config_with_recovery};
 use config::{ThemeConfig, VelorPaths};
 use core_types::{DockPosition, MaterialKind, MonitorInfo};
 use game_guard::ProcessRules;
@@ -28,6 +28,18 @@ pub const fn is_optical(material: MaterialKind) -> bool {
             | MaterialKind::NativeBackdrop
             | MaterialKind::AuraGlow
     )
+}
+
+/// Desktop duplication can contain Velor's own transparent windows, so screenshot-friendly mode
+/// uses the published wallpaper surface instead. This keeps the shell visible in screenshots and
+/// prevents recursive capture. `--live-backdrop` explicitly opts back into desktop duplication.
+pub const fn should_use_capture(
+    material: MaterialKind,
+    live_backdrop: bool,
+    screenshot_friendly: bool,
+    allow_dupl: bool,
+) -> bool {
+    allow_dupl && is_optical(material) && (live_backdrop || !screenshot_friendly)
 }
 
 pub fn is_cursor_in_dock_zone(
@@ -171,6 +183,7 @@ pub fn drain_host_events(
             other => handle_sys_host_event(other, &mut guard, rctx),
         }
     }
+    crate::drag_reveal::tick(&mut state.lock().expect("lock"));
     false
 }
 
@@ -180,7 +193,9 @@ fn handle_sys_host_event(ev: HostWindowEvent, guard: &mut VelorAppState, rctx: &
             guard.display_changed = true;
             rctx.scheduler.request_redraw();
         }
-        HostWindowEvent::Hotkey(1) => guard.toggle_spotlight_requested = true,
+        HostWindowEvent::Hotkey(1) if guard.spotlight_registered => {
+            guard.toggle_spotlight_requested = true
+        }
         HostWindowEvent::Hotkey(2) => {
             guard.config.perf_hud_enabled = !guard.config.perf_hud_enabled;
             guard.config_dirty = true;
@@ -274,13 +289,28 @@ fn on_external_drag_over(
 ) {
     guard.cursor_local_dip = Some((lx, ly));
     guard.external_drag_active = true;
-    guard.external_drag_slot = Some(compute_drop_slot(guard, current_frame, lx, ly));
+    let target = hit_test_dock_visual(guard, current_frame, lx, ly)
+        .and_then(|idx| guard.apps.get(idx))
+        .and_then(|app| app.primary_hwnd)
+        .and_then(|id| {
+            guard
+                .windows
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| (id, w.pid))
+        });
+    guard.drag_reveal.arm(target, Instant::now());
+    guard.external_drag_slot = target
+        .is_none()
+        .then(|| compute_drop_slot(guard, current_frame, lx, ly));
     guard.hovered_index = None;
     rctx.scheduler.request_redraw();
 }
 
 fn on_external_drag_leave(guard: &mut VelorAppState, rctx: &mut RenderContext) {
     guard.external_drag_active = false;
+    guard.drag_reveal = Default::default();
+    guard.external_drag_slot = None;
     guard.cursor_local_dip = None;
     rctx.scheduler.request_redraw();
 }
@@ -301,10 +331,16 @@ fn on_external_drop(
     rctx: &mut RenderContext,
 ) {
     let slot = compute_drop_slot(guard, current_frame, lx, ly);
+    let reveal = guard.drag_reveal.over_window();
+    guard.drag_reveal = Default::default();
     guard.external_drag_active = false;
     guard.external_drag_slot = None;
     guard.external_drag_gap = Spring::new(0.0);
     guard.cursor_local_dip = None;
+    if reveal {
+        rctx.scheduler.request_redraw();
+        return;
+    }
     if handle_files_dropped(guard, paths, slot) {
         rctx.scheduler.request_redraw();
     }
@@ -315,7 +351,7 @@ pub fn flush_config_and_hot_reload(
     live_backdrop: bool,
     paths: &VelorPaths,
     cfg_rx: Option<&Receiver<()>>,
-    last_self_save: &mut Option<Instant>,
+    pending_reload: &mut Option<Instant>,
     host: &HostWindow,
     i18n: &mut I18nService,
     guard: &mut VelorAppState,
@@ -323,37 +359,147 @@ pub fn flush_config_and_hot_reload(
     rules: &mut ProcessRules,
     rctx: &mut RenderContext,
 ) {
-    if guard.config_dirty {
-        guard.config_dirty = false;
-        let _ = save_config_atomic(&paths.config_file(), &guard.config);
-        *last_self_save = Some(Instant::now());
+    // Drain events before writing. A newer settings commit made after
+    // the writer lock is released must remain queued for the next frame.
+    if let Some(rx) = cfg_rx {
+        while rx.try_recv().is_ok() {
+            *pending_reload = Some(Instant::now());
+        }
     }
-
-    let Some(rx) = cfg_rx else {
-        return;
+    let saved = if guard.config_dirty {
+        if guard.next_config_retry.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        match commit_config_changes(&paths.config_file(), &guard.committed_config, &guard.config) {
+            Ok(next) => {
+                guard.config_dirty = false;
+                guard.next_config_retry = None;
+                Some(next)
+            }
+            Err(error) => {
+                tracing::error!(%error,"could not save dock configuration");
+                guard.next_config_retry = Some(Instant::now() + std::time::Duration::from_secs(1));
+                return;
+            }
+        }
+    } else {
+        None
     };
-    let mut external_change = false;
-    while rx.try_recv().is_ok() {
-        external_change = true;
+
+    if !take_reload(
+        guard.reload_config_requested || saved.is_some(),
+        pending_reload,
+        Instant::now(),
+    ) {
+        return;
     }
-    if external_change
-        && last_self_save.is_none_or(|t| t.elapsed().as_millis() >= 300)
-        && let Ok(new_cfg) = load_config_with_recovery(&paths.config_file())
-    {
+    guard.reload_config_requested = false;
+    if let Some(new_cfg) = saved.or_else(|| load_config_with_recovery(&paths.config_file()).ok()) {
+        if new_cfg == guard.committed_config && new_cfg == guard.config {
+            return;
+        }
+        let icons_changed =
+            new_cfg.uniform_macos_icons != guard.committed_config.uniform_macos_icons;
+        let chrome_changed = new_cfg.finish != guard.committed_config.finish
+            || new_cfg.active_theme != guard.committed_config.active_theme
+            || new_cfg.layout != guard.committed_config.layout
+            || new_cfg.position != guard.committed_config.position
+            || new_cfg.top_bar_transparent != guard.committed_config.top_bar_transparent
+            || new_cfg.live_wallpaper_mode != guard.committed_config.live_wallpaper_mode
+            || new_cfg.screenshot_friendly != guard.committed_config.screenshot_friendly;
+        guard.committed_config = new_cfg.clone();
         guard.config = new_cfg;
         *i18n = I18nService::new(&guard.config.locale, Some(&paths.locales_dir));
         guard.recycle_bin_title = i18n.text("tray-recycle-bin");
+        guard.downloads_title = i18n.text("stack-downloads");
         guard.drop_hint_label = i18n.text("dock-drop-add");
         *theme = load_active_theme(&guard.config, guard.safe_mode);
-        *rules = ProcessRules {
-            force_pause: guard.config.game_guard.force_game_processes.clone(),
-            force_ignore: guard.config.game_guard.ignore_processes.clone(),
-        };
+        *rules = guard.process_rules();
+        if icons_changed {
+            guard.icon_cache_dirty = true;
+        }
+        if chrome_changed {
+            guard.backdrop_refresh_requested = true;
+        }
         guard.island_width_spring = Spring::new(0.0);
         guard.refresh_apps();
-        rctx.use_capture =
-            is_optical(theme.material) && (live_backdrop || !guard.config.screenshot_friendly);
-        host.set_exclude_from_capture(rctx.use_capture);
+        let next_capture = should_use_capture(
+            theme.material,
+            live_backdrop,
+            guard.config.screenshot_friendly,
+            rctx.capture_allowed,
+        );
+        if next_capture != rctx.use_capture {
+            rctx.use_capture = next_capture;
+            host.set_exclude_from_capture(next_capture);
+            guard.backdrop_refresh_requested = true;
+            if let Some(ref mut cap) = rctx.capture {
+                cap.invalidate();
+            }
+        }
         rctx.scheduler.request_redraw();
+    }
+}
+
+fn take_reload(explicit: bool, pending: &mut Option<Instant>, now: Instant) -> bool {
+    if explicit || pending.is_some_and(|t| now.saturating_duration_since(t).as_millis() >= 80) {
+        *pending = None;
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{should_use_capture, take_reload};
+    use core_types::MaterialKind;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn reload_keeps_deferred_changes_and_honors_ipc_immediately() {
+        let start = Instant::now();
+        let mut pending = Some(start);
+        assert!(!take_reload(false, &mut pending, start));
+        let later = start + Duration::from_millis(80);
+        assert!(take_reload(false, &mut pending, later));
+        assert!(!take_reload(false, &mut pending, later));
+        pending = Some(later);
+        assert!(take_reload(true, &mut pending, later));
+        assert!(pending.is_none());
+        assert!(take_reload(true, &mut pending, later));
+    }
+
+    #[test]
+    fn screenshot_friendly_keeps_velor_windows_capturable_with_live_wallpapers() {
+        assert!(!should_use_capture(
+            MaterialKind::LiquidGlass,
+            false,
+            true,
+            true,
+        ));
+        assert!(should_use_capture(
+            MaterialKind::LiquidGlass,
+            false,
+            false,
+            true,
+        ));
+        assert!(should_use_capture(
+            MaterialKind::LiquidGlass,
+            true,
+            true,
+            true,
+        ));
+        assert!(!should_use_capture(
+            MaterialKind::FlatMinimal,
+            false,
+            false,
+            true,
+        ));
+        assert!(!should_use_capture(
+            MaterialKind::LiquidGlass,
+            false,
+            false,
+            false,
+        ));
     }
 }

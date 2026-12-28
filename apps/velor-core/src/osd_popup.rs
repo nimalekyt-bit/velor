@@ -112,6 +112,9 @@ impl VolumeOsdPopup {
             self.visible = false;
             return false;
         }
+        if let Some(win) = &mut self.win {
+            rctx.refresh_backdrop(&win.host, &mut win.capture, win.bounds, guard);
+        }
         self.render(time_sec, theme, rctx);
         active || !self.closing
     }
@@ -156,11 +159,6 @@ impl VolumeOsdPopup {
         let Some(ref mut win) = self.win else {
             return;
         };
-        if rctx.use_capture
-            && let Some(ref mut cap) = win.capture
-        {
-            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, win.bounds);
-        }
         let s = win.scale;
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
         let scale_k = 0.88 + 0.12 * alpha;
@@ -199,6 +197,7 @@ impl VolumeOsdPopup {
                 bg_srv,
                 bg_generation: win.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
+                    sound: rctx.sound,
                     surface_size: [sw as f32, sh as f32],
                     count: 1.0,
                     alpha,

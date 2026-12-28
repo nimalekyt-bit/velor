@@ -1,13 +1,31 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
+    EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE,
     EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
     EVENT_SYSTEM_MOVESIZEEND, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
+static TASKBAR_SHOWN: AtomicBool = AtomicBool::new(false);
 static WINDOW_EVENTS_DIRTY: AtomicBool = AtomicBool::new(false);
+
+// Record every foreground transition, including several between two frames.
+// No Win32 or COM calls while the history lock is held.
+static HISTORY: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+pub(crate) fn foreground_order() -> Vec<isize> {
+    HISTORY.lock().map(|v| v.clone()).unwrap_or_default()
+}
+
+fn record(history: &mut Vec<isize>, id: isize, foreground: bool) {
+    history.retain(|&previous| previous != id);
+    if foreground {
+        history.truncate(255);
+        history.insert(0, id);
+    }
+}
 
 pub struct WinEventWatcher {
     hooks: Vec<HWINEVENTHOOK>,
@@ -21,7 +39,6 @@ impl WinEventWatcher {
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
-            (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
             (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         ];
         let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
@@ -37,6 +54,9 @@ impl WinEventWatcher {
         Self { hooks }
     }
 
+    pub fn take_taskbar_shown(&self) -> bool {
+        TASKBAR_SHOWN.swap(false, Ordering::AcqRel)
+    }
     pub fn take_dirty(&self) -> bool {
         WINDOW_EVENTS_DIRTY.swap(false, Ordering::AcqRel)
     }
@@ -55,7 +75,7 @@ impl Drop for WinEventWatcher {
 
 unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     hwnd: HWND,
     id_object: i32,
     _id_child: i32,
@@ -63,6 +83,42 @@ unsafe extern "system" fn win_event_proc(
     _dwms_event_time: u32,
 ) {
     if id_object == OBJID_WINDOW.0 && !hwnd.is_invalid() {
+        use windows::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_SHOW, GetClassNameW};
+        if event == EVENT_OBJECT_SHOW {
+            let mut buf = [0u16; 32];
+            // SAFETY: use only the window class, re-enumerate Explorer on the main loop.
+            let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+            if ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
+                .iter()
+                .any(|s| buf[..n].iter().copied().eq(s.encode_utf16()))
+            {
+                TASKBAR_SHOWN.store(true, Ordering::Release);
+            }
+        }
+        if matches!(event, EVENT_SYSTEM_FOREGROUND | EVENT_OBJECT_DESTROY)
+            && let Ok(mut history) = HISTORY.lock()
+        {
+            record(
+                &mut history,
+                hwnd.0 as isize,
+                event == EVENT_SYSTEM_FOREGROUND,
+            );
+        }
         WINDOW_EVENTS_DIRTY.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::record;
+    #[test]
+    fn recent_windows_are_unique_and_destroy_removes_the_handle() {
+        let mut order = vec![];
+        for id in [1, 2, 3, 2] {
+            record(&mut order, id, true);
+        }
+        assert_eq!(order, [2, 3, 1]);
+        record(&mut order, 3, false);
+        assert_eq!(order, [2, 1]);
     }
 }

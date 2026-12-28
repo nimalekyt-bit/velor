@@ -103,11 +103,9 @@ impl CcAnimState {
 
 pub fn toggle_replace_taskbar(guard: &mut VelorAppState) {
     guard.config.taskbar_mode = if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
-        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
         TaskbarMode::KeepWindows
     } else {
         guard.config.layout = LayoutMode::DualBar;
-        let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
         TaskbarMode::ReplaceWindows
     };
     guard.config_dirty = true;

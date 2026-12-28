@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dev-dependencies]
+win-platform.workspace = true
 core-types.workspace = true
 config.workspace = true
 diagnostics.workspace = true

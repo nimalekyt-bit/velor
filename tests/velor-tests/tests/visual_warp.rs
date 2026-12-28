@@ -149,3 +149,38 @@ fn render_and_sample_center(
         alpha
     }
 }
+
+#[path = "visual_warp/dock.rs"]
+mod dock;
+
+#[path = "visual_warp/wallpaper.rs"]
+mod wallpaper;
+
+fn read_pixels(
+    gpu: &GpuDevice,
+    texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    staging: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    w: u32,
+    h: u32,
+) -> Vec<u8> {
+    // SAFETY: staging is a W by H BGRA texture. Copy only the used pixels of each row.
+    unsafe {
+        gpu.context.CopyResource(staging, texture);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        gpu.context
+            .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+            .unwrap();
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            pixels.extend_from_slice(std::slice::from_raw_parts(
+                mapped
+                    .pData
+                    .cast::<u8>()
+                    .add((y * mapped.RowPitch) as usize),
+                (w * 4) as usize,
+            ));
+        }
+        gpu.context.Unmap(staging, 0);
+        pixels
+    }
+}

@@ -1,5 +1,6 @@
 use config::ThemeConfig;
-use config::schema::{ClickFxStyle, GlowColorMode};
+pub(crate) mod spectrum;
+use config::schema::ClickFxStyle;
 use core_types::DockPosition;
 use physics::layout::LayoutFrame;
 use render_engine::OverlayDrawCmd;
@@ -18,7 +19,10 @@ pub struct ClickRipple {
 
 pub fn spawn_click_ripple(state: &mut VelorAppState, x_dip: f32, y_dip: f32, color: [f32; 3]) {
     let style = state.config.click_fx_style;
-    if !state.config.click_ripple_enabled || style == ClickFxStyle::Off {
+    if state.config.animation_preset == config::schema::AnimationPreset::ReduceMotion
+        || !state.config.click_ripple_enabled
+        || style == ClickFxStyle::Off
+    {
         return;
     }
     state.click_ripples.push(ClickRipple {
@@ -91,9 +95,7 @@ pub fn draw_dock_fx_overlays(
         cur_frame, theme, scale, dim_alpha, time_sec, slide, guard, &mut cmds,
     );
     if guard.config.audio_reactive_dock && guard.audio_peak > 0.015 {
-        push_audio_horizon_bars(
-            cur_frame, theme, scale, dim_alpha, time_sec, slide, guard, &mut cmds,
-        );
+        spectrum::draw(cur_frame, theme, scale, dim_alpha, slide, guard, &mut cmds);
     }
     cmds.push(OverlayDrawCmd::PopClip);
     // Draw click effects unclipped above the capsule so magnified/lifted icons never get sliced flat.
@@ -194,112 +196,78 @@ fn push_click_fx(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn push_audio_horizon_bars(
-    cur_frame: &LayoutFrame,
-    theme: &ThemeConfig,
-    scale: f32,
-    dim_alpha: f32,
-    time_sec: f32,
-    slide: [f32; 2],
-    guard: &VelorAppState,
-    cmds: &mut Vec<OverlayDrawCmd>,
+pub fn update_audio(
+    dt: f32,
+    meter: &tray_widgets::audio_meter::AudioPeakMeter,
+    guard: &mut VelorAppState,
+    rctx: &mut RenderContext,
 ) {
-    let island = main_dock_island(cur_frame, guard.config.layout);
-    let sb = cur_frame.surface_bounds;
-    let peak = guard.audio_peak.clamp(0.0, 1.0);
-    let horizontal = matches!(
-        guard.config.position,
-        DockPosition::Bottom | DockPosition::Top
-    );
-    let span = guard.island_width_spring.value.max(if horizontal {
-        island.width
-    } else {
-        island.height
+    let wallpaper = guard.config.live_wallpaper_audio
+        && guard.config.live_wallpaper_mode != config::schema::LiveWallpaperMode::Off;
+    let enabled = !guard.session_locked
+        && (guard.config.audio_reactive_dock
+            || guard.config.audio_header
+            || guard.config.audio_light
+            || wallpaper);
+    meter.set_decay(guard.config.spectrum_decay);
+    meter.set_enabled(enabled);
+    guard.audio_devices = meter.status();
+    let was_active = guard.audio_peak > 0.015;
+    let gain = guard.config.spectrum_gain.clamp(0.2, 4.);
+    let bands = if enabled { meter.bands() } else { [0.; 16] };
+    let input = if enabled { meter.peak() } else { 0. };
+    guard.audio_bands = std::array::from_fn(|i| {
+        let group = if i < 5 {
+            0
+        } else if i < 11 {
+            1
+        } else {
+            2
+        };
+        (bands[i] * gain * guard.config.spectrum_mix[group].clamp(0., 2.)).clamp(0., 1.)
     });
-    let bars = 22_usize;
-    let ac = if guard.config.glow_color_mode == GlowColorMode::Custom {
-        guard.config.glow_custom_color
+    guard.audio_peak = if bands.iter().any(|&x| x > 0.001) {
+        guard.audio_bands.iter().copied().fold(0., f32::max)
     } else {
-        [
-            theme.accent_color[0],
-            theme.accent_color[1],
-            theme.accent_color[2],
-        ]
+        (input * gain).min(1.)
     };
-    let usable = (span - 40.0).max(48.0) * scale;
-    let bar_t = (usable / bars as f32 * 0.56).max(3.0 * scale);
-    let pitch = usable / bars as f32;
-
-    if horizontal {
-        let cx = (island.x + island.width * 0.5 - sb.x) * scale + slide[0];
-        let edge_y = match guard.config.position {
-            DockPosition::Bottom => (island.y + island.height - 2.0 - sb.y) * scale + slide[1],
-            _ => (island.y + 2.0 - sb.y) * scale + slide[1],
-        };
-        cmds.push(OverlayDrawCmd::RoundedPill {
-            x: cx - usable * 0.52,
-            y: edge_y - (4.0 + peak * 7.0) * scale,
-            w: usable * 1.04,
-            h: (8.0 + peak * 14.0) * scale,
-            radius: 7.0 * scale,
-            fill: [ac[0], ac[1], ac[2], (0.14 + peak * 0.34) * dim_alpha],
-            border: [0.0; 4],
-        });
-        for i in 0..bars {
-            let norm = (i as f32 / (bars - 1) as f32) * 2.0 - 1.0;
-            let env = (1.0 - norm * norm * 0.62).max(0.24);
-            let w1 = (time_sec * 9.2 + i as f32 * 0.72).sin().abs();
-            let w2 = (time_sec * 5.8 - i as f32 * 0.45).cos().abs();
-            let h = (2.6 + peak * 18.0 * env * (0.45 + 0.35 * w1 + 0.25 * w2)) * scale;
-            let bx = cx - usable * 0.5 + (i as f32 + 0.5) * pitch - bar_t * 0.5;
-            let by = if guard.config.position == DockPosition::Bottom {
-                edge_y - h
-            } else {
-                edge_y
-            };
-            let mix = i as f32 / (bars - 1) as f32;
-            cmds.push(OverlayDrawCmd::RoundedPill {
-                x: bx,
-                y: by,
-                w: bar_t,
-                h,
-                radius: bar_t * 0.5,
-                fill: [
-                    ac[0] * (1.0 - mix * 0.28) + 0.96 * mix * 0.28,
-                    ac[1] * (1.0 - mix * 0.16) + 0.62 * mix * 0.16,
-                    ac[2] * (1.0 - mix * 0.08) + 1.00 * mix * 0.08,
-                    (0.42 + peak * 0.56) * env * dim_alpha,
-                ],
-                border: [0.0; 4],
-            });
-        }
-    } else {
-        let cy = (island.y + island.height * 0.5 - sb.y) * scale + slide[1];
-        let edge_x = match guard.config.position {
-            DockPosition::Left => (island.x + 2.0 - sb.x) * scale + slide[0],
-            _ => (island.x + island.width - 2.0 - sb.x) * scale + slide[0],
-        };
-        for i in 0..bars {
-            let norm = (i as f32 / (bars - 1) as f32) * 2.0 - 1.0;
-            let env = (1.0 - norm * norm * 0.62).max(0.24);
-            let w1 = (time_sec * 9.0 + i as f32 * 0.7).sin().abs();
-            let w = (2.6 + peak * 16.0 * env * (0.45 + 0.55 * w1)) * scale;
-            let by = cy - usable * 0.5 + (i as f32 + 0.5) * pitch - bar_t * 0.5;
-            let bx = if guard.config.position == DockPosition::Left {
-                edge_x
-            } else {
-                edge_x - w
-            };
-            cmds.push(OverlayDrawCmd::RoundedPill {
-                x: bx,
-                y: by,
-                w,
-                h: bar_t,
-                radius: bar_t * 0.5,
-                fill: [ac[0], ac[1], ac[2], (0.42 + peak * 0.56) * env * dim_alpha],
-                border: [0.0; 4],
-            });
-        }
+    guard.sound.update(
+        input,
+        &guard.audio_bands,
+        guard.audio_peak,
+        dt,
+        &guard.config,
+    );
+    rctx.sound = guard.sound.light(&guard.config);
+    if was_active && guard.audio_peak <= 0.015 {
+        rctx.scheduler.request_redraw();
     }
+}
+
+pub fn light(g: &VelorAppState, idx: usize) -> f32 {
+    if !g.config.audio_light || g.audio_peak < 0.015 {
+        return 0.;
+    }
+    let band = (idx * 16 / g.apps.len().max(1)).min(15);
+    use config::schema::SpectrumStyle;
+    let bass = g.audio_bands[..5].iter().copied().fold(0., f32::max);
+    let high = g.audio_bands[11..].iter().copied().fold(0., f32::max);
+    let response = match g.config.spectrum_style {
+        SpectrumStyle::Wings => g.audio_bands[(band.abs_diff(8) * 2).min(15)],
+        SpectrumStyle::Orbit => g.audio_bands[(band + ((bass * 6.) as usize)) % 16],
+        SpectrumStyle::Prism => [bass, g.audio_peak, high][idx % 3],
+        SpectrumStyle::Silk => {
+            if idx.is_multiple_of(2) {
+                bass
+            } else {
+                high
+            }
+        }
+        SpectrumStyle::Halo => g.audio_peak * 0.85,
+        SpectrumStyle::Pearls => g.audio_bands[band].powi(2),
+        SpectrumStyle::Tide => 0.5 * bass + 0.5 * g.audio_bands[band],
+        SpectrumStyle::Crystal => g.audio_bands[band] * 0.75 + g.audio_peak * 0.25,
+    };
+    let drive = response * 0.9 + g.sound.energy[3] * 0.35 + g.sound.energy[idx % 3] * 0.32;
+    (drive * g.config.spectrum_strength).clamp(0., 0.94)
 }

@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "0.1.2",
+    [string]$Version = "",
     [string]$Channel = "stable",
     [switch]$SkipChecks
 )
@@ -7,6 +7,11 @@
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot\.."
 Set-Location $root
+$metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw "Failed to read Cargo version" }
+$crateVersion = ($metadata.packages | Where-Object name -eq 'velor-core').version
+if (-not $Version) { $Version = $crateVersion }
+if (-not $crateVersion -or $Version -ne $crateVersion) { throw "Release version $Version differs from Cargo $crateVersion" }
 
 if (-not $SkipChecks) {
     Write-Host "=== Running pre-release dev-check ===" -ForegroundColor Cyan
@@ -15,18 +20,20 @@ if (-not $SkipChecks) {
 }
 
 Write-Host "=== Building release binaries ===" -ForegroundColor Cyan
-cargo build --release --workspace
+cargo build --release --workspace --locked
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$stage = Join-Path $root "dist\stage"
+$stage = Join-Path $root "dist\stage-v$Version"
 if (Test-Path $stage) { Remove-Item -Path $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
-$bins = @("velor.exe", "velor-watchdog.exe", "velor-updater.exe")
+$bins = @("velor.exe", "velor-settings.exe", "velor-watchdog.exe", "velor-updater.exe")
 $entries = @()
 foreach ($bin in $bins) {
     $src = Join-Path $root "target\release\$bin"
     $dst = Join-Path $stage $bin
+    $fileVersion = (Get-Item -LiteralPath $src).VersionInfo.FileVersion
+    if ($fileVersion -ne "$Version.0") { throw "Unexpected Windows file version for $bin ($fileVersion). Check the Windows SDK resource compiler." }
     Copy-Item -Path $src -Destination $dst -Force
     $hash = (Get-FileHash -Path $dst -Algorithm SHA256).Hash.ToLowerInvariant()
     $size = (Get-Item $dst).Length
@@ -50,7 +57,11 @@ $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding 
 
 $zipPath = Join-Path $root "dist\velor-v$Version-windows-x64.zip"
 if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force }
+# Only the portable archive should get this marker. The installer uses AppData.
+$flag = Join-Path $stage "portable.flag"
+New-Item -Path $flag -ItemType File -Force | Out-Null
 Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+Remove-Item -LiteralPath $flag -Force
 
 $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host "Release archive ready: $zipPath" -ForegroundColor Green

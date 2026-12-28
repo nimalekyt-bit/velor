@@ -55,6 +55,7 @@ pub struct TopBarController {
     capture: Option<DesktopCaptureRoi>,
     bounds: PhysicalRect,
     mon_bounds: PhysicalRect,
+    monitor: core_types::MonitorId,
     scale: f32,
     visible: bool,
     active_app: String,
@@ -74,6 +75,7 @@ pub struct TopBarController {
     hover_pill: HoverPillSpring,
     zones: Vec<(TopZone, f32, f32)>,
     last_poll: Instant,
+    audio_frame: Option<Instant>,
     needs_redraw: bool,
 }
 
@@ -107,7 +109,11 @@ impl TopBarController {
         {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
         }
-        if !smoke_test {
+        let visible = !smoke_test
+            && !guard.fullscreen_on(mon.id)
+            && !guard.hidden_by_user
+            && !guard.session_locked;
+        if visible {
             host.show();
         }
         let mut bar = Self {
@@ -118,7 +124,8 @@ impl TopBarController {
             bounds,
             mon_bounds: mon.bounds,
             scale,
-            visible: !smoke_test,
+            monitor: mon.id,
+            visible,
             active_app: i18n.text("top-desktop"),
             last_theme_id: guard.config.active_theme.clone(),
             last_locale: i18n.active_locale().to_owned(),
@@ -136,6 +143,7 @@ impl TopBarController {
             hover_pill: HoverPillSpring::new(),
             zones: Vec::new(),
             last_poll: Instant::now(),
+            audio_frame: None,
             needs_redraw: true,
         };
         bar.poll_widgets(i18n);
@@ -183,10 +191,12 @@ impl TopBarController {
     ) -> Vec<TopBarAction> {
         let mut actions = Vec::new();
         if !smoke_test {
-            if guard.game_guard_paused || guard.hidden_by_user {
+            if guard.fullscreen_on(self.monitor) || guard.hidden_by_user || guard.session_locked {
                 if self.visible {
                     self.host.hide();
                     self.visible = false;
+                    self.hovered = None;
+                    self.hover_pill.set_target(None);
                 }
                 while self.ev_rx.try_recv().is_ok() {}
                 return actions;
@@ -231,10 +241,18 @@ impl TopBarController {
             self.last_poll = Instant::now();
             self.poll_widgets(i18n);
         }
-        if rctx.use_capture
-            && let Some(ref mut cap) = self.capture
-            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
-        {
+        if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
+            self.needs_redraw = true;
+        }
+        if guard.config.audio_header && guard.audio_peak > 0.015 {
+            if self
+                .audio_frame
+                .is_none_or(|t| t.elapsed().as_millis() >= 32)
+            {
+                self.audio_frame = Some(Instant::now());
+                self.needs_redraw = true;
+            }
+        } else if self.audio_frame.take().is_some() {
             self.needs_redraw = true;
         }
         if self.needs_redraw {
@@ -330,8 +348,14 @@ impl TopBarController {
             TopZone::Search => actions.push(TopBarAction::ToggleSpotlight),
             TopZone::Keyboard => {
                 actions.push(TopBarAction::DismissPopups);
-                cycle_keyboard_layout();
-                self.poll_widgets(i18n);
+                if let Some(next_tag) = cycle_keyboard_layout() {
+                    self.layout_tag = next_tag;
+                    self.compute_zones();
+                    self.last_poll = Instant::now();
+                    self.needs_redraw = true;
+                } else {
+                    self.poll_widgets(i18n);
+                }
             }
             TopZone::Volume | TopZone::ControlCenter | TopZone::Network | TopZone::Battery => {
                 actions.push(TopBarAction::ToggleControlCenter);
@@ -356,8 +380,13 @@ impl TopBarController {
     ) {
         let transparent = guard.config.top_bar_transparent;
         let alpha = match theme.material {
-            MaterialKind::FlatMinimal => theme.tint_color[3].clamp(0.86, 0.96),
-            _ => theme.tint_color[3].clamp(0.32, 0.66),
+            MaterialKind::FlatMinimal => {
+                (theme.tint_color[3] * theme.opacity_scale).clamp(0.55, 0.96)
+            }
+            _ => {
+                let base = (theme.tint_color[3] * theme.opacity_scale).clamp(0.08, 0.78);
+                if transparent { base * 0.72 } else { base }
+            }
         };
         let bar_tint = [
             theme.tint_color[0],
@@ -458,45 +487,13 @@ impl TopBarController {
                 &mut cmds,
             );
         }
+        crate::dock_fx::spectrum::header(guard, theme, s, [sw as f32, sh as f32], &mut cmds);
         overlay.draw_on_surface(&surface, &cmds);
-    }
-
-    fn build_header_cmds(
-        &self,
-        s: f32,
-        sw: f32,
-        sh: f32,
-        fg: [f32; 4],
-        rim: [f32; 4],
-    ) -> Vec<OverlayDrawCmd> {
-        let mut cmds = Vec::with_capacity(self.zones.len() * 3 + 6);
-        let hovered_pill = self.hover_pill.current();
-        let mut labels = Vec::with_capacity(3);
-        for (zone, txt) in [
-            (TopZone::File, self.file_label.as_str()),
-            (TopZone::View, self.view_label.as_str()),
-            (TopZone::Windows, self.win_label.as_str()),
-        ] {
-            if let Some((_, x1, x2)) = self.zones.iter().find(|(z, _, _)| *z == zone) {
-                labels.push((*x1, *x2, txt));
-            }
-        }
-        push_top_bar_header(
-            s,
-            sw,
-            sh,
-            BAR_HEIGHT_DIP,
-            fg,
-            rim,
-            &self.active_app,
-            hovered_pill,
-            &labels,
-            &mut cmds,
-        );
-        cmds
     }
 }
 
 fn is_dark_tint(tint: [f32; 4]) -> bool {
     0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
 }
+
+mod header;

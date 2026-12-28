@@ -1,5 +1,6 @@
+mod docks;
 use config::ThemeConfig;
-use core_types::{LayoutMode, MonitorInfo, PhysicalRect, TaskbarMode};
+use core_types::{LayoutMode, MonitorInfo, PhysicalRect};
 use i18n::I18nService;
 use render_engine::GpuDevice;
 use std::time::Instant;
@@ -9,6 +10,7 @@ use crate::state::VelorAppState;
 use crate::top_bar::{TopBarAction, TopBarController};
 
 pub struct MultiMonitorManager {
+    docks: docks::Docks,
     secondary_bars: Vec<(MonitorInfo, TopBarController)>,
     last_topology_check: Instant,
     force_rebuild: bool,
@@ -17,6 +19,7 @@ pub struct MultiMonitorManager {
 impl MultiMonitorManager {
     pub fn new() -> Self {
         Self {
+            docks: Default::default(),
             secondary_bars: Vec::new(),
             last_topology_check: Instant::now(),
             force_rebuild: true,
@@ -37,12 +40,16 @@ impl MultiMonitorManager {
         if self.last_topology_check.elapsed().as_millis() >= 2000 {
             self.last_topology_check = Instant::now();
             let latest = win_platform::display_topology::enumerate_monitors();
-            if !latest.is_empty() && !monitors_match(&guard.monitors, &latest) {
+            if !latest.is_empty() {
+                self.force_rebuild |= !monitors_match(&guard.monitors, &latest);
+                // A reservation can change rcWork without a topology change.
                 guard.monitors = latest;
-                self.force_rebuild = true;
             }
         }
 
+        let mut actions = self
+            .docks
+            .tick(smoke_test, dt, time_sec, guard, theme, rctx);
         let enabled = !smoke_test
             && guard.config.layout == LayoutMode::DualBar
             && guard.config.display.multi_monitor_bars;
@@ -51,12 +58,11 @@ impl MultiMonitorManager {
                 self.secondary_bars.clear();
                 self.force_rebuild = true;
             }
-            return Vec::new();
+            return actions;
         }
 
         self.sync_secondary_bars(smoke_test, i18n, guard, rctx);
 
-        let mut actions = Vec::new();
         for (mon, bar) in &mut self.secondary_bars {
             for act in bar.tick(i18n, dt, time_sec, theme, guard, rctx, smoke_test) {
                 actions.push((mon.clone(), act));
@@ -98,34 +104,26 @@ impl MultiMonitorManager {
 
         self.secondary_bars.clear();
         self.force_rebuild = false;
-        if !smoke_test
-            && !guard.game_guard_paused
-            && guard.config.taskbar_mode == TaskbarMode::ReplaceWindows
-        {
-            let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
-        }
         for sec in secondaries {
             if let Ok(bar) = TopBarController::create(&sec, i18n, smoke_test, guard, rctx) {
-                let top_px = (26.0 * sec.scale_factor().factor()).round() as i32;
-                let work = PhysicalRect {
-                    left: sec.bounds.left,
-                    top: sec.bounds.top + top_px,
-                    right: sec.bounds.right,
-                    bottom: sec.bounds.bottom,
-                };
-                win_platform::window_tracker::clamp_windows_to_work_area(work, sec.bounds);
+                // WorkAreaReservation owns geometry for all displays.
                 self.secondary_bars.push((sec, bar));
             }
         }
     }
 
     pub fn refresh_backdrops(&mut self, gpu: &GpuDevice, guard: &mut VelorAppState) {
+        self.docks.invalidate();
         for (_, bar) in &mut self.secondary_bars {
             bar.refresh_static_capture(gpu, guard);
         }
     }
 
+    pub fn next_dock_frame(&self) -> Option<Instant> {
+        self.docks.next
+    }
     pub fn clear_bars(&mut self) {
+        self.docks = Default::default();
         self.secondary_bars.clear();
         self.force_rebuild = true;
     }
@@ -138,6 +136,6 @@ fn monitors_match(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {
             .all(|(x, y)| monitor_sig(x) == monitor_sig(y))
 }
 
-fn monitor_sig(m: &MonitorInfo) -> (u64, PhysicalRect, u32, bool) {
-    (m.id.0, m.bounds, m.dpi, m.is_primary)
+fn monitor_sig(m: &MonitorInfo) -> (u64, PhysicalRect, u32, bool, u32) {
+    (m.id.0, m.bounds, m.dpi, m.is_primary, m.refresh_hz)
 }

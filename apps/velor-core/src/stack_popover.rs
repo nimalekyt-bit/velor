@@ -142,13 +142,10 @@ impl StackPopover {
             self.host.hide();
             return true;
         }
-        if rctx.use_capture
-            && let Some(ref mut cap) = self.capture
-            && cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, self.bounds)
-        {
+        if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
             active = true;
         }
-        if self.needs_redraw || active {
+        if self.needs_redraw || active || guard.sound.repaint {
             self.needs_redraw = false;
             self.render(time_sec, i18n, guard, theme, rctx);
         }
@@ -267,6 +264,7 @@ impl StackPopover {
                 bg_srv,
                 bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
+                    sound: rctx.sound,
                     surface_size: [sw as f32, sh as f32],
                     count: 1.0,
                     alpha,

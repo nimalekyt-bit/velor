@@ -114,6 +114,7 @@ impl OnboardingWindow {
             capture_static_roi(self.bounds, self.mon_bounds, cap, &rctx.gpu, guard);
             anim = true;
         }
+        anim |= rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard);
         if self.needs_redraw || had_ev || anim {
             self.needs_redraw = false;
             self.render(time_sec, i18n, guard, theme, rctx);
@@ -254,9 +255,6 @@ impl OnboardingWindow {
         } else if self.hover.cta {
             guard.config.onboarding_completed = true;
             guard.config_dirty = true;
-            if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
-                let _ = win_platform::taskbar_hider::hide_explorer_taskbar();
-            }
             self.closing = true;
         }
     }

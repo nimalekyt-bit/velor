@@ -45,22 +45,39 @@ impl Spring {
         self.target = target;
     }
 
-    /// Advances the spring using clamped sub-stepping for framerate independence (60..480 Hz).
+    /// Exact solution of the damped oscillator over a frame. Even at 20 Hz
+    /// a heavily damped spring cannot reverse direction through numerical error.
     pub fn step(&mut self, dt_sec: f32, params: SpringParams) -> bool {
-        let clamped_dt = dt_sec.clamp(0.0, 0.05);
-        if clamped_dt <= 0.0 {
-            return !self.is_settled();
+        let dt = dt_sec.clamp(0.0, 0.05);
+        if self.is_settled() {
+            self.value = self.target;
+            self.velocity = 0.0;
+            return false;
         }
-
-        let sub_steps = if clamped_dt > 0.008 { 2 } else { 1 };
-        let h = clamped_dt / sub_steps as f32;
-
-        for _ in 0..sub_steps {
-            let displacement = self.value - self.target;
-            let force = -params.stiffness * displacement - params.damping * self.velocity;
-            self.velocity += force * h;
-            self.value += self.velocity * h;
+        if dt <= 0.0 {
+            return true;
         }
+        let k = params.stiffness;
+        let decay = params.damping * 0.5;
+        let disc = decay * decay - k;
+        let (c, s) = if disc.abs() < 0.0001 {
+            let e = (-decay * dt).exp();
+            (e, e * dt)
+        } else if disc < 0.0 {
+            let w = (-disc).sqrt();
+            let (sin, cos) = (w * dt).sin_cos();
+            let e = (-decay * dt).exp();
+            (e * cos, e * sin / w)
+        } else {
+            let w = disc.sqrt();
+            let a = ((-decay + w) * dt).exp();
+            let b = ((-decay - w) * dt).exp();
+            ((a + b) * 0.5, (a - b) * 0.5 / w)
+        };
+        let x = self.value - self.target;
+        let v = self.velocity;
+        self.value = self.target + x * c + (v + decay * x) * s;
+        self.velocity = v * c - (k * x + decay * v) * s;
 
         if self.is_settled() {
             self.value = self.target;
@@ -90,5 +107,50 @@ mod tests {
             s.step(1.0 / 120.0, params);
         }
         assert!((s.value - 100.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn motion_agrees_at_different_refresh_rates() {
+        for damping in [13.5, 40.0, 80.0] {
+            let simulate = |hz: u32| {
+                let mut spring = Spring::new(0.0);
+                spring.set_target(100.0);
+                spring.velocity = 120.0;
+                for _ in 0..hz / 10 {
+                    spring.step(
+                        1.0 / hz as f32,
+                        SpringParams {
+                            stiffness: 400.0,
+                            damping,
+                        },
+                    );
+                }
+                spring
+            };
+            let reference = simulate(480);
+            for hz in [20, 60, 120, 240] {
+                let actual = simulate(hz);
+                assert!((actual.value - reference.value).abs() < 0.002);
+                assert!((actual.velocity - reference.velocity).abs() < 0.025);
+            }
+        }
+    }
+
+    #[test]
+    fn reduced_motion_stays_monotone_during_frame_drops() {
+        let mut s = Spring::new(0.0);
+        s.set_target(1.0);
+        for _ in 0..30 {
+            let was = s.value;
+            s.step(
+                0.05,
+                SpringParams {
+                    stiffness: 1200.0,
+                    damping: 80.0,
+                },
+            );
+            assert!((was..=1.0).contains(&s.value));
+        }
+        assert!(s.is_settled());
     }
 }

@@ -12,8 +12,12 @@ use crate::dock_model::{
 
 pub struct VelorAppState {
     pub config: VelorConfig,
+    pub committed_config: VelorConfig,
+    pub next_config_retry: Option<std::time::Instant>,
     pub monitors: Vec<MonitorInfo>,
     pub apps: Vec<core_types::AppItem>,
+    pub windows: Vec<win_platform::window_tracker::TrackedWindow>,
+    pub program_index: crate::spotlight_catalog::ProgramIndex,
     pub pinned_count: usize,
     pub cursor_local_dip: Option<(f32, f32)>,
     pub hovered_index: Option<usize>,
@@ -25,6 +29,7 @@ pub struct VelorAppState {
     pub drag_cursor_dip: Option<(f32, f32)>,
     pub drag_poof_alpha: f32,
     pub external_drag_active: bool,
+    pub drag_reveal: crate::drag_reveal::Dwell,
     pub external_drag_slot: Option<usize>,
     pub external_drag_gap: Spring,
     pub external_drag_axis_dip: Spring,
@@ -35,15 +40,25 @@ pub struct VelorAppState {
     pub hidden_by_user: bool,
     pub auto_hidden: bool,
     pub safe_mode: bool,
+    pub replacement_ready: bool,
     pub wireframe: WireframeOverlayState,
     pub perf_hud_visible: bool,
+    /// Only the primary dock pauses on this flag. Other surfaces use fullscreen_on.
     pub game_guard_paused: bool,
+    pub switch_game_excluded: bool,
+    pub fullscreen_monitor: Option<core_types::MonitorId>,
+    pub monitor_guard: game_guard::GameGuardMonitorState,
+    pub secondary_pass: bool,
     pub host_visible: bool,
     pub config_dirty: bool,
+    pub reload_config_requested: bool,
+    pub shutdown_requested: bool,
     pub open_settings_requested: bool,
     pub backdrop_refresh_requested: bool,
     pub icon_cache_dirty: bool,
     pub toggle_control_center_requested: bool,
+    pub spotlight_shortcut: Option<core_types::SpotlightShortcut>,
+    pub spotlight_registered: bool,
     pub toggle_spotlight_requested: bool,
     pub toggle_calendar_requested: bool,
     pub session_locked: bool,
@@ -54,12 +69,7 @@ pub struct VelorAppState {
     pub dismiss_transient_requested: bool,
     pub tray_icon_count: usize,
     pub hide_spring: Spring,
-    pub tooltip_alpha: Spring,
-    pub tooltip_x: Spring,
-    pub tooltip_y: Spring,
-    pub tooltip_w: Spring,
-    pub tooltip_init: bool,
-    pub tooltip_label: String,
+    pub tooltip: crate::dock_drop_ui::DockTooltip,
     pub hover_presence: Spring,
     pub cursor_smooth_x: Spring,
     pub cursor_smooth_y: Spring,
@@ -70,11 +80,19 @@ pub struct VelorAppState {
     pub icon_x_offsets: Vec<Spring>,
     pub icon_bounce_y: Vec<Spring>,
     pub icon_glows: Vec<Spring>,
+    pub icon_focus: Vec<Spring>,
     pub gpu_recovery_needed: bool,
     pub oled_care: render_engine::oled_care::OledCareState,
     pub updater: crate::update_checker::UpdateChecker,
     pub background_luma: f32,
     pub audio_peak: f32,
+    pub sound: crate::sound::Response,
+    pub dock_covered: bool,
+    pub cover_checked: Option<std::time::Instant>,
+    pub audio_devices: [u32; 2],
+    pub audio_bands: [f32; 16],
+    pub switch_commands: Vec<u8>,
+    pub launch_pending: std::collections::HashMap<String, std::time::Instant>,
     pub click_ripples: Vec<crate::dock_fx::ClickRipple>,
     pub flight: FlightRecorder,
     pub fps_estimate: f32,
@@ -82,17 +100,24 @@ pub struct VelorAppState {
 }
 
 impl VelorAppState {
+    #[allow(clippy::too_many_lines)] // Explicit initial values for each independent UI state.
     pub fn new(mut config: VelorConfig, safe_mode: bool, i18n: &I18nService) -> Self {
+        let committed_config = config.clone();
+        let mut windows = Vec::new();
         let (monitors, apps, pinned_count, recycle_bin_full, recycle_bin_title, config_dirty) =
-            load_initial_state(&mut config, i18n);
+            load_initial_state(&mut config, i18n, &mut windows);
         let mut hide_spring = Spring::new(0.0);
         hide_spring.set_target(1.0);
         let icon_ids = apps.iter().map(|a| a.id.clone()).collect();
         let n_apps = apps.len();
         Self {
             config,
+            committed_config,
+            next_config_retry: None,
             monitors,
             apps,
+            windows,
+            program_index: crate::spotlight_catalog::ProgramIndex::start(),
             pinned_count,
             cursor_local_dip: None,
             hovered_index: None,
@@ -104,6 +129,7 @@ impl VelorAppState {
             drag_cursor_dip: None,
             drag_poof_alpha: 1.0,
             external_drag_active: false,
+            drag_reveal: Default::default(),
             external_drag_slot: None,
             external_drag_gap: Spring::new(0.0),
             external_drag_axis_dip: Spring::new(0.0),
@@ -114,15 +140,24 @@ impl VelorAppState {
             hidden_by_user: false,
             auto_hidden: false,
             safe_mode,
+            replacement_ready: false,
             wireframe: WireframeOverlayState::default(),
             perf_hud_visible: false,
             game_guard_paused: false,
+            switch_game_excluded: false,
+            fullscreen_monitor: None,
+            monitor_guard: game_guard::GameGuardMonitorState::default(),
+            secondary_pass: false,
             host_visible: true,
             config_dirty,
+            reload_config_requested: false,
+            shutdown_requested: false,
             open_settings_requested: false,
             backdrop_refresh_requested: false,
             icon_cache_dirty: false,
             toggle_control_center_requested: false,
+            spotlight_shortcut: None,
+            spotlight_registered: false,
             toggle_spotlight_requested: false,
             toggle_calendar_requested: false,
             session_locked: false,
@@ -133,12 +168,7 @@ impl VelorAppState {
             dismiss_transient_requested: false,
             tray_icon_count: 0,
             hide_spring,
-            tooltip_alpha: Spring::new(0.0),
-            tooltip_x: Spring::new(0.0),
-            tooltip_y: Spring::new(0.0),
-            tooltip_w: Spring::new(0.0),
-            tooltip_init: false,
-            tooltip_label: String::new(),
+            tooltip: crate::dock_drop_ui::DockTooltip::default(),
             hover_presence: Spring::new(0.0),
             cursor_smooth_x: Spring::new(0.0),
             cursor_smooth_y: Spring::new(0.0),
@@ -149,11 +179,19 @@ impl VelorAppState {
             icon_x_offsets: vec![Spring::new(0.0); n_apps],
             icon_bounce_y: vec![Spring::new(0.0); n_apps],
             icon_glows: vec![Spring::new(0.0); n_apps],
+            icon_focus: vec![Spring::new(0.0); n_apps],
             gpu_recovery_needed: false,
             oled_care: render_engine::oled_care::OledCareState::default(),
             updater: crate::update_checker::UpdateChecker::new(),
             background_luma: 0.25,
             audio_peak: 0.0,
+            sound: Default::default(),
+            dock_covered: false,
+            cover_checked: None,
+            audio_devices: [0; 2],
+            audio_bands: [0.0; 16],
+            switch_commands: Vec::new(),
+            launch_pending: Default::default(),
             click_ripples: Vec::new(),
             flight: FlightRecorder::new(256),
             fps_estimate: 0.0,
@@ -161,15 +199,53 @@ impl VelorAppState {
         }
     }
 
+    pub fn update_fullscreen(
+        &mut self,
+        smoke_test: bool,
+        rules: &game_guard::ProcessRules,
+        now: std::time::Instant,
+    ) -> bool {
+        let enabled = self.config.game_guard.enabled && !smoke_test && !self.session_locked;
+        let previous = self.fullscreen_monitor;
+        let signal = enabled.then(|| game_guard::detect_fullscreen_signal(rules));
+        self.fullscreen_monitor = signal.as_ref().and_then(|s| s.monitor);
+        self.switch_game_excluded = signal.is_some_and(|s| s.active && s.exclusive);
+        if enabled {
+            self.monitor_guard.poll(
+                &self.monitors,
+                rules,
+                now,
+                self.display_changed || previous != self.fullscreen_monitor,
+            );
+        } else {
+            self.monitor_guard.clear();
+        }
+        let primary_paused = self
+            .monitors
+            .iter()
+            .find(|m| m.is_primary)
+            .or_else(|| self.monitors.first())
+            .is_some_and(|m| self.fullscreen_on(m.id));
+        let changed = primary_paused != self.game_guard_paused;
+        self.game_guard_paused = primary_paused;
+        changed
+    }
+
+    pub fn fullscreen_on(&self, monitor: core_types::MonitorId) -> bool {
+        self.fullscreen_monitor == Some(monitor) || self.monitor_guard.is_paused(monitor)
+    }
+
     pub fn refresh_apps(&mut self) -> bool {
         if self.dragging_index.is_some() {
             return false;
         }
         let filter_bounds = primary_filter_bounds(&self.config, &self.monitors);
-        let running = win_platform::window_tracker::enumerate_real_windows_filtered(
+        let snapshot = win_platform::window_tracker::snapshot_windows(
             filter_bounds,
             self.config.virtual_desktop_filter,
         );
+        self.windows = snapshot.windows;
+        let running = snapshot.apps;
         let prev_order: Vec<String> = self
             .apps
             .iter()
@@ -184,6 +260,7 @@ impl VelorAppState {
         if merged == self.apps && pinned_count == self.pinned_count {
             return false;
         }
+        crate::window_transition::reconcile(self, &merged);
         self.apps = merged;
         self.pinned_count = pinned_count;
         true
@@ -228,6 +305,7 @@ impl VelorAppState {
             self.icon_bounce_y.swap(from, to);
             if self.icon_glows.len() == len {
                 self.icon_glows.swap(from, to);
+                self.icon_focus.swap(from, to);
             }
         }
         let p = self.pinned_count;
@@ -267,6 +345,13 @@ impl VelorAppState {
         self.refresh_apps();
     }
 
+    pub fn process_rules(&self) -> game_guard::ProcessRules {
+        game_guard::ProcessRules {
+            force_pause: self.config.game_guard.force_game_processes.clone(),
+            force_ignore: self.config.game_guard.ignore_processes.clone(),
+        }
+    }
+
     pub fn snapshot(&self, active_material: MaterialKind) -> RuntimeStatsSnapshot {
         let handles = sample_process_handles();
         RuntimeStatsSnapshot {
@@ -275,10 +360,18 @@ impl VelorAppState {
             active_material,
             active_layout: self.config.layout,
             fps_estimate: self.fps_estimate,
+            audio_peak: self.audio_peak,
+            audio_raw_peak: self.sound.input,
+            audio_energy: self.sound.energy,
+            audio_devices: self.audio_devices,
+            audio_bands: self.audio_bands,
             gpu_frame_ms: self.gpu_frame_ms,
             working_set_mb: handles.working_set_mb,
-            window_count: self.apps.len().saturating_sub(1),
+            window_count: self.windows.len(),
+            spotlight_shortcut: self.spotlight_shortcut,
+            spotlight_registered: self.spotlight_registered,
             safe_mode: self.safe_mode,
+            replacement_ready: Some(self.replacement_ready),
         }
     }
 
@@ -295,6 +388,7 @@ impl VelorAppState {
 
     pub fn set_layout(&mut self, layout: LayoutMode) {
         self.config.layout = layout;
+        self.config_dirty = true;
     }
 
     pub fn update_perf_metrics(&mut self, dt: f32, render_start: std::time::Instant) {
@@ -316,6 +410,7 @@ impl VelorAppState {
 fn load_initial_state(
     config: &mut VelorConfig,
     i18n: &I18nService,
+    windows: &mut Vec<win_platform::window_tracker::TrackedWindow>,
 ) -> (
     Vec<MonitorInfo>,
     Vec<core_types::AppItem>,
@@ -335,10 +430,12 @@ fn load_initial_state(
     }
     let monitors = win_platform::display_topology::enumerate_monitors();
     let filter_bounds = primary_filter_bounds(config, &monitors);
-    let running = win_platform::window_tracker::enumerate_real_windows_filtered(
+    let snapshot = win_platform::window_tracker::snapshot_windows(
         filter_bounds,
         config.virtual_desktop_filter,
     );
+    *windows = snapshot.windows;
+    let running = snapshot.apps;
     let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
     let recycle_bin_title = i18n.text("tray-recycle-bin");
     let (mut apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);

@@ -26,13 +26,10 @@ pub fn activate_dock_slot(state: &mut VelorAppState, slot_1based: usize) -> bool
             "hotkey",
             format!("slot {slot_1based} activate {}", app.title),
         );
-        win_platform::window_tracker::activate_or_toggle_app(hwnd, &app.exe_path);
-        if let Some(b) = state.icon_bounce_y.get_mut(idx) {
-            b.velocity = 115.0;
-        }
+        crate::window_transition::toggle(state, hwnd, &app, idx);
         return true;
     }
-    if win_platform::window_tracker::launch_app(&app.exe_path) {
+    if crate::window_transition::launch(state, &app) {
         state
             .flight
             .record("hotkey", format!("slot {slot_1based} launch {}", app.title));
@@ -201,7 +198,8 @@ pub fn handle_left_click(
     y_dip: f32,
 ) {
     host.set_mouse_capture(false);
-    state.pressed_index = None;
+    let pressed = state.pressed_index.take();
+    let origin = state.drag_origin_dip;
     state.drag_origin_dip = None;
     state.drag_cursor_dip = None;
 
@@ -220,33 +218,25 @@ pub fn handle_left_click(
         return;
     }
 
-    if let Some(idx) = hit_test_dock_visual(state, frame, x_dip, y_dip)
+    // The magnification springs can move an icon under a stationary pointer
+    // between press and release. Keep the original target for a short click.
+    let click = pressed
+        .filter(|_| origin.is_some_and(|(x, y)| (x - x_dip).hypot(y - y_dip) <= 8.))
+        .or_else(|| hit_test_dock_visual(state, frame, x_dip, y_dip));
+    if let Some(idx) = click
         && let Some(app) = state.apps.get(idx).cloned()
     {
         let island = main_dock_island(frame, state.config.layout);
-        let horiz = matches!(
-            state.config.position,
-            DockPosition::Bottom | DockPosition::Top
-        );
         let (rcx, rcy) = if let Some(item) = frame.items.get(idx) {
-            let base = frame.effective_icon_size;
-            let sc = state.icon_scales.get(idx).map_or(item.scale, |s| s.value);
-            let sz = base * sc;
-            let lift = (sc - 1.0).max(0.0) * base * 0.35 + (sz - base) * 0.5;
-            let axis = state.icon_x_offsets.get(idx).map_or(
-                if horiz {
-                    item.rect.x + item.rect.width * 0.5
-                } else {
-                    item.rect.y + item.rect.height * 0.5
-                },
-                |s| s.value,
+            let (x, y, side, _) = crate::frame_render::compute_icon_geometry(
+                idx,
+                item.rect,
+                item.scale,
+                frame.effective_icon_size,
+                island,
+                state,
             );
-            match state.config.position {
-                DockPosition::Bottom => (axis, island.y + 10.0 + base * 0.5 - lift),
-                DockPosition::Top => (axis, island.y + 10.0 + base * 0.5 + lift),
-                DockPosition::Left => (island.x + 10.0 + base * 0.5 + lift, axis),
-                DockPosition::Right => (island.x + 10.0 + base * 0.5 - lift, axis),
-            }
+            (x + side * 0.5, y + side * 0.5)
         } else {
             (x_dip, y_dip)
         };
@@ -275,11 +265,8 @@ pub fn handle_left_click(
             state
                 .flight
                 .record("action", format!("activate {}", app.title));
-            win_platform::window_tracker::activate_or_toggle_app(hwnd, &app.exe_path);
-            if let Some(b) = state.icon_bounce_y.get_mut(idx) {
-                b.velocity = 115.0;
-            }
-        } else if win_platform::window_tracker::launch_app(&app.exe_path) {
+            crate::window_transition::toggle(state, hwnd, &app, idx);
+        } else if crate::window_transition::launch(state, &app) {
             state
                 .flight
                 .record("action", format!("launch {}", app.title));

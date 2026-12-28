@@ -33,6 +33,18 @@ pub fn push_styled_indicators(
         ]
     };
 
+    let clock = if guard.config.animation_preset == config::schema::AnimationPreset::ReduceMotion
+        || !guard.config.glow_idle_flow
+    {
+        0.0
+    } else {
+        time_sec
+    };
+    let strength = if crate::glow_style::effective_glow_mode(&guard.config, theme) > 0.0 {
+        guard.config.glow_intensity.clamp(0.0, 1.2)
+    } else {
+        0.0
+    };
     for (idx, item) in cur_frame.items.iter().enumerate() {
         let Some(app) = guard.apps.get(idx) else {
             continue;
@@ -64,8 +76,12 @@ pub fn push_styled_indicators(
                 (smooth_axis - sb.y) * scale + slide[1],
             ),
         };
-        draw_single_indicator(
-            style, app, ax, ay, horizontal, scale, dim_alpha, accent, time_sec, cmds,
+        let focus = guard
+            .icon_focus
+            .get(idx)
+            .map_or(0.0, |v| v.value.clamp(0.0, 1.0));
+        paint_indicator(
+            style, app, ax, ay, horizontal, scale, dim_alpha, accent, clock, focus, strength, cmds,
         );
     }
 }
@@ -83,70 +99,99 @@ pub fn draw_single_indicator(
     time_sec: f32,
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
-    let focused = app.state == WindowState::Focused;
-    let minimized = app.state == WindowState::Minimized;
+    paint_indicator(
+        style,
+        app,
+        cx,
+        cy,
+        horizontal,
+        scale,
+        dim_alpha,
+        accent,
+        time_sec,
+        f32::from(app.state == WindowState::Focused),
+        1.0,
+        cmds,
+    );
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn paint_indicator(
+    style: IndicatorStyle,
+    app: &AppItem,
+    cx: f32,
+    cy: f32,
+    horizontal: bool,
+    scale: f32,
+    dim_alpha: f32,
+    accent: [f32; 3],
+    time_sec: f32,
+    focus: f32,
+    strength: f32,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let focused = focus > 0.005;
     let multi = app.window_count > 1;
-    let pulse = if focused {
-        1.0 + 0.10 * (time_sec * 3.2).sin()
-    } else {
-        1.0
-    };
-    let a = dim_alpha * if minimized { 0.40 } else { 1.0 };
-    // Clean frosted luminous white core (NO ugly hard-edged blue outline box!).
-    let core_col = if focused {
-        [1.0, 1.0, 1.0, 0.96 * a]
-    } else {
-        [0.88, 0.91, 0.96, (if multi { 0.78 } else { 0.56 }) * a]
-    };
-    let soft_glow = if focused {
-        [accent[0], accent[1], accent[2], 0.42 * a]
-    } else {
-        [0.92, 0.95, 1.0, 0.14 * a]
-    };
+    let pulse = 1.0 + 0.038 * focus * (time_sec * 2.4).sin();
+    let a = dim_alpha
+        * if app.state == WindowState::Minimized {
+            0.42
+        } else {
+            1.0
+        };
+    let idle = if multi { 0.76 } else { 0.58 };
+    let core_col = [
+        0.88 + focus * 0.12,
+        0.91 + focus * 0.09,
+        0.96 + focus * 0.04,
+        (idle + (0.98 - idle) * focus) * a,
+    ];
+    let soft_glow = [accent[0], accent[1], accent[2], 0.54 * a * focus * strength];
 
     match style {
         IndicatorStyle::Pill => {
-            let len = (if focused {
-                14.0 * pulse
-            } else if multi {
-                6.0
-            } else {
-                5.0
-            }) * scale;
-            let th = 3.0 * scale;
-            let (w, h) = if horizontal { (len, th) } else { (th, len) };
-            let offsets: &[f32] = if multi && !focused {
-                &[-4.8, 4.8]
-            } else {
-                &[0.0]
-            };
-            for &off in offsets {
-                let (ox, oy) = if horizontal {
-                    (off * scale, 0.0)
-                } else {
-                    (0.0, off * scale)
-                };
-                if focused {
+            // Two marks for a group merge continuously into one active capsule.
+            let spread = if multi { 4.3 * (1.0 - focus) } else { 0.0 };
+            let length = (5.0 + focus * (16.0 * pulse - 5.0)) * scale;
+            let th = (2.8 + 0.6 * focus) * scale;
+            if focused && strength > 0.0 {
+                for (radius, opacity) in [(16.0, 0.42), (7.0, 0.82)] {
                     cmds.push(OverlayDrawCmd::RadialGlow {
-                        cx: cx + ox,
-                        cy: cy + oy,
-                        r: (len * 0.85 + 6.0 * scale),
-                        color: soft_glow,
+                        cx,
+                        cy,
+                        r: scale * radius * pulse,
+                        color: [accent[0], accent[1], accent[2], soft_glow[3] * opacity],
                     });
                 }
+            }
+            let offsets = if multi { [-spread, spread] } else { [0.0; 2] };
+            for (i, off) in offsets.into_iter().enumerate() {
+                if i == 1 && spread < 0.01 {
+                    break;
+                }
+                let offset = off * scale;
+                let (w, h, x, y) = if horizontal {
+                    (length, th, cx + offset, cy)
+                } else {
+                    (th, length, cx, cy + offset)
+                };
+                let mut fill = core_col;
+                if i == 1 {
+                    fill[3] *= 1.0 - focus;
+                }
                 cmds.push(OverlayDrawCmd::RoundedPill {
-                    x: cx + ox - w * 0.5,
-                    y: cy + oy - h * 0.5,
+                    x: x - w * 0.5,
+                    y: y - h * 0.5,
                     w,
                     h,
-                    radius: h * 0.5,
-                    fill: core_col,
+                    radius: th * 0.5,
+                    fill,
                     border: [0.0; 4],
                 });
             }
         }
         IndicatorStyle::Dot => {
-            let r = (if focused { 2.7 * pulse } else { 2.2 }) * scale;
+            let r = (2.2 + focus * (2.7 * pulse - 2.2)) * scale;
             let count = app.window_count.clamp(1, 3);
             let step = 6.6 * scale;
             let start = -step * (count as f32 - 1.0) * 0.5;
@@ -170,13 +215,8 @@ pub fn draw_single_indicator(
             }
         }
         IndicatorStyle::Line => {
-            let len = (if focused {
-                22.0 * pulse
-            } else if multi {
-                14.0
-            } else {
-                8.0
-            }) * scale;
+            let idle_len = if multi { 14.0 } else { 8.0 };
+            let len = (idle_len + (22.0 * pulse - idle_len) * focus) * scale;
             let th = 1.9 * scale;
             let (w, h) = if horizontal { (len, th) } else { (th, len) };
             if focused {
@@ -184,7 +224,12 @@ pub fn draw_single_indicator(
                     cx,
                     cy,
                     r: len * 0.72,
-                    color: [soft_glow[0], soft_glow[1], soft_glow[2], 0.36 * a],
+                    color: [
+                        soft_glow[0],
+                        soft_glow[1],
+                        soft_glow[2],
+                        0.36 * a * focus * strength,
+                    ],
                 });
             }
             cmds.push(OverlayDrawCmd::RoundedPill {
@@ -198,13 +243,18 @@ pub fn draw_single_indicator(
             });
         }
         IndicatorStyle::Ring => {
-            let r = (if focused { 3.1 * pulse } else { 2.6 }) * scale;
+            let r = (2.6 + focus * (3.1 * pulse - 2.6)) * scale;
             if focused {
                 cmds.push(OverlayDrawCmd::RadialGlow {
                     cx,
                     cy,
                     r: r * 3.4,
-                    color: [soft_glow[0], soft_glow[1], soft_glow[2], 0.32 * a],
+                    color: [
+                        soft_glow[0],
+                        soft_glow[1],
+                        soft_glow[2],
+                        0.32 * a * focus * strength,
+                    ],
                 });
             }
             cmds.push(OverlayDrawCmd::StrokeCircle {
@@ -224,13 +274,8 @@ pub fn draw_single_indicator(
             }
         }
         IndicatorStyle::GlowBar => {
-            let len = (if focused {
-                22.0 * pulse
-            } else if multi {
-                14.0
-            } else {
-                8.0
-            }) * scale;
+            let idle_len = if multi { 14.0 } else { 8.0 };
+            let len = (idle_len + (22.0 * pulse - idle_len) * focus) * scale;
             let th = 2.4 * scale;
             let (w, h) = if horizontal { (len, th) } else { (th, len) };
             // Smooth optical radial bloom (zero hard-edged blue outline box!).
@@ -242,7 +287,7 @@ pub fn draw_single_indicator(
                     soft_glow[0],
                     soft_glow[1],
                     soft_glow[2],
-                    (if focused { 0.52 } else { 0.22 }) * a,
+                    (0.22 + 0.30 * focus) * a * strength,
                 ],
             });
             cmds.push(OverlayDrawCmd::RoundedPill {
@@ -250,7 +295,7 @@ pub fn draw_single_indicator(
                 y: cy - h * 0.5,
                 w,
                 h,
-                radius: h * 0.5,
+                radius: th * 0.5,
                 fill: core_col,
                 border: [0.0; 4],
             });
