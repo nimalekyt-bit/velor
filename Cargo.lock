@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "config"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "core-types",
  "directories",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "core-types"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "serde",
 ]
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "diagnostics"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "core-types",
  "serde",
@@ -981,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "game-guard"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "core-types",
  "win-platform",
@@ -1293,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "fluent-bundle",
  "thiserror 2.0.21",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "ipc"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "core-types",
  "serde",
@@ -2105,7 +2105,7 @@ dependencies = [
 
 [[package]]
 name = "physics"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "config",
  "core-types",
@@ -2135,7 +2135,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plugins-api"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "serde",
 ]
@@ -2252,7 +2252,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "render-engine"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "config",
  "core-types",
@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "tray-widgets"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "core-types",
  "win-platform",
@@ -3020,7 +3020,7 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "updater"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "config",
  "ed25519-dalek",
@@ -3073,7 +3073,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "velor-core"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "clap",
  "config",
@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "velor-settings"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "base64",
  "clap",
@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "velor-tests"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "config",
  "core-types",
@@ -3131,7 +3131,7 @@ dependencies = [
 
 [[package]]
 name = "velor-updater"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "clap",
  "updater",
@@ -3139,7 +3139,7 @@ dependencies = [
 
 [[package]]
 name = "velor-watchdog"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "clap",
  "win-platform",
@@ -3266,7 +3266,7 @@ dependencies = [
 
 [[package]]
 name = "win-platform"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "core-types",
  "windows 0.58.0",

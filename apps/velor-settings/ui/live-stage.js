@@ -252,6 +252,10 @@ window.VelorStage = (() => {
     for(const thumb of root.querySelectorAll(".style-signal")){
       visual(thumb.getContext("2d"),thumb.dataset.mode,pattern,[.76,.53,.61,.15],1.5,getGlowRgb().join(","),false);
     }
+    for(const thumb of root.querySelectorAll(".surface-sample")){
+      const mode=thumb.parentNode.dataset.surface;
+      surface(thumb.getContext("2d"),mode,"silk",pattern,[.78,.63,.85,.3],1.23,"91,161,255",false,false);
+    }
     button.onclick=()=>{
       demoStart=demoStart?0:performance.now();
       button.setAttribute("aria-pressed",String(!!demoStart));
@@ -339,16 +343,90 @@ window.VelorStage = (() => {
     }
     ctx.restore();
   }
+  function surface(ctx,mode,style,vals,mix,clock,color,quiet,move) {
+    if(mode==="classic")return visual(ctx,style,vals,mix,clock,color,quiet);
+    const w=ctx.canvas.width,h=ctx.canvas.height,t=quiet?0:clock;
+    ctx.clearRect(0,0,w,h);
+    const thumb=w===200;
+    const brightness=Math.max(...mix);
+    if(mode==="off"||brightness<.002){
+      if(thumb){
+        ctx.beginPath();ctx.arc(w/2,h/2,15,0,Math.PI*2);
+        ctx.moveTo(w/2-11,h/2+11);ctx.lineTo(w/2+11,h/2-11);
+        ctx.lineWidth=3.5;ctx.strokeStyle="#cbdcf490";ctx.stroke();
+      }
+      return;
+    }
+    const [bass,mid,air,hit]=quiet?[.55,.55,.55,0]:mix;
+    ctx.save();ctx.globalCompositeOperation="lighter";
+    const pool=(x,y,width,height,c,opacity)=>{
+      ctx.save();ctx.translate(x*w,y*h);ctx.scale(width*w,height*h);
+      const g=ctx.createRadialGradient(0,0,0,0,0,1);
+      g.addColorStop(0,c);g.addColorStop(.5,c+"88");g.addColorStop(1,c+"00");
+      ctx.fillStyle=g;ctx.globalAlpha=unit(opacity*brightness);ctx.fillRect(-1,-1,2,2);ctx.restore();
+    };
+    if(mode==="water"){
+      pool(.38,.52,.46,.63,"#1cb9d8",.3+mid*.4);
+      pool(.79,.57,.32,.65,"#586aff",.28+air*.38);
+      for(let i=0;i<3;i++){
+        const x=w*(.22+i*.28),y=h*(.49+Math.sin(t*.53+i*4.4)*.13);
+        for(let k=0;k<3;k++){
+          const age=(t*.35+i*.47+k/3)%1;
+          const radius=.02+.22*age;
+          ctx.beginPath();ctx.ellipse(x,y,w*radius,h*radius*1.65,0,0,Math.PI*2);
+          ctx.strokeStyle=i===2?"#b9bcff":"#8ef8ff";
+          ctx.lineWidth=1+2.2*(1-age);ctx.globalAlpha=brightness*(1-age)*(.55+mix[i]*.4);
+          ctx.stroke();
+        }
+      }
+    }else if(mode==="facets"){
+      const palette=["#895aff","#3c9bfc","#28dfd6","#df76ff"];
+      const n=thumb?6:11;
+      for(let i=-1;i<n+1;i++){
+        const x=(i+.35*Math.cos(t*.73+i))/n;
+        const c=palette[(i+5)%4];
+        const k=(1+Math.sin(i*1.6+t*1.13))*.5;
+        const tip=h*(.48+.24*Math.sin(t*.7+i*2.4));
+        const g=ctx.createLinearGradient(x*w,0,(x+1/n)*w,h);
+        g.addColorStop(0,c+"00");g.addColorStop(.54,c);g.addColorStop(.56,"#deffff");g.addColorStop(.58,c);g.addColorStop(1,c+"00");
+        ctx.fillStyle=g;ctx.globalAlpha=brightness*(.2+.65*k+.15*hit);
+        ctx.beginPath();ctx.moveTo(x*w,0);ctx.lineTo((x+1.6/n)*w,tip);
+        ctx.lineTo(x*w,h);ctx.lineTo((x+.58/n)*w,tip);ctx.closePath();ctx.fill();
+      }
+      pool(.46,.5,.35,.56,"#237acf",.55);
+    }else{
+      for(let j=0;j<5;j++){
+        const x=.1+.2*j+.075*Math.sin(t*.77+j*3.3);
+        const y=.5+.2*Math.cos(t+j*1.46);
+        const v=mix[j%3];
+        pool(x,y,.27+.055*v,.48+.21*v,["#6343fd","#00b1e6","#19e9af","#5a9cfa","#a850ff"][j],.28+.52*v);
+      }
+      for(let j=0;j<3;j++){
+        const x=.24+.25*j+.11*Math.cos(t*.52+j*2.03);
+        pool(x,.52+.11*Math.sin(t+j*.75),.15,.21+.12*bass,"#89ffe4",.47+.2*hit);
+      }
+    }
+    if(!thumb&&move&&h>60){
+      for(let i=0;i<7;i++){
+        const x=w*(.5+(i-3)*.082);
+        const lift=quiet?0:(.5+.5*Math.cos(i*.85-t*2.3))*h*.16*(bass+hit*.5);
+        ctx.beginPath();ctx.roundRect(x-21,h*.38-lift,42,42,12);
+        ctx.globalAlpha=.8;ctx.lineWidth=2;ctx.strokeStyle="#dfffff";ctx.stroke();
+        ctx.globalAlpha=.25;ctx.fillStyle="#8eeaff";ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
   // Demo frames never enter the app's telemetry or the wallpaper signal.
   function drawAudio(now,cfg,drawDock) {
     if(!cfg)return;
     if(now-lastPacket>700 && (audioTarget>0||energy.some(Boolean))){audioTarget=0;energy.fill(0);bands.fill(0);audioDirty=true;}
-    const style=cfg.spectrum_style||"crystal";
+    const style=cfg.spectrum_style||"crystal",mode=cfg.sound_surface||"aurora",speed=cfg.sound_tempo??1;
     const gain=cfg.spectrum_strength??1;
     const quiet=reduced.matches||cfg.animation_preset==="reduce_motion";
-    if(idle&&!audioDirty&&!demoStart&&previousStyle===style&&lastGain===gain)return;
+    if(idle&&!audioDirty&&!demoStart&&previousStyle===style+mode&&lastGain===gain)return;
     if(now-lastAudio<(quiet?78:28)&&!audioDirty)return;
-    const dt=Math.min(.1,(now-lastAudio)*.001);lastAudio=now;lastGain=gain;previousStyle=style;
+    const dt=Math.min(.1,(now-lastAudio)*.001);lastAudio=now;lastGain=gain;previousStyle=style+mode;
     const smoothStep=(v,to)=>v+(to-v)*(1-Math.exp(-dt*(to>v?30:15)));
     audioLevel=smoothStep(audioLevel,audioTarget);
     let peak=0;
@@ -357,7 +435,7 @@ window.VelorStage = (() => {
     }
     idle=peak<.002&&audioLevel<.002&&audioTarget===0&&!energy.some(x=>x>.001);
     if(idle)smooth.fill(0);
-    if(!quiet)phase+=dt*(.8+smooth[0]*2+smooth[2]*.8);
+    if(!quiet)phase+=dt*speed*(.8+smooth[0]*2+smooth[2]*.8);
     const [bass,mid,treble,hit]=smooth;
     const light=cfg.audio_light&&!idle;
     const power=[bass*.87+hit*.22,mid*.89,treble*.95+hit*.12];
@@ -381,7 +459,7 @@ window.VelorStage = (() => {
       if(aw>0&&audioCanvas.width!==aw*2){
         audioCanvas.width=aw*2;audioCanvas.height=48;audioCanvas.style.setProperty("--vertical-length",aw+"px");
       }
-      if(cfg.audio_reactive_dock&&aw>0&&!idle)visual(audioCtx,style,meters,smooth,phase,glow,quiet);
+      if(cfg.audio_reactive_dock&&aw>0&&!idle)surface(audioCtx,mode,style,meters,smooth,phase,glow,quiet,false);
       else audioCtx.clearRect(0,0,audioCanvas.width,audioCanvas.height);
       stage.style.setProperty("--sound-level",String(light?peak:0));
     }
@@ -394,7 +472,7 @@ window.VelorStage = (() => {
       if(scopeVisible||audioDirty||demoStart||idle){
         const vals=demoStart?meters.map((_,i)=>unit(gain*(.48+.31*Math.sin(elapsed*5+i*.6)+.18*Math.cos(i+elapsed*3)))):meters;
         const mix=demoStart?[vals[2],vals[7],vals[13],vals[0]]:smooth;
-        visual(ctx,style,vals,mix,demoStart?elapsed*2:phase,glow,quiet);
+        surface(ctx,mode,style,vals,mix,demoStart?elapsed*2*speed:phase,glow,quiet,cfg.sound_icon_motion);
         tracks.forEach((track,i)=>{
           track.style.transform="scaleX("+unit(smooth[i])+")";
           const percent=Math.round(smooth[i]*100)+"%";
@@ -471,7 +549,11 @@ window.VelorStage = (() => {
     for (let i = 0; i < slots.length; i++) {
       const { el, glow, idx } = slots[i];
       if (hoverX === null) {
-        if (el.style.transform !== "translateY(0px) scale(1)") el.style.transform = "translateY(0px) scale(1)";
+        const sway=cfg.sound_icon_motion&&cfg.audio_reactive_dock&&!stage.classList.contains("reduced")&&!idle;
+        const amplitude=sway?(1+Math.cos(i*.87-phase*2.3))*.5*(smooth[0]*2+smooth[3]*2):0;
+        const edge=stage.dataset.edge;
+        const wave=amplitude>0?"translate"+(edge==="left"||edge==="right"?"X":"Y")+"("+((edge==="top"||edge==="left")?amplitude:-amplitude).toFixed(2)+"px) scale(1)":"translateY(0px) scale(1)";
+        if(el.style.transform!==wave)el.style.transform=wave;
         if (glowOn && idx === selected) {
           glow.style.opacity = String(Math.min(0.78, (0.30 + 0.14 * Math.sin(t * 2.4 * cfg.glow_speed)) * cfg.glow_intensity));
         }
@@ -479,14 +561,14 @@ window.VelorStage = (() => {
       }
       const d = Math.abs(hoverX - (centers[i] || 0)) / rad;
       const k = Math.max(0, 1 - d);
-      const smooth = (1-Math.cos(k*Math.PI))*.5;
-      const s = 1 + smooth * (maxMag - 1);
-      const lift=stage.classList.contains("reduced")?0:smooth*9;
+      const curve = (1-Math.cos(k*Math.PI))*.5;
+      const s = 1 + curve * (maxMag - 1);
+      const lift=stage.classList.contains("reduced")?0:curve*9;
       const edge=stage.dataset.edge;
       const axis=edge==="left"||edge==="right"?"X":"Y";
       el.style.transform="translate"+axis+"("+((edge==="top"||edge==="left")?lift:-lift)+"px) scale("+s.toFixed(3)+")";
       if (glowOn) {
-        glow.style.opacity = idx === selected || smooth > 0.08 ? String(Math.min(0.88, (0.24 + smooth * 0.54) * cfg.glow_intensity)) : "0";
+        glow.style.opacity = idx === selected || curve > 0.08 ? String(Math.min(0.88, (0.24 + curve * 0.54) * cfg.glow_intensity)) : "0";
       }
     }
 

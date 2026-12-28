@@ -5,6 +5,7 @@ use config::{AnimationPreset, VelorConfig};
 #[derive(Default)]
 pub struct Response {
     pub input: f32,
+    pub phase: f32,
     pub energy: [f32; 4],
     front: f32,
     previous: f32,
@@ -55,7 +56,9 @@ impl Response {
                 self.front = 0.;
                 self.pulse = (attack * 1.6).min(1.);
             }
-            self.front += dt * (1.5 + 0.8 * self.energy[0]);
+            let rate = cfg.sound_tempo.clamp(0.4, 2.);
+            self.phase += dt * rate;
+            self.front += dt * rate * (1.5 + 0.8 * self.energy[0]);
             self.pulse *= (-dt * 2.4).exp();
         }
         self.previous = attack;
@@ -91,6 +94,37 @@ impl Response {
             };
         self.energy.map(|v| (v * gain).clamp(0., 1.))
     }
+}
+
+pub fn icon_position(
+    g: &crate::state::VelorAppState,
+    idx: usize,
+    mut pos: [f32; 2],
+    scale: f32,
+) -> [f32; 2] {
+    use core_types::DockPosition;
+    let c = &g.config;
+    if !c.sound_icon_motion
+        || !c.audio_reactive_dock
+        || g.audio_peak <= 0.015
+        || c.animation_preset == AnimationPreset::ReduceMotion
+        || g.cursor_local_dip.is_some()
+        || g.dragging_index.is_some()
+    {
+        return pos;
+    }
+    let x = (idx as f32 + 0.5) / g.apps.len().max(1) as f32;
+    let drift = 0.5 + 0.5 * (x * std::f32::consts::TAU - g.sound.phase * 3.).sin();
+    let lift = (3.8 * g.sound.wave(x) + 2.1 * drift * g.sound.energy[0]).min(4.)
+        * scale
+        * c.spectrum_strength.clamp(0., 1.4);
+    match c.position {
+        DockPosition::Bottom => pos[1] -= lift,
+        DockPosition::Top => pos[1] += lift,
+        DockPosition::Left => pos[0] += lift,
+        DockPosition::Right => pos[0] -= lift,
+    }
+    pos
 }
 
 #[cfg(test)]

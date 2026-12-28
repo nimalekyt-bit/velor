@@ -3,7 +3,7 @@
 
 #define AppName "Velor"
 #ifndef AppVersion
-  #define AppVersion "0.11.0"
+  #define AppVersion "0.11.1"
 #endif
 #define AppPublisher "Velor Project"
 #define AppUrl "https://github.com/nimalekyt-bit/velor"

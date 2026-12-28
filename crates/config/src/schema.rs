@@ -285,6 +285,12 @@ pub struct VelorConfig {
     pub spectrum_style: SpectrumStyle,
     #[serde(default = "default_one")]
     pub spectrum_strength: f32,
+    #[serde(default = "default_surface")]
+    pub sound_surface: String,
+    #[serde(default)]
+    pub sound_icon_motion: bool,
+    #[serde(default = "default_one")]
+    pub sound_tempo: f32,
     #[serde(default)]
     pub finish: Finish,
     #[serde(default = "default_true")]
@@ -366,6 +372,9 @@ fn default_glow_intensity() -> f32 {
     0.95
 }
 
+fn default_surface() -> String {
+    "aurora".into()
+}
 fn default_one() -> f32 {
     1.0
 }
@@ -418,6 +427,9 @@ impl Default for VelorConfig {
             audio_reactive_dock: true,
             spectrum_style: SpectrumStyle::default(),
             spectrum_strength: default_one(),
+            sound_surface: default_surface(),
+            sound_icon_motion: false,
+            sound_tempo: 1.,
             finish: Finish::Theme,
             audio_header: true,
             audio_light: true,

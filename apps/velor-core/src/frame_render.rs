@@ -327,9 +327,10 @@ fn push_item_draw_and_ind(
     } else {
         1.0 + elevation
     };
+    let pos = crate::sound::icon_position(guard, idx, [px, py], scale);
     draw_icons.push(PreparedIconDraw {
         key: app.exe_path.clone(),
-        pos: [px, py],
+        pos,
         size: [sz_dip * scale, sz_dip * scale],
         highlight: hl.max(crate::dock_fx::light(guard, idx)),
         opacity: 1.0,

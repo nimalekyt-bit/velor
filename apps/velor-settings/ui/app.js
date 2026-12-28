@@ -608,8 +608,15 @@
   // A scene changes audio response only. Keep unrelated desktop preferences
   // and accessibility settings intact, even when switching profiles rapidly.
   const soundZones=["audio_reactive_dock","live_wallpaper_audio","audio_header","audio_light"];
-  function soundValues(style,strength,gain,decay,mix,zones) {
-    const values={spectrum_style:style,spectrum_strength:strength,spectrum_gain:gain,
+  const surfaces=()=>[
+    ["aurora",tr("Сияние","Aurora"),tr("Цветные облака переливаются в толще стекла.","Clouds of light drift through the glass.")],
+    ["facets",tr("Грани","Facets"),tr("Высокие частоты зажигают блики на гранях.","High notes illuminate the facets.")],
+    ["water",tr("Рябь","Ripples"),tr("Круги на стекле расходятся в такт музыке.","Ripples spread across the glass in time with the music.")],
+    ["classic",tr("Спектр","Spectrum"),tr("Выберите один из восьми рисунков ниже.","Choose one of the eight patterns below.")],
+    ["off",tr("Без света","No light"),tr("Свет на доке и панели погашен. Остальные зоны работают независимо.","Dock and panel lighting is off. Other zones work independently.")]
+  ];
+  function soundValues(style,strength,gain,decay,mix,zones,surface="aurora",tempo=1,move=false) {
+    const values={sound_surface:surface,sound_tempo:tempo,sound_icon_motion:move,spectrum_style:style,spectrum_strength:strength,spectrum_gain:gain,
       spectrum_decay:decay,spectrum_mix:[...mix]};
     soundZones.forEach((key,i)=>{values[key]=Boolean(zones[i]);});
     return values;
@@ -617,7 +624,7 @@
   function currentSound(){
     return soundValues(cfg.spectrum_style??"crystal",cfg.spectrum_strength??1,
       cfg.spectrum_gain??1,cfg.spectrum_decay??1,cfg.spectrum_mix??[1,1,1],
-      soundZones.map(key=>cfg[key]??true));
+      soundZones.map(key=>cfg[key]??true),cfg.sound_surface,cfg.sound_tempo,cfg.sound_icon_motion);
   }
   const personalKey="velor.sound.v1";
   function readCustom(){
@@ -629,7 +636,9 @@
         && soundZones.every(k=>typeof c[k]==="boolean")&&Array.isArray(c.spectrum_mix)
         && c.spectrum_mix.length===3&&c.spectrum_mix.every(x=>valid(x,0,2))){
         return soundValues(c.spectrum_style,c.spectrum_strength,c.spectrum_gain,c.spectrum_decay,
-          c.spectrum_mix,soundZones.map(k=>c[k]));
+          c.spectrum_mix,soundZones.map(k=>c[k]),
+          surfaces().some(([id])=>id===c.sound_surface)?c.sound_surface:"classic",
+          valid(c.sound_tempo,.4,2)?c.sound_tempo:1,c.sound_icon_motion===true);
       }
     }catch{}
     return null;
@@ -638,10 +647,10 @@
   function soundPresets(){
     const all=[1,1,1,1];
     return [
-      ["veil",tr("Вуаль","Veil"),tr("Мягкий свет и длинное затухание","Soft light and a long fade"),soundValues("halo",.55,.9,2.35,[.8,1,.7],[1,1,0,1])],
-      ["flow",tr("Поток","Flow"),tr("Плавные переливы во всех зонах","Smooth motion across all zones"),soundValues("silk",1,1.05,1.4,[1,1.15,1],all)],
-      ["impact",tr("Удар","Impact"),tr("Короткие акценты баса","Tight bass accents"),soundValues("wings",1.25,1.15,.55,[1.45,.8,.65],all)],
-      ["iridescent",tr("Спектр","Spectrum"),tr("Яркие грани на высоких частотах","Bright reflections on high notes"),soundValues("prism",1.15,1,.8,[.85,1.1,1.45],all)],
+      ["veil",tr("Вуаль","Veil"),tr("Мягкий свет и длинное затухание","Soft light and a long fade"),soundValues("halo",.55,.9,2.35,[.8,1,.7],[1,1,0,1],"aurora",.55)],
+      ["flow",tr("Поток","Flow"),tr("Плавные переливы во всех зонах","Smooth motion across all zones"),soundValues("silk",1,1.05,1.4,[1,1.15,1],all,"water",.95)],
+      ["impact",tr("Удар","Impact"),tr("Короткие акценты баса","Tight bass accents"),soundValues("wings",1.25,1.15,.55,[1.45,.8,.65],all,"facets",1.45)],
+      ["iridescent",tr("Спектр","Spectrum"),tr("Яркие грани на высоких частотах","Bright reflections on high notes"),soundValues("prism",1.15,1,.8,[.85,1.1,1.45],all,"classic",1.1)],
       ["customSound",tr("Свой","Custom"),tr("Сохранённые параметры звука","Saved audio settings"),customSound]
     ];
   }
@@ -680,7 +689,7 @@
         <div class="freq-bank"></div>
       </div>
       <div class="sound-channels">
-        ${channel("audio_reactive_dock","dock",tr("Док и индикаторы","Dock & indicators"),tr("Ритм вдоль кромки дока","Rhythm along the dock edge"))}
+        ${channel("audio_reactive_dock","dock",tr("Док и индикаторы","Dock & indicators"),tr("Отклик стекла дока","Dock glass response"))}
         <span class="sound-link" aria-hidden="true">${I.link || I.waves}</span>
         ${channel("live_wallpaper_audio","wallpapers",tr("Живые обои","Live wallpaper"),cfg.live_wallpaper_mode==="off"?tr("Включите живые обои","Enable a live wallpaper"):tr("Блики и движение сцены","Light and scene motion"))}
       </div>
@@ -697,6 +706,22 @@
         scheduleSave();
       }));
     const destinations=soundZones;
+    const surfaceBank=document.createElement("div");
+    surfaceBank.className="surface-bank";
+    surfaceBank.setAttribute("role","group");
+    surfaceBank.setAttribute("aria-label",tr("Свет на доке и панели","Dock and panel light"));
+    const surfaceNote=document.createElement("p");
+    surfaceNote.className="surface-note";surfaceNote.setAttribute("aria-live","polite");
+    wrap.querySelector(".scope-shell").after(surfaceBank,surfaceNote);
+    for(const [id,title,desc] of surfaces()){
+      const b=document.createElement("button");b.type="button";b.title=desc;b.dataset.surface=id;
+      b.innerHTML='<canvas class="surface-sample" width="200" height="62" aria-hidden="true"></canvas><span>'+title+'</span>';
+      b.onclick=()=>{
+        if(id===currentSound().sound_surface)return;
+        restoreSound=currentSound();cfg.sound_surface=id;scheduleSave();update();
+      };
+      surfaceBank.append(b);
+    }
     for(const [key,icon,title,detail] of [
       ["audio_header","monitor",tr("Панель и плеер","Menu bar and player"),tr("Подсветка верхней панели","Top bar highlights")],
       ["audio_light","sparkles",tr("Свет и стекло","Light and glass"),tr("Грани окна и ореолы значков","Window edges and icon halos")]]){
@@ -731,7 +756,7 @@
       Object.assign(cfg,structuredClone(values));
       scheduleSave();
       const controls=wrap.querySelectorAll(".range-row input");
-      const nums=[cfg.spectrum_strength,cfg.spectrum_gain,cfg.spectrum_decay,...cfg.spectrum_mix];
+      const nums=[cfg.spectrum_strength,cfg.spectrum_gain,cfg.spectrum_decay,...cfg.spectrum_mix,cfg.sound_tempo??1];
       controls.forEach((slider,i)=>{
         slider.value=nums[i];
         slider.style.setProperty("--pct",100*(nums[i]-Number(slider.min))/(Number(slider.max)-Number(slider.min))+"%");
@@ -760,7 +785,7 @@
       }
     };
     wrap.addEventListener("input",syncPresets);
-    wrap.querySelector(".scope-shell").after(presets);
+    surfaceNote.after(presets);
     const test=wrap.querySelector(".try-audio");
     wrap.querySelector(".demo-label").textContent=tr("Демонстрация · без звука","Visual demo · silent");
     test.dataset.start=tr("Демо · 5 сек","Demo · 5s");
@@ -779,9 +804,28 @@
       makeSliderRow("waves",tr("Затухание","Decay"),cfg.spectrum_decay??1,.3,3,.05,scale,v=>{cfg.spectrum_decay=v;scheduleSave();}));
     const mix=cfg.spectrum_mix||[1,1,1];
     tr(["Бас","Середина","Высокие"],["Bass","Midrange","Treble"]).forEach((title,i)=>wrap.append(makeSliderRow("waves",title,mix[i],0,2,.05,scale,v=>{cfg.spectrum_mix=[...(cfg.spectrum_mix||mix)];cfg.spectrum_mix[i]=v;scheduleSave();})));
+    const motion=makeToggleRow("dock",tr("Волна значков","Icon wave"),tr("Значки слегка приподнимаются на сильной доле.","Icons lift gently on a strong beat."),cfg.sound_icon_motion??false,
+        v=>{restoreSound=currentSound();cfg.sound_icon_motion=v;scheduleSave();update();});
+    motion.classList.add("motion-control");
+    const speed=makeSliderRow("gauge",tr("Темп света","Light speed"),cfg.sound_tempo??1,.4,2,.05,scale,v=>{cfg.sound_tempo=v;scheduleSave();});
+    speed.querySelector("input").addEventListener("pointerdown",()=>{restoreSound=currentSound();});
+    wrap.append(speed,motion);
     const update = () => {
       syncPresets();
-      wrap.querySelector(".scope-style").textContent=(profiles.find(([id])=>id===cfg.spectrum_style)||profiles[0])[1];
+      const surface=surfaces().find(([id])=>id===cfg.sound_surface)||surfaces()[0];
+      const classic=surface[0]==="classic";
+      for(const b of surfaceBank.children)b.setAttribute("aria-pressed",String(b.dataset.surface===surface[0]));
+      surfaceNote.textContent=surface[2];
+      wrap.querySelector(".sound-modes").hidden=!classic;
+      wrap.querySelector(".soundscape-foot").hidden=!classic;
+      speed.hidden=surface[0]==="off";
+      const paused=cfg.animation_preset==="reduce_motion"||matchMedia("(prefers-reduced-motion:reduce)").matches;
+      if(paused)motion.querySelector(".row-hint").textContent=tr("Движение отключено в режиме уменьшенной анимации.","Motion is paused while reduced motion is on.");
+      else if(!cfg.audio_reactive_dock)motion.querySelector(".row-hint").textContent=tr("Для движения включите зону «Док и индикаторы».","Enable Dock & indicators for icon movement.");
+      else motion.querySelector(".row-hint").textContent=tr("Значки слегка приподнимаются на сильной доле.","Icons lift gently on a strong beat.");
+      motion.querySelector("button").classList.toggle("on",!!cfg.sound_icon_motion);
+      motion.querySelector("button").setAttribute("aria-checked",String(!!cfg.sound_icon_motion));
+      wrap.querySelector(".scope-style").textContent=!classic?surface[1]:(profiles.find(([id])=>id===cfg.spectrum_style)||profiles[0])[1];
       audioStatus(diag,state.stats);
       const both = destinations.every(key=>cfg[key]??true);
       wrap.classList.toggle("active", both);
@@ -798,7 +842,7 @@
       const key = b.dataset.channel; cfg[key] = !(cfg[key]??true); scheduleSave(); window.VelorStage.sync(cfg,curTheme()); update();
     }));
     wrap.querySelectorAll(".sound-modes button").forEach(b => b.addEventListener("click",() => {
-      cfg.spectrum_style = b.dataset.spectrum;
+      restoreSound=currentSound();cfg.sound_surface="classic";cfg.spectrum_style = b.dataset.spectrum;
       scheduleSave(); update();
     }));
     update();

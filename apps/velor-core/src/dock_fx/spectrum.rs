@@ -5,6 +5,7 @@
 mod gallery;
 mod header_light;
 mod styles;
+mod surfaces;
 use super::{DockPosition, LayoutFrame, ThemeConfig, VelorAppState, main_dock_island};
 use config::schema::{AnimationPreset, GlowColorMode, SpectrumStyle};
 use render_engine::OverlayDrawCmd as Cmd;
@@ -78,7 +79,7 @@ pub(super) fn draw(
         header: false,
     };
     let profile = Profile::new(guard, theme, alpha);
-    profile.render(&edge, &guard.audio_bands, guard.audio_peak, cmds);
+    profile.paint_surface(edge, guard, cmds);
 }
 
 struct Profile {
@@ -229,7 +230,7 @@ pub(crate) fn header(
     // The header already contains system labels. Put its reflected light
     // behind them, including on compact screens or with the HUD visible.
     let start = cmds.len();
-    profile.render(&edge, &guard.audio_bands, guard.audio_peak, cmds);
+    profile.paint_surface(edge, guard, cmds);
     cmds.rotate_left(start);
 }
 
