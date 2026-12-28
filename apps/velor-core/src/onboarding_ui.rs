@@ -80,61 +80,16 @@ fn close_button(s: f32, alpha: f32, hover: bool, cmds: &mut Vec<OverlayDrawCmd>)
     }
 }
 
-fn push_emblem(s: f32, alpha: f32, dark: bool, cmds: &mut Vec<OverlayDrawCmd>) {
-    let cx = WIN_W * 0.5;
-    let ex = cx - 28.0;
-    let ey = 22.0;
-    cmds.extend([
-        OverlayDrawCmd::RadialGlow {
-            cx: cx * s,
-            cy: (ey + 28.0) * s,
-            r: 65.0 * s,
-            color: [0.06, 0.52, 1.0, (if dark { 0.46 } else { 0.25 }) * alpha],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: ex * s,
-            y: (ey + 4.0) * s,
-            w: 56.0 * s,
-            h: 56.0 * s,
-            radius: 15.0 * s,
-            fill: [0.0, 0.0, 0.0, 0.34 * alpha],
-            border: [0.0; 4],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: ex * s,
-            y: ey * s,
-            w: 56.0 * s,
-            h: 56.0 * s,
-            radius: 15.0 * s,
-            fill: [0.05, 0.14, 0.30, 0.96 * alpha],
-            border: [0.36, 0.78, 1.0, 0.65 * alpha],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: (ex + 3.0) * s,
-            y: (ey + 3.0) * s,
-            w: 50.0 * s,
-            h: 24.0 * s,
-            radius: 11.0 * s,
-            fill: [0.28, 0.68, 1.0, 0.20 * alpha],
-            border: [0.0; 4],
-        },
-        OverlayDrawCmd::Line {
-            x1: (cx - 12.0) * s,
-            y1: (ey + 18.0) * s,
-            x2: cx * s,
-            y2: (ey + 40.0) * s,
-            width: 4.4 * s,
-            color: [0.92, 0.98, 1.0, alpha],
-        },
-        OverlayDrawCmd::Line {
-            x1: (cx + 12.0) * s,
-            y1: (ey + 18.0) * s,
-            x2: cx * s,
-            y2: (ey + 40.0) * s,
-            width: 4.4 * s,
-            color: [0.50, 0.88, 1.0, alpha],
-        },
-    ]);
+fn push_emblem(s: f32, alpha: f32, _dark: bool, cmds: &mut Vec<OverlayDrawCmd>) {
+    cmds.push(OverlayDrawCmd::RoundedPill {
+        x: 290. * s,
+        y: 20. * s,
+        w: 60. * s,
+        h: 60. * s,
+        radius: 16. * s,
+        fill: [0.; 4],
+        border: [0.68, 0.9, 1., 0.22 * alpha],
+    });
 }
 
 fn push_header_text(

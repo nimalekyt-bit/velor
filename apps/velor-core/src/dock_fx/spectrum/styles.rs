@@ -32,8 +32,8 @@ impl Profile {
             let radius = (e.half_depth * 1.95).min(e.span * 0.275) * (0.68 + 0.75 * motion);
             let y = if i == 1 { e.reflection(0.) } else { 0. };
             let [cx, cy] = e.point(x, y);
-            let color = self.color(
-                i as f32 * 0.14,
+            let color = self.tint(
+                i as f32 * 0.5,
                 level.sqrt() * if e.header { 0.20 } else { 0.31 },
             );
             out.push(Cmd::RadialGlow {
@@ -68,7 +68,7 @@ impl Profile {
             let energy = s.sample(t) * 0.72 + s.peak * 0.28;
             let intensity = energy.sqrt();
             out.push(e.stroke(a, b, 2.4, self.color(0., 0.42 * intensity)));
-            out.push(e.stroke(a, b, 1.2, self.color(0.50, 0.96 * intensity)));
+            out.push(e.stroke(a, b, 1.2, self.tint(t, 0.96 * intensity)));
             let mirror = |p: [f32; 2]| {
                 [
                     p[0],
@@ -83,7 +83,7 @@ impl Profile {
                 mirror(a),
                 mirror(b),
                 0.9,
-                self.color(0.14, 0.65 * intensity),
+                self.tint(1. - t, 0.65 * intensity),
             ));
             a = b;
         }
@@ -148,7 +148,7 @@ impl Profile {
             let x = (i as f32 - 7.5) * pitch;
             let width = pitch * (0.12 + 0.365 * v);
             let light = amp.sqrt();
-            let mut c = self.color(0.04, 0.95 * light);
+            let mut c = self.tint(i as f32 / 15., 0.95 * light);
             if self.style == SpectrumStyle::Prism {
                 let hue = i as f32 * 0.33 + s.motion(s.mid) * 0.89;
                 for (j, phase) in [0., 2.0944, 4.1888].into_iter().enumerate() {
@@ -208,7 +208,7 @@ impl Profile {
                 let taper = if wings { 0.4 + 0.6 * f } else { 1. - 0.84 * f };
                 let light = (tone * 0.65 + s.peak * 0.35).sqrt() * taper;
                 out.push(e.stroke(a, b, 3., self.color(0., 0.56 * light)));
-                out.push(e.stroke(a, b, 1.35, self.color(f * 0.72, light)));
+                out.push(e.stroke(a, b, 1.35, self.tint((side * f + 1.) * 0.5, light)));
                 let echo = |p: [f32; 2]| [p[0], e.reflection(6. - p[1])];
                 out.push(e.stroke(echo(a), echo(b), 1.2, self.color(0.36, 0.74 * light)));
             }

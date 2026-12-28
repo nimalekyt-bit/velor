@@ -1,6 +1,9 @@
 //! Sound travels along the glass, in local DIPs on all four dock edges.
 //! Bright highlights stay below the running marks. Faint light pools project
 //! into the glass and are clipped by the enclosing dock or bar surface.
+#[cfg(test)]
+mod gallery;
+mod header_light;
 mod styles;
 use super::{DockPosition, LayoutFrame, ThemeConfig, VelorAppState, main_dock_island};
 use config::schema::{AnimationPreset, GlowColorMode, SpectrumStyle};
@@ -188,6 +191,10 @@ impl Profile {
         }
         cmds.reserve(96);
         self.illumination(edge, &s, cmds);
+        if edge.header && edge.half_depth >= 9. {
+            self.header_light(edge, &s, cmds);
+            return;
+        }
         match self.style {
             SpectrumStyle::Tide | SpectrumStyle::Silk => self.waves(edge, &s, cmds),
             SpectrumStyle::Orbit | SpectrumStyle::Pearls => self.drops(edge, &s, cmds),

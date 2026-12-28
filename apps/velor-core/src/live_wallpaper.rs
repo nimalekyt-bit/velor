@@ -75,6 +75,7 @@ impl LiveWallpaperController {
     }
 
     pub fn clear(&mut self) {
+        self.trail = PointerTrail::default();
         self.surfaces.clear();
         self.renderer = None;
         self.clock = FrameClock::default();

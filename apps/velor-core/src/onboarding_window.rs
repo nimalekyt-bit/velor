@@ -29,6 +29,7 @@ pub struct OnboardingWindow {
     dragging_window: Option<(i32, i32)>,
     scale: f32,
     hover: OnboardingHover,
+    art: render_engine::icon_atlas::IconGpuCache,
     updated: bool,
     settings_focus: bool,
     highlight: f32,
@@ -102,6 +103,7 @@ impl OnboardingWindow {
             dragging_window: None,
             scale,
             hover: OnboardingHover::default(),
+            art: crate::onboarding_cards::art(rctx, updated),
             updated,
             settings_focus: false,
             highlight: 0.,
@@ -242,6 +244,7 @@ impl OnboardingWindow {
             let hit = crate::onboarding_ui::news::action(lx, ly);
             self.hover = OnboardingHover {
                 lights: (14.0..=34.0).contains(&lx) && (13.0..=34.0).contains(&ly),
+                style: crate::onboarding_ui::news::feature_at(lx, ly),
                 cta: hit.is_some(),
                 ..Default::default()
             };
@@ -297,6 +300,20 @@ impl OnboardingWindow {
             return;
         }
         if self.updated {
+            if let Some(i) = crate::onboarding_ui::news::feature_at(lx, ly) {
+                let tab = ["animations", "wallpapers", "dock", "appearance"][i];
+                let opened = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| {
+                        std::process::Command::new(p.with_file_name("velor-settings.exe"))
+                            .args(["--tab", tab])
+                            .spawn()
+                            .ok()
+                    })
+                    .is_some();
+                self.finish(guard, !opened);
+                return;
+            }
             if let Some(settings) = crate::onboarding_ui::news::action(lx, ly) {
                 self.finish(guard, settings);
             }
@@ -350,6 +367,8 @@ impl OnboardingWindow {
         } else {
             [0.92, 0.94, 0.98, 0.80]
         };
+        let images =
+            crate::onboarding_cards::images(&self.art, self.scale, alpha, self.hover.style);
         render_glass_panel_with_icons(
             GlassPanelParams {
                 dcomp: &self.dcomp,
@@ -374,7 +393,7 @@ impl OnboardingWindow {
                 alpha,
                 time_sec,
             },
-            &[],
+            &images,
             &rctx.gpu,
             &mut rctx.render_engine,
         );

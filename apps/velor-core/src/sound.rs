@@ -6,6 +6,9 @@ use config::{AnimationPreset, VelorConfig};
 pub struct Response {
     pub input: f32,
     pub energy: [f32; 4],
+    front: f32,
+    previous: f32,
+    pulse: f32,
     floor: [f32; 3],
     crest: [f32; 3],
     pub repaint: bool,
@@ -39,6 +42,23 @@ impl Response {
         if reduced {
             self.energy[3] = 0.;
         }
+        // A crest travels outwards only after a measured onset. Time is in
+        // seconds, independent of the monitor's refresh rate.
+        if reduced || peak <= 0.015 {
+            self.pulse = 0.;
+            self.front = 0.;
+        } else {
+            if attack > 0.19
+                && attack > self.previous + 0.055
+                && (self.front > 0.45 || self.pulse < 0.04)
+            {
+                self.front = 0.;
+                self.pulse = (attack * 1.6).min(1.);
+            }
+            self.front += dt * (1.5 + 0.8 * self.energy[0]);
+            self.pulse *= (-dt * 2.4).exp();
+        }
+        self.previous = attack;
         let now = self.light(cfg);
         self.elapsed += dt;
         let changed = now
@@ -51,6 +71,10 @@ impl Response {
             self.elapsed = 0.;
             self.last = now;
         }
+    }
+    pub fn wave(&self, x: f32) -> f32 {
+        let d = (2. * x - 1.).abs() - self.front;
+        self.pulse * (-d * d * 36.).exp()
     }
     pub fn light(&self, cfg: &VelorConfig) -> [f32; 4] {
         self.scaled(cfg, cfg.audio_light)

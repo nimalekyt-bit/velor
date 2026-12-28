@@ -268,6 +268,7 @@ pub fn light(g: &VelorAppState, idx: usize) -> f32 {
         SpectrumStyle::Tide => 0.5 * bass + 0.5 * g.audio_bands[band],
         SpectrumStyle::Crystal => g.audio_bands[band] * 0.75 + g.audio_peak * 0.25,
     };
-    let drive = response * 0.9 + g.sound.energy[3] * 0.35 + g.sound.energy[idx % 3] * 0.32;
+    let x = (idx as f32 + 0.5) / g.apps.len().max(1) as f32;
+    let drive = response * 0.69 + g.sound.wave(x) * 0.72 + g.sound.energy[idx % 3] * 0.26;
     (drive * g.config.spectrum_strength).clamp(0., 0.94)
 }
