@@ -85,9 +85,25 @@ impl Preview {
         unsafe {
             context.CopyResource(&self.staging, &self.target);
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
-            context
-                .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut map))
-                .ok()?;
+            use windows::Win32::Graphics::{
+                Direct3D11::D3D11_MAP_FLAG_DO_NOT_WAIT, Dxgi::DXGI_ERROR_WAS_STILL_DRAWING,
+            };
+            if let Err(err) = context.Map(
+                &self.staging,
+                0,
+                D3D11_MAP_READ,
+                D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
+                Some(&mut map),
+            ) {
+                if err.code() != DXGI_ERROR_WAS_STILL_DRAWING {
+                    return None;
+                }
+                context.Flush();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                context
+                    .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut map))
+                    .ok()?;
+            }
             for y in 0..self.height as usize {
                 let ptr = map.pData.cast::<u8>().add(y * map.RowPitch as usize);
                 data.extend_from_slice(std::slice::from_raw_parts(ptr, stride));

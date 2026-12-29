@@ -155,6 +155,39 @@ void eval_ripples(float2 vUv, float speedMul, out float2 disp, out float ringGlo
         float age = max(0.0,eventData.z);
         float2 delta = (vUv - eventData.xy) * float2(VirtualAspect, 1.0);
         float dist = sqrt(dot(delta,delta) + 1.0e-8);
+        // Rain and stars use their own impact model, independent of the
+        // circular displacement used by the other two surfaces.
+        if (Mode > 1.5) {
+            float envelope = min(1.3,Interactive) * ss_down(1.4,2.4,age);
+            float2 dir = delta/dist;
+            if (Mode < 2.5) {
+                // Fingertip pressure expels the mist. Surface tension then
+                // gathers it into a single bead, slowly accelerating downward.
+                float rad = 0.067 * (1.0-exp2(-age*24.0));
+                float wall = dist - rad*(1.0+0.085*sin(dir.x*11.+dir.y*5.));
+                float press = exp2(-age*3.9)*ss_down(0.0,0.029,wall)*envelope;
+                float2 drop = delta - float2(0.007*sin(age*8.0),rad*0.74+age*age*0.075);
+                float2 bowl = drop*float2(1.0,0.91-0.15*saturate(age));
+                float bead = ss_down(0.008,0.015,length(bowl))*smoothstep(0.04,0.21,age)*envelope;
+                float lobe = smoothstep(0.001,0.026,dist) * exp2(-wall*wall*2700.0);
+                disp += dir*(press*(0.018*lobe-0.003)) + bowl*bead*3.6;
+                ringGlow += press*(0.43+0.54*lobe)+bead;
+            } else {
+                // A fast, blue star flash is followed by an expanding dust cone.
+                float2 q = float2(delta.x*0.91+delta.y*0.414,delta.y*0.91-delta.x*0.414);
+                float spread = 0.035 + 0.31*age;
+                float r = length(q*float2(0.66,1.67))/spread;
+                float fan = exp2(-r*r*1.5)*envelope;
+                float vortex = fan*(1.0-exp2(-age*14.0))*exp2(-age*2.2);
+                float jet = pow(saturate(abs(dot(dir,float2(0.91,0.414)))),17.0);
+                float diff = exp2(-abs(q.y)*410.-abs(q.x)*9.)+exp2(-abs(q.x)*640.-abs(q.y)*37.);
+                float shock = exp2(-abs(r-0.69)*8.) * (0.13+0.87*jet);
+                disp -= (dir*(0.048+0.097*jet)+float2(-dir.y,dir.x)*0.055)*vortex;
+                ringGlow += (diff*1.33+exp2(-dist*33.0))*exp2(-age*6.7)*envelope
+                          + fan*(0.25+1.46*shock)*exp2(-age*1.9);
+            }
+            continue;
+        }
         float radius = velocity * rate * age + 0.030 * (1.0 - exp2(-age*10.0));
         float width = 0.009 + 0.016 * age;
         float front = (dist - radius) / width;
@@ -174,29 +207,44 @@ void eval_ripples(float2 vUv, float speedMul, out float2 disp, out float ringGlo
     ringGlow = saturate(ringGlow);
 }
 
-// Rare cinematic micro-moment: a soft shooting star gliding across the upper sky.
+// The head and tail are evaluated in screen heights to keep the coma round
+// across bezel boundaries. The two jets drift apart as the dust cools.
 float3 shooting_star(float2 vUv, float t, float seed)
 {
-    float cycle = t * 0.045 + seed;
-    float local = frac(cycle);
-    float id = floor(cycle);
-    float active = smoothstep(0.0, 0.025, local) * ss_down(0.085, 0.16, local);
-    if (active < 0.001)
+    float cycle = t * (0.057 + 0.008 * frac(seed)) + seed;
+    float age = frac(cycle);
+    float3 comet = 0.0;
+    [branch] if (age < 0.185)
     {
-        return float3(0.0, 0.0, 0.0);
+        float id = floor(cycle);
+        float n = hash21(float2(id, seed * 3.51));
+        float m = hash21(float2(seed + 8.62, id * 1.16));
+        float side = n > 0.49 ? 1.0 : -1.0;
+        float aspect = max(VirtualAspect, 0.2);
+        float2 origin = float2((m - 0.5) * aspect * 0.68 - side * min(aspect * 0.23, 0.42), -0.45 + n * 0.27);
+        float2 direction = normalize(float2(side, 0.23 + m * 0.39));
+        float2 crossJet = float2(-direction.y, direction.x);
+        float d = age * (3.9 + 1.67 * m);
+        float2 delta = to_world(vUv) - origin - direction * d;
+        float back = -dot(delta,direction);
+        float lateral = dot(delta, crossJet);
+        [branch] if (back >= -0.052 && back <= 0.35 && abs(lateral) <= 0.062)
+        {
+            float px = max(0.00041,MonitorRect.w / max(1.0,SurfaceSize.y));
+            float tail = saturate(back / 0.325);
+            float gate = smoothstep(0.0,0.026,age) * ss_down(0.098,0.185,age);
+            float ion = lateral / (px * 0.77 + 0.0009 + tail * 0.0047);
+            float dust = (lateral - side * tail * tail * 0.022) / (0.0022 + 0.019 * tail);
+            float fade = smoothstep(-px,px,back) * (1.0-tail) * (1.0-tail);
+            float3 jet = float3(0.30,0.66,1.0) * (exp2(-ion*ion) * 1.44);
+            jet += float3(1.0,0.62,0.31) * exp2(-dust*dust) * (0.28 + 0.14 * sin(231.0 * d - 191.0 * back));
+            float r2 = dot(delta,delta);
+            float core = exp2(-r2 / (0.000005 + px*px)) * 4.0;
+            float coma = exp2(-r2 * 6100.0) + exp2(-r2 * 880.0) * 0.17;
+            comet = (jet * fade + float3(0.40,0.74,1.0) * coma + core) * gate;
+        }
     }
-    float r1 = hash21(float2(id * 1.7 + 2.3, seed));
-    float r2 = hash21(float2(id * 0.9 + 7.1, seed + 4.4));
-    float2 start = float2(0.10 + 0.55 * r1, 0.08 + 0.16 * r2);
-    float2 dir = normalize(float2(0.86, 0.30 + 0.14 * r2));
-    float2 head = start + dir * (local * 3.4);
-    float2 d = vUv - head;
-    float along = dot(d, dir);
-    float perp = abs(dot(d, float2(-dir.y, dir.x)));
-    float tail = saturate(1.0 + along * 9.0) * step(along, 0.0);
-    float streak = exp(-perp * perp * 9000.0) * tail;
-    float glow = exp(-dot(d, d) * 14000.0);
-    return float3(0.84, 0.92, 1.0) * (streak * 1.25 + glow * 1.6) * active;
+    return comet;
 }
 
 // ---------- MODE 0: LIQUID MESH / FOLDED CRYSTAL ----------
@@ -288,15 +336,26 @@ float3 scene_liquid_mesh(float2 vUv, float2 wPos, float t, float audio, float2 r
     velocity *= rsqrt(1.0 + dot(velocity, velocity) * 1.8);
     float2 normal = float2(-velocity.y, velocity.x);
     float pressure = exp2(-dot(delta, delta) * 32.0) * Interactive;
-    // Two soft pressure lobes, centred either side of the moving fingertip.
+    // The centre of pressure lags smoothly behind a moving fingertip.
+    // Saturate velocity before bending so a fast turn stays continuous.
     // Neither is projected down a line, and both collapse smoothly at rest.
-    float2 behind = delta + velocity * 0.148;
+    float2 behind = delta + velocity * 0.085;
     float2 pair = float2(dot(behind, velocity), dot(behind, normal));
     float slip = exp2(-dot(behind, behind) * 23.0) * Interactive;
-    float flex = sin(pair.y * 34.0 - pair.x * 11.0) * slip;
+    float flex = sin(pair.y * 23.0 - pair.x * 7.2) * slip;
+    float2 contactShift = 0.0;
+    [loop] for (int f = 0; f < 6; ++f) {
+        float4 q = Finger[f];
+        if (q.w < 0.5) break;
+        float2 radial = wPos - to_world(q.xy);
+        float r = length(radial);
+        float k = exp2(-dot(radial,radial)*19.0-4.6*q.z) * ss_down(0.34,0.7,q.z);
+        contactShift += radial * (k * 0.048 * cos(19.0*r-7.0*q.z));
+    }
     float catchLight = saturate(pressure * (0.28 + 2.25 * dot(velocity,velocity)) + abs(flex) * 0.67);
     float2 p = wPos + 1.13 * ripDisp;
-    p += (0.26 * delta - 0.074 * velocity) * pressure + normal * (0.049 * flex);
+    p += (0.205 * delta - 0.038 * velocity) * pressure + normal * (0.023 * flex);
+    p += contactShift * Interactive;
     p.x *= rsqrt(max(1.0, VirtualAspect * 0.57));
     float px = MonitorRect.w / max(SurfaceSize.y, 1.0);
     float detail = saturate(Detail * 0.88);
@@ -321,6 +380,17 @@ float3 scene_liquid_mesh(float2 vUv, float2 wPos, float t, float audio, float2 r
     float3 cobalt = lerp(float3(0.073, 0.17, 0.68), AccentColor.rgb, 0.29);
     float3 orchid = lerp(float3(0.58, 0.32, 0.96), AccentColor.rgb, 0.16);
     float3 opal = float3(1.0, 0.68, 0.51);
+    if (AccentColor.a < 0.5)
+    {
+        float3 selected = saturate(AccentColor.rgb);
+        // Preserve the tint, even in very dark colours. White specular
+        // reflections and a complementary secondary edge supply contrast.
+        float3 hue = selected / max(0.28, max(max(selected.r,selected.g),selected.b));
+        ice = lerp(selected, 0.35 + 0.65 * hue, 0.53);
+        cobalt = selected * 0.68 + float3(0.011, 0.015, 0.026);
+        orchid = lerp(hue, hue.brg, 0.24) * 0.84 + 0.04;
+        opal = lerp(hue, float3(1.0,0.95,0.92), 0.72);
+    }
     float2 key = farPos - float2(0.43 + 0.16 * sway.z, -0.21);
     float2 fill = farPos - float2(-0.48, 0.27 + 0.08 * sway.x);
     float3 col = BaseColor.rgb * 0.14 + float3(0.012, 0.017, 0.047);
@@ -349,15 +419,19 @@ float3 scene_liquid_mesh(float2 vUv, float2 wPos, float t, float audio, float2 r
 // physical pixel footprint, so very faint points survive a subpixel pan.
 float3 star_layer(float2 wPos, float scale, float t, float seed, float boost)
 {
-    float2 p = wPos * scale;
+    // Different depth planes drift independently, rather than blinking
+    // points fixed to a screen grid. Distant stars are almost stationary.
+    float travel = (Mode > 2.5) ? 0.0014 + 0.12 / scale : 0.00022;
+    float2 p = (wPos + float2(0.63, -0.27) * travel * t) * scale;
     float2 id = floor(p) + seed;
     float magnitude = hash21(id);
     float tint = hash21(id + float2(7.11, 13.97));
     float2 offset = float2(hash21(id + 4.29), hash21(id - 3.37));
-    float2 delta = frac(p) - (0.19 + 0.62 * offset);
+    float2 movement = sin(t * (0.19 + tint * 0.17) + offset.yx * 21.0) * 0.053;
+    float2 delta = frac(p) - (0.23 + 0.54 * offset + movement);
     float r2 = dot(delta, delta);
     float footprint = scale * MonitorRect.w / max(1.0, SurfaceSize.y);
-    float radius = 0.009 + 0.018 * smoothstep(0.965, 1.0, magnitude);
+    float radius = 0.010 + 0.023 * smoothstep(0.965, 1.0, magnitude);
     float variance = radius * radius + 0.29 * footprint * footprint;
     float coverage = sqrt(radius * radius / variance);
     float visibility = smoothstep(0.965 - Detail * 0.091, 0.987 - Detail * 0.091, magnitude);
@@ -404,14 +478,39 @@ float3 polar_sheet(float2 p, float t, float seed, float depth)
     return energy * ((body + haze) * gradient + edge * foot);
 }
 
+// Ridged multi-scale terrain. Low-frequency ridges use a triangular
+// envelope, with smaller ravines and spurs cut into the flanks below them.
 float polar_ridge(float x, float seed)
 {
-    float w = x * 2.4 + seed;
-    float hills = abs(noise2(float2(w, seed)) - 0.53);
-    float facets = abs(noise2(float2(w * 3.75, seed + 5.31)) - 0.46);
-    float rough = noise2(float2(w * 15.1, seed + 1.12));
-    float rock = noise2(float2(w * 55.0, seed + 4.27));
-    return 0.24 * hills + 0.094 * facets + 0.025 * rough + 0.006 * rock;
+    float w = 2.35*x + seed;
+    float peak = abs(frac(w*0.59 + 0.12*sin(3.1*w)) - 0.5);
+    float a = abs(noise2(float2(w*1.46,seed)) - 0.41);
+    float b = abs(noise2(float2(w*5.36,seed+3.6)) - 0.54);
+    float c = abs(noise2(float2(w*16.8,seed+9.2)) - 0.51);
+    float rock = noise2(float2(w*57.1,seed+11.7))-0.5;
+    return 0.19*peak + 0.143*a + 0.081*b + 0.038*c + 0.012*rock;
+}
+
+float3 glacier(float x, float y, float horizon, float seed, float3 light, float px, float near)
+{
+    float h = max(0.0, y - horizon);
+    float ridge = polar_ridge(x,seed);
+    float angle = clamp((polar_ridge(x+0.004,seed)-ridge)*80.0,-1.0,1.0);
+    float slope = x + h*(0.38 + 0.32*sin(11.0*x + seed));
+    float2 plane = float2(slope*53.0, y*11.0);
+    float stone = fbm3(plane + seed);
+    float seam = abs(noise2(plane * 2.54 + 1.73) - 0.52);
+    float broken = noise2(plane * float2(4.9,3.7));
+    float facing = saturate(0.43 - angle * 0.43 + 1.2 * (stone - 0.51));
+    float snow = smoothstep(0.026, 0.121, 0.763-y + 0.22*(stone-0.5) + 0.038*broken - seam*0.058);
+    float3 blue = lerp(float3(0.008,0.014,0.034),float3(0.061,0.103,0.159),facing);
+    float3 ice = lerp(float3(0.056,0.101,0.175),float3(0.28,0.41,0.53),facing);
+    float3 rock = lerp(blue, ice, snow * (0.58+0.40*broken));
+    rock *= 0.62 + 0.45*stone - 0.28*seam;
+    rock += float3(0.056,0.099,0.106)*exp2(-h / max(0.0018,px)) * facing;
+    rock += light*(0.04+0.15*snow);
+    float haze = smoothstep(0.63,0.782,y);
+    return lerp(rock, float3(0.043,0.084,0.121), haze*0.67) * (1.0-0.69*near);
 }
 
 // One sharp crescent among the softer, much larger curtains. Construct its
@@ -432,7 +531,7 @@ float3 scene_aurora_wave(float2 vUv, float2 wPos, float t, float audio, float2 r
     float2 delta = wPos - to_world(CursorUv);
     float4 energy = saturate(Sound);
     float px = MonitorRect.w / max(SurfaceSize.y, 1.0);
-    float shore = 0.827;
+    float shore = 0.764;
     float lake = smoothstep(shore - px, shore + px, vUv.y);
     float waterY = max(vUv.y - shore, 0.0);
     float2 waterUv = float2(wPos.x * 16.0, log(1.0 + waterY * 12.0) * 88.0 - t * 0.78);
@@ -448,9 +547,13 @@ float3 scene_aurora_wave(float2 vUv, float2 wPos, float t, float audio, float2 r
     float chop = noise2(waterUv) - 0.5 + wake * 0.65;
     float fine = noise2(waterUv * float2(2.8, 1.72) + float2(t * 0.31, t * 2.1)) - 0.5;
     float2 sky = float2(wPos.x, vUv.y) + ripDisp * (0.52 + lake);
-    sky.y -= waterY * 4.26;
-    sky += lake * float2(chop * 0.023, (chop + fine * 0.33) * (0.018 + waterY * (0.33 + energy.x * 0.16)));
-    float3 col = lerp(float3(0.010, 0.014, 0.047), float3(0.035, 0.099, 0.151), smoothstep(0.1, shore, sky.y));
+    // Reflect the actual terrain and curtains using a perspective-compressed
+    // sky angle. Near-field wavelets spread out as the view tips downward.
+    sky.y -= waterY * (4.44 - waterY*2.81);
+    float swell = sin(waterUv.y*0.70+waterUv.x*0.72+chop*2.1+t*1.21);
+    chop += swell*0.09;
+    sky += lake * float2(chop * 0.019, (chop + fine * 0.45) * (0.009 + waterY * (0.51 + energy.x * 0.18)));
+    float3 col = lerp(float3(0.004, 0.008, 0.038), float3(0.025, 0.079, 0.148), smoothstep(0.1, shore, sky.y));
     float frost = exp(-abs(sky.y - 0.757) * 13.0);
     col += float3(0.092, 0.099, 0.092) * frost;
     float2 moon = sky - float2(-min(0.51, VirtualAspect * 0.28),0.292) - par * 0.006;
@@ -480,23 +583,40 @@ float3 scene_aurora_wave(float2 vUv, float2 wPos, float t, float audio, float2 r
     emission += aurora.bgr * float3(0.25,0.04,0.43) * energy.y;
     emission *= 1.0 + rayTint * gust * (0.25 + 0.48 * speed)
               + ray * (0.25 + energy.z * 0.76 + energy.w * 0.34);
+    float striation = noise2(float2(warpX*197.0+t*0.38,sky.y*1.85));
+    float broad = noise2(float2(warpX*6.5-t*0.07,sky.y*1.2));
+    emission *= 0.65 + 0.40*broad + 0.38*striation;
+    float curtain = exp2(-abs(q.y - 0.48 + 0.18*sin(4.2*q.x+t*0.19))*8.1);
+    emission += float3(0.07,0.25,0.20) * curtain * striation * broad * (0.41+0.39*energy.y);
     col += emission;
     col += float3(0.038,0.086,0.16) * exp(-abs(sky.y - 0.64) * 8.0);
     col += shooting_star(vUv, t, 0.37) * (0.10 + 0.12 * saturate(Detail));
 
-    float x = sky.x - par.x * 0.032;
-    float farEdge = 0.797 - polar_ridge(x, 8.61);
-    float nearEdge = 0.877 - polar_ridge(x * 0.84, 2.31) - 0.043 * saturate(abs(x));
-    float farWeight = smoothstep(-px, px, sky.y - farEdge);
-    float nearWeight = smoothstep(-px, px, sky.y - nearEdge);
-    float slope = saturate(0.42 + ddx(farEdge) / max(0.0001,px) * 0.34);
-    float snow = slope * ss_down(0.0, 0.077, sky.y - farEdge) * ss_down(0.685, 0.77, farEdge);
-    float3 ridge = float3(0.020, 0.043, 0.081) + float3(0.085, 0.128, 0.17) * snow;
-    ridge += float3(0.024,0.038,0.045) * smoothstep(0.74, shore, sky.y);
-    ridge += emission * (0.11 * snow + 0.026);
-    col = lerp(col, ridge, farWeight);
-    col = lerp(col, float3(0.009, 0.021, 0.041) + float3(0.010, 0.017, 0.023) * frost, nearWeight);
-    float3 surface = col * (0.48 + chop * 0.28) + float3(0.007, 0.016, 0.029);
+    float x = sky.x - par.x * 0.014;
+    float farEdge = 0.738 - polar_ridge(x, 8.61);
+    float nearX = x * 0.84 - par.x*0.024;
+    float valley = ss_down(0.09,0.84,abs(x - 0.11));
+    float nearEdge = 0.779 - polar_ridge(nearX, 2.31) - 0.046 * saturate(abs(x)) + valley*0.092;
+    float nearWeight = smoothstep(-px,px, sky.y - nearEdge);
+    float farWeight = smoothstep(-px,px, sky.y - farEdge);
+    [branch] if (farWeight>0.0 && nearWeight<1.0)
+        col = lerp(col,glacier(x,sky.y,farEdge,8.61,emission,px,0.0),farWeight);
+    [branch] if (nearWeight>0.0)
+        col = lerp(col,glacier(nearX,sky.y,nearEdge,2.31,emission,px,1.0),nearWeight);
+    // Valley mist hugs the water. The outcrops cast narrow inky silhouettes.
+    float fog = exp2(-abs(sky.y-shore)*61.0) * (0.38+0.62*valley);
+    col += float3(0.026,0.046,0.060)*fog;
+    float spit = shore - 0.013 - saturate(abs(x)*1.4-0.45)*0.061 - 0.012*noise2(float2(x*31.0,2.5));
+    float2 tree = float2(x*305.0, 11.0);
+    float pines = hash21(floor(tree)) * (1.0-abs(frac(tree.x)*2.0-1.0));
+    spit -= pines * 0.014 * ss_down(0.001,0.004,px);
+    float bank = smoothstep(-px,px,sky.y-spit) * smoothstep(0.16,0.36,abs(x));
+    col = lerp(col,float3(0.004,0.012,0.020)+0.014*fog,bank);
+    float fresnel = 0.42 + 0.32*exp2(-waterY*13.0);
+    float3 surface = col * (fresnel + chop*0.21) + float3(0.003, 0.010, 0.023);
+    float microCrest = smoothstep(0.28,0.61, fine+chop*0.43);
+    surface += (0.035 + emission*0.36) * microCrest * smoothstep(0.0,0.15,waterY);
+
     float glint = smoothstep(0.22,0.55,chop + fine * 0.34);
     float shaft = exp2(-abs(moon.x) / (0.012 + waterY * 0.5));
     surface += (float3(0.012, 0.044, 0.056) + float3(0.41,0.65,1.0) * shaft) * glint * (0.65 + energy.z * 0.37);
@@ -694,14 +814,21 @@ float3 scene_glass_rain(float2 vUv, float2 wPos, float t, float audio, float2 ri
     float fringe = contact.y;
     float4 energy = saturate(Sound);
     float bass = energy.x, mid = energy.y, high = energy.z, hit = energy.w;
-    float2 rUv = wPos + ripDisp * 0.23;
+    // Surface tension pushes water toward the lip of the wiped path.
+    float2 radial = wPos - to_world(CursorUv);
+    float2 velocity = CursorVel*float2(VirtualAspect,1.0);
+    velocity *= rsqrt(1.0+dot(velocity,velocity));
+    float nearHand = exp2(-dot(radial,radial)*194.0)*min(1.0,Interactive);
+    float2 rUv = wPos + ripDisp * 0.41 + (0.22*radial-0.015*velocity)*nearHand;
+    rUv.y -= (0.003*bass + 0.0012*hit) * (0.5+0.5*sin(23.0*wPos.x+3.2));
     float rainT = t * 0.22;
     float4 large = sliding_drop(rUv * 1.15, rainT);
     float4 small = sliding_drop(rUv * 1.95 + float2(3.7, 1.4), rainT * 0.72);
     small.xy *= 0.75;
     float film = max(large.z, small.z * 0.78);
     float lip = max(large.w, small.w * 0.70);
-    float clearTotal = saturate(wipe + selMask * 0.42 + ripGlow * 0.38 + film * 0.84);
+    float clearTotal = saturate(wipe + selMask * 0.42 + ripGlow * 1.06 + film * 0.84);
+    float2 pushed = heartfelt_static_drops(rUv * 1.24 + 0.57, rainT * 0.28) * fringe;
     // Water pushed to the sides breaks up into irregular beads. Coordinates
     // remain fixed on the glass, even as contact recedes or changes direction.
     float2 staticOff = heartfelt_static_drops(rUv, rainT * 0.55) *
@@ -710,7 +837,7 @@ float3 scene_glass_rain(float2 vUv, float2 wPos, float t, float audio, float2 ri
     float2 dropOff = lerp(small.xy, large.xy, blend) * (1.0 - 0.87 * wipe);
     // Rounded menisci flex briefly on transients. The underlying photograph
     // never moves with the beat, and a silent input leaves all normals intact.
-    float2 totalOff = lerp(staticOff, dropOff * (1.34 + 0.044 * hit),
+    float2 totalOff = lerp(staticOff + pushed*1.52, dropOff * (1.34 + 0.113 * hit),
         smoothstep(0.0, 0.007, length(dropOff))) + ripDisp * 0.18;
     float wetMag = saturate(length(dropOff) * 28.0 + length(staticOff) * 18.0);
     // Silky golden-angle 12-tap disc blur for fogged glass vs crisp refraction inside droplets.
@@ -773,6 +900,15 @@ float3 scene_glass_rain(float2 vUv, float2 wPos, float t, float audio, float2 ri
     // of smaller beads through the local, refracted city luminance.
     float glint = (spec * 0.50 + rim * 0.34) * (0.34 + 0.66 * city);
     col += float3(0.53, 0.79, 1.0) * (glint * high + hit * wetMag * windows * 0.072);
+    // Reflections of two moving coloured sources depend on the normals of
+    // the droplets. Keep the untouched glass dark between musical accents.
+    float alley = sin(8.7*wPos.x - t*0.77 + 1.1*wPos.y)*0.5+0.5;
+    float3 neon = lerp(float3(0.16,0.47,1.0),float3(1.0,0.31,0.12),alley);
+    float facing = saturate(0.31+dropN.x*(2.0*alley-1.0)-dropN.y*0.63);
+    float detailLight = (0.17+0.83*facing) * wetMag + 0.26*lip + 0.25*fringe;
+    col += neon * detailLight * (0.35*bass+0.18*mid+0.33*hit);
+    col += float3(0.39,0.76,1.0)*spec*(0.29+0.72*high+0.47*hit);
+    col += neon*city*windows*mid*0.11;
     col += float3(0.72, 0.90, 1.0) * (selBorder * 0.28);
     return col;
 }
@@ -806,6 +942,11 @@ float3 scene_star_parallax(float2 vUv, float2 wPos, float t, float audio, float2
     float2 swirl = tangent * (force * (0.14*speed+0.19*torque));
     float2 warp = -delta * ((0.24 + 0.09*energy.x) * force)
                 + swirl + ripDisp * 0.75;
+    // A dragged region becomes a shallow magnifying lens. The glass rim
+    // refracts the foreground harder than the nebula and background stars.
+    float2 focus = to_world((DragRect.xy+DragRect.zw)*0.5);
+    float2 lens = (focus-wPos)*min(0.16,0.19*selMask);
+    warp += lens;
     float2 p = wPos - par * 0.024 + warp;
     // A small expansion of the gas around its luminous core on bass attacks.
     float2 outflow = p - float2(0.20,-0.07);
@@ -859,13 +1000,36 @@ float3 scene_star_parallax(float2 vUv, float2 wPos, float t, float audio, float2
     float shell = abs(dot(haloQ,haloQ) - 0.008);
     float arc = exp2(-shell * 570.0) * saturate(0.23 + torque) * force;
     col += float3(0.22,0.47,0.82) * arc * (speed*0.36 + 0.17*energy.w);
-    float2 nearPos = wPos - par * 0.044 + warp * 0.74;
+    // Foreshortened dust orbit. Two different planes occult one another as
+    // the near debris drifts past the pointer and crosses the backlit core.
+    float2 orbit = float2(delta.x*0.91+delta.y*0.414,delta.y*0.91-delta.x*0.414);
+    orbit.y *= 1.93;
+    float rr = length(orbit);
+    float omega = t*0.79;
+    float2 rot = float2(cos(omega),sin(omega));
+    float2 moving = float2(dot(orbit,rot),dot(orbit,float2(-rot.y,rot.x)));
+    float arcWeight = saturate(0.4 + moving.x*6.4);
+    float path = abs(rr - (0.082 + 0.011*energy.x + 0.007*speed));
+    float trace = exp2(-path*168.0)*arcWeight;
+    float knot = exp2(-length(moving-float2(0.084+0.011*energy.x,0.0))*196.0);
+    float2 debris = moving + float2(t*0.001,-t*0.002);
+    float3 dustLight = star_layer(debris, 103.0, t, 9.76, energy.z*0.6);
+    float lensLight = force * (0.27 + 0.48*speed + 0.31*energy.y);
+    col += (float3(0.28,0.65,1.0)*(0.25*trace+1.52*knot)
+             + dustLight*exp2(-path*38.0)*1.45)*lensLight;
+    col += (float3(0.36,0.68,1.0)+gasColor*0.45)*ripGlow*(0.51+0.31*micro);
+    float2 nearPos = wPos - par * 0.061 + warp * 0.74;
     col += star_layer(nearPos, 42.0, t, 6.73, ripGlow * 0.31) * 0.68;
     col += star_layer(wPos - par * 0.078 + warp + swirl, 20.0, t, 61.1, ripGlow * 0.56 + force * 0.74);
     col += stellar_light(nearPos - float2(0.306,-0.174), float3(0.45,0.76,1.0), 1.14 + energy.z*0.94 + energy.w*0.62);
     col += stellar_light(nearPos + float2(0.391,-0.247), float3(1.0,0.60,0.33), 0.81 + energy.x*0.98);
     col += stellar_light(nearPos + float2(0.202,0.240), float3(0.57,0.63,1.0), 0.46 + energy.y*0.72);
-    col += shooting_star(vUv, t, 1.91) * (0.14 + 0.09 * saturate(Detail));
+    col += shooting_star(vUv,t,1.91) * (0.45 + 0.28*saturate(Detail));
+    col += shooting_star(vUv,t,0.42) * (0.21 + 0.22*saturate(Detail));
+    float2 dustPlane = wPos - par*0.112 + warp*1.38 + 0.004*float2(t,0.81*t);
+    col += star_layer(dustPlane,14.0,t,9.86,0.87*energy.z+1.22*ripGlow)
+            * (0.64+0.36*Detail) * (0.68+0.98*selMask);
+    col += float3(0.09,0.33,0.51)*selBorder*(0.36+0.74*scatter);
     col += lerp(PrimaryColor.rgb, float3(0.62,0.81,1.0), 0.56) * (0.31 * ripGlow + 0.07 * selMask + 0.29 * selBorder);
     return col;
 }

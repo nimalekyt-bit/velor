@@ -262,10 +262,22 @@ impl LiveWallpaperController {
         } else {
             [0.14, 0.20, 0.34, 1.0]
         };
+        let mut accent = theme.accent_color;
+        if guard.config.sound_palette != "theme" {
+            for (channel, sample) in accent.iter_mut().zip(guard.sound.palette) {
+                *channel += (sample - *channel) * audio;
+            }
+        }
+        if guard.config.waves_custom
+            && guard.config.live_wallpaper_mode == LiveWallpaperMode::LiquidMesh
+        {
+            let [r, g, b] = guard.config.waves_color.map(|c| c.clamp(0., 1.));
+            accent = [r, g, b, 0.];
+        }
         let primary_color = [
-            theme.accent_color[0] * 0.75 + 0.08,
-            theme.accent_color[1] * 0.62 + 0.12,
-            theme.accent_color[2] * 0.85 + 0.12,
+            accent[0] * 0.75 + 0.08,
+            accent[1] * 0.62 + 0.12,
+            accent[2] * 0.85 + 0.12,
             1.0,
         ];
         let vb = self.virtual_bounds;
@@ -323,7 +335,7 @@ impl LiveWallpaperController {
                     drag_rect: self.drag_rect,
                     ripples: ripples_gpu,
                     primary_color,
-                    accent_color: theme.accent_color,
+                    accent_color: accent,
                     base_color,
                     time_sec,
                     audio_level: audio,

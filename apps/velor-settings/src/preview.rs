@@ -11,6 +11,9 @@ fn uniforms(query: &str) -> Option<LiveWallpaperUniforms> {
     if query.len() > 1024 {
         return None;
     }
+    let (custom, query) = query
+        .strip_prefix("custom,")
+        .map_or((false, query), |q| (true, q));
     let mut fields = query.split(',');
     let mut value = || fields.next()?.parse::<f32>().ok().filter(|v| v.is_finite());
     let mode = value()?;
@@ -26,7 +29,12 @@ fn uniforms(query: &str) -> Option<LiveWallpaperUniforms> {
     let audio_level = value()?.clamp(0., 1.);
     let mut channel = || value().map(|v| v.clamp(0., 1.));
     let cursor_uv = [channel()?, channel()?];
-    let c = [channel()?, channel()?, channel()?, 1.];
+    let c = [
+        channel()?,
+        channel()?,
+        channel()?,
+        if custom && mode == 0. { 0. } else { 1. },
+    ];
     let b = [channel()?, channel()?, channel()?];
     let mut motion = [0.; 5];
     for v in &mut motion {
@@ -45,15 +53,7 @@ fn uniforms(query: &str) -> Option<LiveWallpaperUniforms> {
                 .clamp(0., 1.4);
         }
     }
-    let mut ripples = [[0.; 4]; 4];
-    if motion[4] > 0. && motion[4] < 2.4 {
-        ripples[0] = [
-            motion[2].clamp(0., 1.),
-            motion[3].clamp(0., 1.),
-            motion[4],
-            1.,
-        ];
-    }
+    let ripples = click_ripples(motion);
     let dark = b[0] * 0.2126 + b[1] * 0.7152 + b[2] * 0.0722 < 0.45;
     Some(LiveWallpaperUniforms {
         surface_size: [W as f32, H as f32],
@@ -88,6 +88,18 @@ fn uniforms(query: &str) -> Option<LiveWallpaperUniforms> {
         detail,
     })
 }
+fn click_ripples(motion: [f32; 5]) -> [[f32; 4]; 4] {
+    let mut ripples = [[0.; 4]; 4];
+    if motion[4] > 0. && motion[4] < 2.4 {
+        ripples[0] = [
+            motion[2].clamp(0., 1.),
+            motion[3].clamp(0., 1.),
+            motion[4],
+            1.,
+        ];
+    }
+    ripples
+}
 fn reply(to: RequestAsyncResponder, data: Option<Vec<u8>>) {
     let result = Response::builder()
         .status(if data.is_some() { 200 } else { 503 })
@@ -118,8 +130,13 @@ pub fn worker() -> SyncSender<Request> {
             while let Ok(Request(mut spec, mut to)) = rx.recv() {
                 let mut renderer = scene();
                 loop {
-                    reply(to, renderer.as_mut().and_then(|r| r.rgba(spec)));
-                    match rx.recv_timeout(std::time::Duration::from_secs(8)) {
+                    let pixels = renderer.as_mut().and_then(|r| r.rgba(spec));
+                    let lost = pixels.is_none();
+                    reply(to, pixels);
+                    if lost {
+                        break;
+                    }
+                    match rx.recv_timeout(std::time::Duration::from_secs(3)) {
                         Ok(Request(next, response)) => {
                             spec = next;
                             to = response;
@@ -151,6 +168,19 @@ mod tests {
         assert!(uniforms("0,1").is_none());
         assert!(uniforms("0,NaN,1,1,1,1,1,0,0,0,0,0,0,0,0,0").is_none());
         assert!(uniforms("4,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0").is_none());
+    }
+    #[test]
+    fn waves_colour_is_opt_in() {
+        let tail = "1,1,1,1,1,1,0,0.5,0.5,0.2,0.6,0.9,0.1,0.2,0.3";
+        assert_eq!(
+            uniforms(&format!("custom,0,{tail}")).unwrap().accent_color,
+            [0.2, 0.6, 0.9, 0.]
+        );
+        assert_eq!(
+            uniforms(&format!("custom,1,{tail}")).unwrap().accent_color[3],
+            1.
+        );
+        assert_eq!(uniforms(&format!("0,{tail}")).unwrap().accent_color[3], 1.);
     }
     #[test]
     fn preview_motion_is_bounded_and_expires() {
