@@ -38,6 +38,9 @@ use crate::autostart::WorkAreaSignature;
 
 pub struct UiSurfaces {
     pub top_bar: Option<TopBarController>,
+    privacy_watch: Option<win_platform::privacy::PrivacyWatch>,
+    network: Option<tray_widgets::network::Connectivity>,
+    watching: bool,
     pub multi_mon: MultiMonitorManager,
     pub previews: PreviewManager,
     pub popup_monitor: Option<MonitorInfo>,
@@ -96,6 +99,9 @@ impl UiSurfaces {
     pub fn new(smoke_test: bool) -> Self {
         Self {
             top_bar: None,
+            privacy_watch: None,
+            network: None,
+            watching: false,
             multi_mon: MultiMonitorManager::new(),
             previews: PreviewManager::new(),
             popup_monitor: None,
@@ -153,6 +159,7 @@ pub fn step_secondary_surfaces(
         surfaces.top_bar = None;
     }
 
+    sync_sources(smoke_test, guard, surfaces);
     sync_music(guard, theme, rctx, surfaces, dt, smoke_test);
     surfaces.live_bg.tick(
         smoke_test,
@@ -248,122 +255,8 @@ fn dispatch_top_bar_action(
     }
 }
 
-fn dismiss_transient_popups(surfaces: &mut UiSurfaces) {
-    if let Some(ref mut p) = surfaces.control_center {
-        p.request_close();
-    }
-    if let Some(ref mut p) = surfaces.spotlight {
-        p.request_close();
-    }
-    if let Some(ref mut p) = surfaces.calendar {
-        p.request_close();
-    }
-    if let Some(ref mut p) = surfaces.tray_popover {
-        p.request_close();
-    }
-    if let Some(ref mut p) = surfaces.stack_popover {
-        p.request_close();
-    }
-}
-
-fn dismiss_all_popups(surfaces: &mut UiSurfaces) {
-    dismiss_transient_popups(surfaces);
-    if let Some(ref mut p) = surfaces.popup {
-        p.request_close();
-    }
-}
-
-#[allow(clippy::too_many_lines)]
-fn handle_open_requests(
-    mon: &MonitorInfo,
-    i18n: &I18nService,
-    guard: &mut VelorAppState,
-    theme: &ThemeConfig,
-    rctx: &mut RenderContext,
-    surfaces: &mut UiSurfaces,
-) {
-    if guard.dismiss_transient_requested {
-        guard.dismiss_transient_requested = false;
-        dismiss_transient_popups(surfaces);
-    }
-    if guard.dismiss_popups_requested {
-        guard.dismiss_popups_requested = false;
-        dismiss_all_popups(surfaces);
-    }
-    let target_mon = surfaces
-        .popup_monitor
-        .clone()
-        .unwrap_or_else(|| mon.clone());
-    if guard.toggle_control_center_requested {
-        guard.toggle_control_center_requested = false;
-        let was = surfaces
-            .control_center
-            .as_ref()
-            .is_some_and(|p| !p.is_closing());
-        dismiss_all_popups(surfaces);
-        if !was {
-            surfaces.control_center =
-                ControlCenterPopup::open(&target_mon, theme, guard, rctx).ok();
-        }
-    }
-    if guard.toggle_spotlight_requested {
-        guard.toggle_spotlight_requested = false;
-        let was = surfaces.spotlight.as_ref().is_some_and(|p| !p.is_closing());
-        dismiss_all_popups(surfaces);
-        if !was {
-            surfaces.spotlight = SpotlightPopup::open(&target_mon, guard, rctx, i18n).ok();
-        }
-    }
-    if guard.toggle_calendar_requested {
-        guard.toggle_calendar_requested = false;
-        let was = surfaces.calendar.as_ref().is_some_and(|p| !p.is_closing());
-        dismiss_all_popups(surfaces);
-        if !was {
-            surfaces.calendar = CalendarPopover::open(&target_mon, guard, rctx).ok();
-        }
-    }
-    if let Some(anchor_raw) = guard.toggle_tray_requested.take() {
-        let was = surfaces
-            .tray_popover
-            .as_ref()
-            .is_some_and(|p| !p.is_closing());
-        dismiss_all_popups(surfaces);
-        if !was {
-            let anchor_x = if anchor_raw < 0 {
-                target_mon.bounds.right - (180.0 * target_mon.scale_factor().factor()) as i32
-            } else {
-                anchor_raw
-            };
-            surfaces.tray_popover =
-                TrayPopover::open(&target_mon, anchor_x, &surfaces.tray_bridge, guard, rctx).ok();
-        }
-    }
-    if let Some(anchor_raw) = guard.toggle_stack_requested.take() {
-        let was = surfaces
-            .stack_popover
-            .as_ref()
-            .is_some_and(|p| !p.is_closing());
-        dismiss_all_popups(surfaces);
-        if !was {
-            let ax = if anchor_raw < 0 {
-                target_mon.bounds.right - (180.0 * target_mon.scale_factor().factor()) as i32
-            } else {
-                anchor_raw
-            };
-            surfaces.stack_popover =
-                StackPopover::open(&target_mon, ax, guard.config.position, guard, rctx).ok();
-        }
-    }
-    if guard.open_settings_requested {
-        guard.open_settings_requested = false;
-        if !open_external(surfaces) {
-            match surfaces.settings {
-                Some(ref win) => win.bring_to_front(),
-                None => surfaces.settings = SettingsWindow::open(mon, guard, rctx).ok(),
-            }
-        }
-    }
-}
+mod requests;
+use requests::{dismiss_all_popups, dismiss_transient_popups, handle_open_requests};
 
 #[allow(clippy::too_many_arguments)]
 fn step_open_popups(
@@ -500,3 +393,27 @@ fn sync_music(
 
 mod managed;
 use managed::open_external;
+
+fn sync_sources(smoke_test: bool, guard: &mut VelorAppState, surfaces: &mut UiSurfaces) {
+    let bars = !smoke_test && guard.config.layout == LayoutMode::DualBar;
+    if bars && !guard.session_locked {
+        guard.internet_connected = surfaces
+            .network
+            .get_or_insert_with(tray_widgets::network::Connectivity::subscribe)
+            .connected();
+    } else {
+        surfaces.network = None;
+    }
+    let watch = bars && !guard.safe_mode;
+    if watch != surfaces.watching {
+        surfaces.watching = watch;
+        surfaces.privacy_watch = watch
+            .then(win_platform::privacy::PrivacyWatch::subscribe)
+            .flatten();
+    }
+    guard.privacy = surfaces
+        .privacy_watch
+        .as_ref()
+        .map(|w| w.usage())
+        .unwrap_or_default();
+}

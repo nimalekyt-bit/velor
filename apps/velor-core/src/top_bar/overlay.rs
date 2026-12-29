@@ -102,6 +102,7 @@ impl TopBarController {
                     }
                 }
             } else {
+                let first = cmds.len();
                 push_top_bar_zone(
                     zone,
                     rect[0],
@@ -118,6 +119,7 @@ impl TopBarController {
                     self.tray_count,
                     &mut cmds,
                 );
+                privacy::decorate(zone, self.privacy, rect, s, first, &mut cmds);
             }
         }
         self.hud(guard, theme, &mut layers, &mut cmds);

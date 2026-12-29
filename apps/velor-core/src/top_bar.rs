@@ -5,11 +5,10 @@ use render_engine::capture_dxgi::DesktopCaptureRoi;
 use render_engine::{DCompSurface, GpuDevice, OverlayDrawCmd};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
-use tray_widgets::audio_mixer::{AudioEndpointSnapshot, adjust_master_volume, read_master_audio};
+use tray_widgets::audio_mixer::{AudioEndpointSnapshot, adjust_master_volume};
 use tray_widgets::battery::read_battery_widget;
 use tray_widgets::clock::read_local_clock;
 use tray_widgets::keyboard_layout::{cycle_keyboard_layout, read_keyboard_layout};
-use tray_widgets::network::read_network_status;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 use win_platform::window_tracker::active_foreground_app_name;
 
@@ -25,6 +24,7 @@ use config::AnimationPreset;
 mod frames;
 mod interaction;
 mod layout;
+mod privacy;
 mod signals;
 mod wheel;
 
@@ -59,6 +59,7 @@ pub enum TopBarAction {
 pub struct TopBarController {
     island: Island,
     feed: signals::Feed,
+    privacy: win_platform::privacy::Usage,
     wheel: wheel::Wheel,
     contrast: overlay::LocalInk,
     host: HostWindow,
@@ -132,6 +133,7 @@ impl TopBarController {
         }
         let mut bar = Self {
             island: Island::default(),
+            privacy: guard.privacy,
             feed: signals::Feed::new(mon.is_primary && !smoke_test),
             wheel: Default::default(),
             contrast: Default::default(),
@@ -154,8 +156,8 @@ impl TopBarController {
             win_label: i18n.text("topbar-windows"),
             clock_text: String::new(),
             layout_tag: String::new(),
-            audio: None,
-            net_connected: true,
+            audio: guard.master_audio,
+            net_connected: guard.internet_connected,
             battery_pct: None,
             tray_count: guard.tray_icon_count,
             hovered: None,
@@ -174,26 +176,20 @@ impl TopBarController {
         let ru = i18n.active_locale().starts_with("ru");
         let app = active_foreground_app_name().unwrap_or_else(|| self.desktop_label.clone());
         let clock = read_local_clock().format_macos_bar(ru);
-        let net = read_network_status().connected;
         let battery = read_battery_widget().and_then(|b| b.battery_percent);
         let tag = read_keyboard_layout().short_tag;
         if !self.layout_tag.is_empty() && self.layout_tag != tag {
             self.island
                 .notify(Notice::Layout(tag.clone()), Instant::now());
         }
-        let audio = read_master_audio();
         self.needs_redraw |= self.active_app != app
             || self.clock_text != clock
-            || self.net_connected != net
             || self.battery_pct != battery
-            || self.layout_tag != tag
-            || self.audio != audio;
+            || self.layout_tag != tag;
         self.active_app = app;
         self.clock_text = clock;
-        self.net_connected = net;
         self.battery_pct = battery;
         self.layout_tag = tag;
-        self.audio = audio;
         if self.needs_redraw {
             self.compute_zones();
         }
@@ -264,7 +260,7 @@ impl TopBarController {
             self.poll_widgets(i18n);
         }
         if !smoke_test {
-            self.observe_signals();
+            self.observe_signals(guard.master_audio);
         }
         self.step_island(Instant::now(), dt, guard);
         if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {

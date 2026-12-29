@@ -16,6 +16,7 @@ pub mod keyboard_hook;
 pub mod live_desktop;
 pub mod os_version;
 pub mod power_monitor;
+pub mod privacy;
 pub mod recycle_bin;
 pub mod session_watcher;
 pub mod shell_owner;

@@ -42,6 +42,7 @@ pub struct VolumeOsdPopup {
     watch: Option<VolumeWatch>,
     retry: Option<Instant>,
     last_poll: Option<Instant>,
+    endpoint_missing: bool,
 }
 
 impl VolumeOsdPopup {
@@ -59,6 +60,7 @@ impl VolumeOsdPopup {
             watch: None,
             retry: None,
             last_poll: None,
+            endpoint_missing: false,
         }
     }
 
@@ -87,10 +89,27 @@ impl VolumeOsdPopup {
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
-        if smoke_test || guard.game_guard_paused || guard.session_locked {
+        if smoke_test || guard.session_locked {
             return false;
         }
-        if let Some(audio) = self.changed_audio(Instant::now()) {
+        // Game Guard hides the primary bar, but a secondary bar can remain
+        // visible. Drain endpoint events for its icon without showing an OSD.
+        if guard.game_guard_paused {
+            if guard.config.layout == core_types::LayoutMode::DualBar
+                && guard.config.display.multi_monitor_bars
+                && guard
+                    .monitors
+                    .iter()
+                    .any(|m| !m.is_primary && !guard.fullscreen_on(m.id))
+                && let Some(audio) = self.read_shared_audio(guard)
+            {
+                self.last_audio = Some(((audio.volume_scalar * 100.).round() as i32, audio.muted));
+            }
+            return false;
+        }
+        // The endpoint watcher also feeds every visible top bar. Reuse
+        // this snapshot instead of reactivating Core Audio per monitor.
+        if let Some(audio) = self.read_shared_audio(guard) {
             self.show_audio(mon, guard, rctx, bar, audio);
         }
         if !self.visible {
@@ -131,6 +150,14 @@ impl VolumeOsdPopup {
         active || !self.closing
     }
 
+    fn read_shared_audio(&mut self, guard: &mut VelorAppState) -> Option<AudioEndpointSnapshot> {
+        let snapshot = self.changed_audio(Instant::now());
+        if snapshot.is_some() || self.endpoint_missing {
+            guard.master_audio = snapshot;
+        }
+        snapshot
+    }
+
     fn changed_audio(&mut self, now: Instant) -> Option<AudioEndpointSnapshot> {
         if let Some(watch) = self.watch.as_mut() {
             match watch.changed() {
@@ -159,13 +186,16 @@ impl VolumeOsdPopup {
                 && let Ok((volume_scalar, muted)) = watch.read()
             {
                 self.watch = Some(watch);
+                self.endpoint_missing = false;
                 return Some(AudioEndpointSnapshot {
                     volume_scalar,
                     muted,
                 });
             }
         }
-        read_master_audio()
+        let snapshot = read_master_audio();
+        self.endpoint_missing = snapshot.is_none();
+        snapshot
     }
 
     fn show_audio(

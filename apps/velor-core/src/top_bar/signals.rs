@@ -34,7 +34,11 @@ impl TopBarController {
         );
         true
     }
-    pub(super) fn observe_signals(&mut self) {
+    pub(super) fn observe_signals(&mut self, audio: Option<AudioEndpointSnapshot>) {
+        if self.audio != audio {
+            self.audio = audio;
+            self.needs_redraw = true;
+        }
         if let Some(media) = media_change(&mut self.feed.revision) {
             self.island.set_media(media);
         }
@@ -58,6 +62,10 @@ impl TopBarController {
         self.island.deadline().filter(|_| self.visible)
     }
     pub(super) fn step_island(&mut self, now: Instant, dt: f32, g: &VelorAppState) {
+        self.needs_redraw |= self.net_connected != g.internet_connected;
+        self.net_connected = g.internet_connected;
+        self.needs_redraw |= self.privacy != g.privacy;
+        self.privacy = g.privacy;
         let reduced = g.config.animation_preset == AnimationPreset::ReduceMotion;
         self.island.set_activity(
             g.island_activity.download_percent,
