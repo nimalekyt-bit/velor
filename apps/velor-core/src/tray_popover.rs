@@ -18,7 +18,7 @@ use win_platform::window_host::{HostWindow, HostWindowEvent};
 use win_platform::window_tracker::cursor_screen_pos;
 
 use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
-use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::frame_render::RenderContext;
 use crate::glass_panel::{
     FLOATING_SHADOW_PAD, compute_top_popover_bounds, offset_overlay_cmds, upload_tray_icons_local,
 };
@@ -70,21 +70,12 @@ impl TrayPopover {
         let inner_h = GRID_Y0 + rows as f32 * CELL_PITCH + FOOTER_PAD;
         let bounds = compute_top_popover_bounds(mon.bounds, anchor_screen_x, scale, POP_W, inner_h);
 
-        let (tx, ev_rx) = std::sync::mpsc::channel();
-        let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
-        let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture = DesktopCaptureRoi::new(
-            &rctx.gpu.device,
-            bounds.width().max(1) as u32,
-            bounds.height().max(1) as u32,
-        )
-        .ok();
-        if !rctx.use_capture
-            && let Some(ref mut cap) = capture
-        {
-            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
-        }
-        host.show_activated();
+        let crate::popup_host::PopupHost {
+            host,
+            ev_rx,
+            dcomp,
+            capture,
+        } = crate::popup_host::PopupHost::open(mon, bounds, guard, rctx)?;
         let open_spring = new_bloom_spring();
         Ok(Self {
             host,
@@ -265,7 +256,7 @@ impl TrayPopover {
                         self.needs_redraw = true;
                     }
                 }
-                HostWindowEvent::FocusLost | HostWindowEvent::Closed => {
+                ref event if crate::popup_host::dismiss(event) => {
                     self.closing = true;
                     self.needs_redraw = true;
                 }
@@ -460,54 +451,6 @@ impl TrayPopover {
         self.draw_overlay(alpha, dark, i18n, rctx, theme);
         let _ = self.dcomp.present_immediate();
     }
-
-    fn draw_overlay(
-        &self,
-        alpha: f32,
-        dark: bool,
-        i18n: &I18nService,
-        rctx: &RenderContext,
-        theme: &ThemeConfig,
-    ) {
-        let Some(ref overlay) = rctx.overlay else {
-            return;
-        };
-        let Ok(surface) = self.dcomp.backbuffer_surface() else {
-            return;
-        };
-        let s = self.scale;
-        let start = self.scroll_row * COLS;
-        let vis_slice = &self.entries[start.min(self.entries.len())..];
-        let has_hover_name = self
-            .hovered_idx
-            .and_then(|i| vis_slice.get(i))
-            .is_some_and(|e| !e.tooltip.trim().is_empty() || !e.process_name.is_empty());
-        let focus = self.motion.levels();
-        let mut cmds = build_tray_chrome_cmds(TrayChromeParams {
-            title: i18n.text("tray-title"),
-            count: self.entries.len(),
-            footer: tray_footer_label(vis_slice, self.hovered_idx, i18n),
-            has_hover_name,
-            first_row: self.scroll_row,
-            inner_h: self.inner_h,
-            scale: s,
-            alpha,
-            dark,
-            accent: theme.accent_color,
-            focus: &focus[..vis_slice.len().min(COLS * ROWS)],
-            refresh: self.motion.refresh_level(),
-            turn: self.motion.turn(),
-        });
-        for (idx, entry) in vis_slice.iter().take(COLS * ROWS).enumerate() {
-            if entry.icon_rgba.is_none() || self.tray_icons.get(&entry.key).is_none() {
-                crate::tray_chrome::push_missing_icon(&mut cmds, idx, entry, alpha, s);
-            }
-        }
-        offset_overlay_cmds(
-            &mut cmds,
-            FLOATING_SHADOW_PAD * s,
-            (FLOATING_SHADOW_PAD + self.motion.slide(alpha)) * s,
-        );
-        overlay.draw_on_surface(&surface, &cmds);
-    }
 }
+
+mod overlay;

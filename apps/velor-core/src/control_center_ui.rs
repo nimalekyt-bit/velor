@@ -37,7 +37,7 @@ pub struct CcDrawCtx<'a> {
     pub theme: &'a ThemeConfig,
 }
 
-const BASE_SPECS: [(f32, f32, f32, f32, f32); 13] = [
+pub(super) const BASE_SPECS: [(f32, f32, f32, f32, f32); 13] = [
     (12.0, 12.0, 164.0, 64.0, 32.0),   // 0: Wi-Fi capsule
     (12.0, 88.0, 74.0, 74.0, 37.0),    // 1: Game Guard circle
     (102.0, 88.0, 74.0, 74.0, 37.0),   // 2: Replace Taskbar circle

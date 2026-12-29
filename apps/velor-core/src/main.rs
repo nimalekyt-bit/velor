@@ -36,8 +36,13 @@ mod onboarding_ui;
 mod onboarding_window;
 mod osd_popup;
 mod popup_dismiss;
+mod popup_host;
 mod preview_manager;
 mod preview_popup;
+#[allow(dead_code)]
+mod tokens {
+    include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
+}
 mod runtime;
 mod settings_animations;
 mod settings_controls;

@@ -12,7 +12,7 @@ use std::sync::mpsc::Receiver;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
-use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::frame_render::RenderContext;
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
 use crate::macos_icons::push_search_icon;
 use crate::spotlight_catalog::{
@@ -82,21 +82,12 @@ impl SpotlightPopup {
             right: inner_left + w_px + pad_px,
             bottom: inner_top + h_px + pad_px,
         };
-        let (tx, ev_rx) = std::sync::mpsc::channel();
-        let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
-        let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture = DesktopCaptureRoi::new(
-            &rctx.gpu.device,
-            bounds.width().max(1) as u32,
-            bounds.height().max(1) as u32,
-        )
-        .ok();
-        if !rctx.use_capture
-            && let Some(ref mut cap) = capture
-        {
-            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
-        }
-        host.show_activated();
+        let crate::popup_host::PopupHost {
+            host,
+            ev_rx,
+            dcomp,
+            capture,
+        } = crate::popup_host::PopupHost::open(mon, bounds, guard, rctx)?;
         let open_spring = new_bloom_spring();
         guard.program_index.poll();
         let catalog = build_catalog(guard, i18n);
@@ -190,8 +181,8 @@ impl SpotlightPopup {
         dirty |= self.sel_y.step(
             dt,
             SpringParams {
-                stiffness: 380.0,
-                damping: 30.0,
+                stiffness: crate::tokens::SPRING_K,
+                damping: crate::tokens::SPRING_D,
             },
         );
         let phase = (time_sec * 2.0) as i32 % 2;

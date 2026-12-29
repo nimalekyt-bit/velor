@@ -24,7 +24,7 @@ use crate::control_center_anim::{
 use crate::control_center_ui::{
     CC_H_DIP, CC_W_DIP, CcDrawCtx, build_cc_bubble_layout, build_control_center_cmds, hit_cc_bubble,
 };
-use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::frame_render::RenderContext;
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
 use crate::state::VelorAppState;
 
@@ -71,33 +71,18 @@ impl ControlCenterPopup {
         guard: &mut VelorAppState,
         rctx: &RenderContext,
     ) -> Result<Self, String> {
-        let scale = mon.scale_factor().factor();
-        let w_px = (CC_W_DIP * scale).round() as i32;
-        let h_px = (CC_H_DIP * scale).round() as i32;
-        let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
-        let inner_left = (mon.bounds.right - w_px - (12.0 * scale) as i32).max(mon.bounds.left + 8);
-        let inner_top = mon.bounds.top + (34.0 * scale) as i32;
-        let bounds = PhysicalRect {
-            left: inner_left - pad_px,
-            top: inner_top - pad_px,
-            right: inner_left + w_px + pad_px,
-            bottom: inner_top + h_px + pad_px,
-        };
-        let (tx, ev_rx) = std::sync::mpsc::channel();
-        let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
-        let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture = DesktopCaptureRoi::new(
-            &rctx.gpu.device,
-            bounds.width().max(1) as u32,
-            bounds.height().max(1) as u32,
-        )
-        .ok();
-        if !rctx.use_capture
-            && let Some(ref mut cap) = capture
-        {
-            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
-        }
-        host.show_activated();
+        let (scale, bounds) = crate::popup_host::top_right(
+            mon.bounds,
+            mon.scale_factor().factor(),
+            CC_W_DIP,
+            CC_H_DIP,
+        );
+        let crate::popup_host::PopupHost {
+            host,
+            ev_rx,
+            dcomp,
+            capture,
+        } = crate::popup_host::PopupHost::open(mon, bounds, guard, rctx)?;
         let open_spring = new_bloom_spring();
         let audio = read_master_audio();
         let volume = audio.map_or(0.5, |a| a.volume_scalar);
@@ -271,8 +256,41 @@ impl ControlCenterPopup {
                     self.muted = a.muted;
                 }
             }
-            HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.closing = true,
+            HostWindowEvent::KeyDown(key) => self.handle_key(key, guard, theme),
+            ref event if crate::popup_host::dismiss(event) => self.closing = true,
             _ => {}
+        }
+    }
+
+    fn handle_key(&mut self, key: u16, guard: &mut VelorAppState, theme: &mut ThemeConfig) {
+        if key == 27 {
+            self.request_close();
+        } else if matches!(key, 13 | 32) {
+            if let Some(i) = self.hover_bubble {
+                let (x, y, w, h, _) = crate::control_center_ui::BASE_SPECS[i];
+                let point = match i {
+                    0 => {
+                        win_platform::window_tracker::open_quick_settings();
+                        self.request_close();
+                        return;
+                    }
+                    7 if self.mixer_open => (320., 275.),
+                    8 => (316., 360.),
+                    _ => (x + w / 2., y + h / 2.),
+                };
+                self.handle_click(point.0, point.1, guard, theme);
+            }
+        } else if let Some(i) = crate::popup_host::navigate(
+            key,
+            self.hover_bubble,
+            if self.mixer_open {
+                8
+            } else {
+                crate::control_center_anim::CC_BUBBLE_COUNT
+            },
+            1,
+        ) {
+            self.hover_bubble = Some(i);
         }
     }
 
@@ -439,75 +457,7 @@ impl ControlCenterPopup {
         self.draw_overlay(alpha, dark, i18n, guard, theme, rctx);
         let _ = self.dcomp.present_immediate();
     }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_overlay(
-        &self,
-        alpha: f32,
-        dark: bool,
-        i18n: &I18nService,
-        guard: &VelorAppState,
-        theme: &ThemeConfig,
-        rctx: &RenderContext,
-    ) {
-        let Some(ref overlay) = rctx.overlay else {
-            return;
-        };
-        let Ok(surface) = self.dcomp.backbuffer_surface() else {
-            return;
-        };
-        let fg = if dark || guard.background_luma < 0.62 {
-            [1.0, 1.0, 1.0, 0.98 * alpha]
-        } else {
-            [0.09, 0.11, 0.16, 0.96 * alpha]
-        };
-        let mut cmds = build_control_center_cmds(&CcDrawCtx {
-            s: self.scale,
-            alpha,
-            fg,
-            sub: [fg[0], fg[1], fg[2], 0.76 * alpha],
-            net_online: self.net_online,
-            desktop_hidden: self.desktop_hidden,
-            brightness: self.brightness,
-            has_album_art: !self.art_key.is_empty(),
-            volume: self.volume,
-            muted: self.muted,
-            mixer_open: self.mixer_open,
-            sessions: &self.sessions,
-            now_playing: self.now_playing.as_ref(),
-            i18n,
-            guard,
-            theme,
-        });
-        let pad_px = FLOATING_SHADOW_PAD * self.scale;
-        offset_overlay_cmds(
-            &mut cmds,
-            pad_px,
-            pad_px - (1.0 - alpha) * 14.0 * self.scale,
-        );
-        overlay.draw_on_surface(&surface, &cmds);
-    }
 }
 
-fn art_icon_items<'a>(
-    cache: &'a IconGpuCache,
-    key: &str,
-    pad_px: f32,
-    scale: f32,
-    alpha: f32,
-) -> Vec<IconDrawItem<'a>> {
-    if key.is_empty() {
-        return Vec::new();
-    }
-    let Some(srv) = cache.get(key) else {
-        return Vec::new();
-    };
-    let art_slide = -(1.0 - alpha) * (12.0 + 26.0 * 0.025) * scale;
-    vec![IconDrawItem::plain(
-        [pad_px + 204.0 * scale, pad_px + 26.0 * scale + art_slide],
-        [44.0 * scale, 44.0 * scale],
-        0.0,
-        alpha,
-        srv,
-    )]
-}
+mod overlay;
+use overlay::art_icon_items;

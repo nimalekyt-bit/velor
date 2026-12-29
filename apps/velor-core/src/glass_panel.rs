@@ -53,8 +53,8 @@ impl HoverPillSpring {
 
     pub fn step(&mut self, dt: f32) -> bool {
         let glide = SpringParams {
-            stiffness: 380.0,
-            damping: 30.0,
+            stiffness: crate::tokens::SPRING_K,
+            damping: crate::tokens::SPRING_D,
         };
         let fade = SpringParams {
             stiffness: 300.0,

@@ -1,7 +1,40 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn generate_tokens() {
+    println!("cargo:rerun-if-changed=../../assets/design/tokens.css");
+    let css = include_str!("../../assets/design/tokens.css");
+    let mut source = String::new();
+    for declaration in css
+        .lines()
+        .filter_map(|s| s.trim().strip_prefix("--velor-"))
+    {
+        let (key, value) = declaration.split_once(':').expect("design token");
+        let key = key.replace('-', "_").to_ascii_uppercase();
+        let value = value.trim().strip_suffix(';').expect("token terminator");
+        let literal = match key.as_str() {
+            "FONT" | "CONTRAST" | "SHADOW" => format!("&str = {value:?}"),
+            "MOTION" => format!(
+                "u64 = {}",
+                value.strip_suffix("ms").unwrap().parse::<u64>().unwrap()
+            ),
+            _ => {
+                let n = value
+                    .trim_end_matches("px")
+                    .parse::<f32>()
+                    .expect("numeric design token");
+                assert!(n.is_finite() && n > 0.);
+                format!("f32 = {n:?}")
+            }
+        };
+        source.push_str(&format!("pub const {key}: {literal};\n"));
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("tokens.rs"), source).unwrap();
+}
+
 fn main() {
+    generate_tokens();
     println!("cargo:rerun-if-changed=../velor-core/velor.rc");
     println!("cargo:rerun-if-changed=../../assets/branding/velor.ico");
 

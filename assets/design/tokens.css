@@ -1,0 +1,12 @@
+/* Shared with the native shell through velor-core/build.rs. */
+:root {
+  --velor-radius: 20px;
+  --velor-pill: 16px;
+  --velor-font: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --velor-glass-edge: 1px;
+  --velor-motion: 260ms;
+  --velor-contrast: #f5f9ff;
+  --velor-shadow: 0 4px 10px #02123316;
+  --velor-spring-k: 380;
+  --velor-spring-d: 30;
+}

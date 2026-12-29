@@ -10,7 +10,7 @@ use tray_widgets::clock::{days_in_month, monday_weekday, month_name, read_local_
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
-use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::frame_render::RenderContext;
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
 use crate::state::VelorAppState;
 
@@ -39,33 +39,18 @@ impl CalendarPopover {
         guard: &mut VelorAppState,
         rctx: &RenderContext,
     ) -> Result<Self, String> {
-        let scale = mon.scale_factor().factor();
-        let w_px = (CAL_W_DIP * scale).round() as i32;
-        let h_px = (CAL_H_DIP * scale).round() as i32;
-        let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
-        let inner_left = (mon.bounds.right - w_px - (12.0 * scale) as i32).max(mon.bounds.left + 8);
-        let inner_top = mon.bounds.top + (34.0 * scale) as i32;
-        let bounds = PhysicalRect {
-            left: inner_left - pad_px,
-            top: inner_top - pad_px,
-            right: inner_left + w_px + pad_px,
-            bottom: inner_top + h_px + pad_px,
-        };
-        let (tx, ev_rx) = std::sync::mpsc::channel();
-        let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
-        let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture = DesktopCaptureRoi::new(
-            &rctx.gpu.device,
-            bounds.width().max(1) as u32,
-            bounds.height().max(1) as u32,
-        )
-        .ok();
-        if !rctx.use_capture
-            && let Some(ref mut cap) = capture
-        {
-            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
-        }
-        host.show_activated();
+        let (scale, bounds) = crate::popup_host::top_right(
+            mon.bounds,
+            mon.scale_factor().factor(),
+            CAL_W_DIP,
+            CAL_H_DIP,
+        );
+        let crate::popup_host::PopupHost {
+            host,
+            ev_rx,
+            dcomp,
+            capture,
+        } = crate::popup_host::PopupHost::open(mon, bounds, guard, rctx)?;
         let open_spring = new_bloom_spring();
         let now = read_local_clock();
         Ok(Self {
@@ -125,7 +110,9 @@ impl CalendarPopover {
                     let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
                     self.handle_click(lx, ly);
                 }
-                HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.closing = true,
+                HostWindowEvent::KeyDown(37 | 33) => self.shift_month(-1),
+                HostWindowEvent::KeyDown(39 | 34) => self.shift_month(1),
+                ref event if crate::popup_host::dismiss(event) => self.closing = true,
                 _ => {}
             }
         }

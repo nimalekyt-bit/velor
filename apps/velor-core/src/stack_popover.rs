@@ -14,7 +14,7 @@ use win_platform::window_host::{HostWindow, HostWindowEvent};
 use crate::control_center_anim::{
     build_spot_icon_draws, is_dark_tint, new_bloom_spring, step_popup_bloom,
 };
-use crate::frame_render::{RenderContext, capture_static_roi};
+use crate::frame_render::RenderContext;
 use crate::glass_panel::{FLOATING_SHADOW_PAD, offset_overlay_cmds};
 use crate::state::VelorAppState;
 
@@ -60,21 +60,12 @@ impl StackPopover {
         let inner_h = HEADER_H + rows * ROW_H + FOOTER_H;
         let bounds = compute_stack_bounds(mon.bounds, anchor_x, pos, scale, inner_h);
 
-        let (tx, ev_rx) = std::sync::mpsc::channel();
-        let host = HostWindow::create_popup(bounds, rctx.use_capture, tx)?;
-        let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
-        let mut capture = DesktopCaptureRoi::new(
-            &rctx.gpu.device,
-            bounds.width().max(1) as u32,
-            bounds.height().max(1) as u32,
-        )
-        .ok();
-        if !rctx.use_capture
-            && let Some(ref mut cap) = capture
-        {
-            capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, guard);
-        }
-        host.show_activated();
+        let crate::popup_host::PopupHost {
+            host,
+            ev_rx,
+            dcomp,
+            capture,
+        } = crate::popup_host::PopupHost::open(mon, bounds, guard, rctx)?;
         Ok(Self {
             host,
             ev_rx,
@@ -128,8 +119,8 @@ impl StackPopover {
             guard.config.animation_preset,
         );
         let glide = SpringParams {
-            stiffness: 380.0,
-            damping: 30.0,
+            stiffness: crate::tokens::SPRING_K,
+            damping: crate::tokens::SPRING_D,
         };
         active |= self.hover_alpha.step(dt, glide);
         if self.hover_init {
@@ -189,7 +180,23 @@ impl StackPopover {
                         self.request_close();
                     }
                 }
-                HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.request_close(),
+                HostWindowEvent::KeyDown(13 | 32) => {
+                    if let Some(entry) = self.hovered_row.and_then(|i| self.entries.get(i)) {
+                        let _ = win_platform::jump_lists::open_target_default(&entry.path);
+                        self.request_close();
+                    }
+                }
+                HostWindowEvent::KeyDown(key) if key != 27 => {
+                    if let Some(i) =
+                        crate::popup_host::navigate(key, self.hovered_row, self.entries.len(), 1)
+                    {
+                        self.hovered_row = Some(i);
+                        self.footer_hovered = false;
+                        self.set_hover_target(Some(i));
+                        self.needs_redraw = true;
+                    }
+                }
+                ref event if crate::popup_host::dismiss(event) => self.request_close(),
                 _ => {}
             }
         }

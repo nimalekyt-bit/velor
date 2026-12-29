@@ -1,5 +1,5 @@
 use config::ThemeConfig;
-use config::schema::{AnimationPreset, GlowEffect};
+use config::schema::GlowEffect;
 use core_types::{LayoutMode, TaskbarMode};
 use physics::{Spring, SpringParams};
 use tray_widgets::media_smtc::{send_media_next, send_media_play_pause, send_media_prev};
@@ -9,39 +9,7 @@ use crate::state::VelorAppState;
 
 pub const CC_BUBBLE_COUNT: usize = 13;
 
-pub fn new_bloom_spring() -> Spring {
-    let mut s = Spring::new(0.04);
-    s.velocity = 4.2;
-    s.set_target(1.0);
-    s
-}
-
-pub fn step_popup_bloom(
-    spring: &mut Spring,
-    closing: bool,
-    dt: f32,
-    preset: AnimationPreset,
-) -> bool {
-    spring.set_target(if closing { 0.0 } else { 1.0 });
-    let params = if preset == AnimationPreset::ReduceMotion {
-        SpringParams {
-            stiffness: 1200.0,
-            damping: 80.0,
-        }
-    } else if closing {
-        SpringParams {
-            stiffness: 420.0,
-            damping: 32.0,
-        }
-    } else {
-        SpringParams {
-            stiffness: 360.0,
-            damping: 27.0,
-        }
-    };
-    spring.step(dt, params)
-}
-
+pub use crate::popup_host::{new_bloom_spring, step_popup_bloom};
 pub struct CcAnimState {
     pub hover: [Spring; CC_BUBBLE_COUNT],
     pub press: [Spring; CC_BUBBLE_COUNT],
