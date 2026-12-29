@@ -77,6 +77,18 @@ export function systemPages({ scheduleSave, renderPage, send, buildSoundscape })
     panel.append(panelStatus);
     c1.append(panel);
     frag.appendChild(c1);
+
+    const wheel = card();
+    const volume = [t("settings-wheel-volume"), "volume"];
+    const off = [t("settings-wheel-off"), "off"];
+    wheel.append(
+      segCol(t("settings-wheel-bar"), [volume, [t("settings-wheel-desktops"), "desktops"], off],
+        cfg.top_bar_wheel ?? "volume", action => { cfg.top_bar_wheel = action; scheduleSave(); }),
+      segCol(t("settings-wheel-pill"), [volume, [t("settings-wheel-track"), "track"], off],
+        cfg.island_wheel ?? "track", action => { cfg.island_wheel = action; scheduleSave(); }),
+    );
+    frag.append(sec(t("settings-wheel")), wheel);
+
     frag.appendChild(sec(tr("Клавиатура", "Keyboard")));
     const keyboard = card();
     const status = document.createElement("span");

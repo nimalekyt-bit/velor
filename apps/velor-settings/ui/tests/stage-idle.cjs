@@ -36,7 +36,7 @@ const playwright = require("playwright-core");
       window.ipc={postMessage:raw=>{
         const m=JSON.parse(raw);requests.push(m.cmd);
         if(m.cmd==="get_stats"||m.cmd==="ready")setTimeout(()=>window.__velorStats({audio_peak:window.testSound,audio_energy:[window.testSound,.5*window.testSound,0,0]}),1);
-        if(m.cmd==="save")setTimeout(()=>window.__velorToast(),1);
+        if(m.cmd==="save"){window.lastSave=m;setTimeout(()=>window.__velorToast(),1);}
       }};
     },init);
     await p.goto("http://velor.localhost/index.html");
@@ -57,6 +57,21 @@ const playwright = require("playwright-core");
     for(const tab of ["wallpapers","dock","animations","display","system","appearance"]){
       await p.locator('.nav-item[data-tab="'+tab+'"]').click();await sleep(70);
       assert.ok(await p.locator("#tabBody").evaluate(b=>b.childElementCount),tab);
+      if(tab==="dock"){
+        const bar=p.getByRole("group",{name:i18n["settings-wheel-bar"]});
+        const pill=p.getByRole("group",{name:i18n["settings-wheel-pill"]});
+        const selected=group=>group.locator('[aria-pressed="true"]').textContent();
+        assert.equal(await selected(bar),i18n["settings-wheel-volume"]);
+        assert.equal(await selected(pill),i18n["settings-wheel-track"]);
+        await bar.getByText(i18n["settings-wheel-desktops"],{exact:true}).click();
+        await p.waitForFunction(()=>window.lastSave?.config.top_bar_wheel==="desktops");
+        assert.deepEqual(await p.evaluate(()=>window.lastSave.keys),["top_bar_wheel"]);
+        await pill.getByText(i18n["settings-wheel-off"],{exact:true}).click();
+        await p.waitForFunction(()=>window.lastSave?.config.island_wheel==="off");
+        assert.deepEqual(await p.evaluate(()=>window.lastSave.keys),["island_wheel"]);
+        assert.equal(await selected(bar),i18n["settings-wheel-desktops"]);
+        assert.equal(await selected(pill),i18n["settings-wheel-off"]);
+      }
       if(tab==="animations"){await p.locator(".try-audio").click();await sleep(260);await p.locator(".try-audio").click()}
     }
     await p.keyboard.press("Control+k");await p.keyboard.type("glow");await p.keyboard.press("Enter");await sleep(290);

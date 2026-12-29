@@ -29,8 +29,17 @@ pub fn format_with_fallback(
     args: Option<&FluentArgs<'_>>,
 ) -> String {
     for tag in build_fallback_chain(locale_tag) {
-        if let Some(src) = catalog.get_source(&tag)
+        let source = catalog.get_source(&tag);
+        if let Some(src) = source
             && let Some(rendered) = format_single_bundle(&tag, src, key, args)
+        {
+            return rendered;
+        }
+        // A partial profile translation overrides the bundled locale. For
+        // keys added in a newer build, try the same language before English.
+        if let Some(base) = crate::loader::builtin(&tag)
+            && source != Some(base)
+            && let Some(rendered) = format_single_bundle(&tag, base, key, args)
         {
             return rendered;
         }

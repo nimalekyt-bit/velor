@@ -5,6 +5,24 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum BarWheel {
+    #[default]
+    Volume,
+    Desktops,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PillWheel {
+    Volume,
+    #[default]
+    Track,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum GlowEffect {
     #[default]
     Auto,
@@ -274,6 +292,10 @@ pub struct VelorConfig {
     #[serde(default)]
     pub top_bar_transparent: bool,
     #[serde(default)]
+    pub top_bar_wheel: BarWheel,
+    #[serde(default)]
+    pub island_wheel: PillWheel,
+    #[serde(default)]
     pub virtual_desktop_filter: bool,
     #[serde(default)]
     pub perf_hud_enabled: bool,
@@ -446,6 +468,8 @@ impl Default for VelorConfig {
             glow_idle_flow: true,
             window_previews_enabled: true,
             top_bar_transparent: false,
+            top_bar_wheel: BarWheel::default(),
+            island_wheel: PillWheel::default(),
             virtual_desktop_filter: false,
             perf_hud_enabled: false,
             indicator_style: IndicatorStyle::Pill,

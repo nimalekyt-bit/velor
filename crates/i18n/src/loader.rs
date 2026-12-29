@@ -10,6 +10,17 @@ pub enum LocaleError {
     FluentParse,
 }
 
+const BUILTINS: [(&str, &str); 2] = [
+    ("ru", include_str!("../../../assets/locales/ru.ftl")),
+    ("en", include_str!("../../../assets/locales/en.ftl")),
+];
+
+pub(crate) fn builtin(tag: &str) -> Option<&'static str> {
+    BUILTINS
+        .iter()
+        .find_map(|&(key, source)| (key == tag).then_some(source))
+}
+
 #[derive(Debug, Clone)]
 pub struct LocaleCatalog {
     sources: HashMap<String, String>,
@@ -18,15 +29,10 @@ pub struct LocaleCatalog {
 impl LocaleCatalog {
     #[must_use]
     pub fn with_builtins() -> Self {
-        let mut sources = HashMap::new();
-        sources.insert(
-            "ru".to_owned(),
-            include_str!("../../../assets/locales/ru.ftl").to_owned(),
-        );
-        sources.insert(
-            "en".to_owned(),
-            include_str!("../../../assets/locales/en.ftl").to_owned(),
-        );
+        let sources = BUILTINS
+            .iter()
+            .map(|&(tag, ftl)| (tag.to_owned(), ftl.to_owned()))
+            .collect();
         Self { sources }
     }
 
@@ -57,5 +63,62 @@ impl LocaleCatalog {
     #[must_use]
     pub fn get_source(&self, tag: &str) -> Option<&str> {
         self.sources.get(&tag.to_lowercase()).map(String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{I18nService, fallback::format_with_fallback};
+
+    #[test]
+    fn live_pill_and_wheel_captions_resolve_in_the_built_binary() {
+        for (lang, focus, minutes, on, wheel) in [
+            ("ru", "Фокус", "мин", "Вкл.", "Колесо мыши"),
+            ("en", "Focus", "min", "On", "Mouse wheel"),
+        ] {
+            let loc = I18nService::new(lang, None);
+            for (key, text) in [
+                ("island-focus", focus),
+                ("island-min", minutes),
+                ("island-on", on),
+                ("settings-wheel", wheel),
+            ] {
+                assert_eq!(loc.text(key), text, "{lang} {key}");
+            }
+            for key in [
+                "island-off",
+                "island-muted",
+                "island-download",
+                "island-recording",
+                "island-timer",
+                "island-finished",
+                "island-break",
+                "settings-wheel-bar",
+                "settings-wheel-pill",
+                "settings-wheel-volume",
+                "settings-wheel-desktops",
+                "settings-wheel-track",
+                "settings-wheel-off",
+            ] {
+                assert_ne!(loc.text(key), key, "{lang} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_older_translation_preserves_local_overrides_and_new_captions() {
+        let mut catalog = LocaleCatalog::with_builtins();
+        catalog
+            .sources
+            .insert("ru".into(), "top-desktop = Локальный перевод".into());
+        assert_eq!(
+            format_with_fallback(&catalog, "ru", "top-desktop", None),
+            "Локальный перевод"
+        );
+        assert_eq!(
+            format_with_fallback(&catalog, "ru", "island-focus", None),
+            "Фокус"
+        );
     }
 }

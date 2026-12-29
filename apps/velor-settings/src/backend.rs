@@ -47,6 +47,13 @@ const I18N_KEYS: &[&str] = &[
     "wallpaper-section-desc",
     "wallpaper-pick-custom",
     "wallpaper-restore",
+    "settings-wheel",
+    "settings-wheel-bar",
+    "settings-wheel-pill",
+    "settings-wheel-volume",
+    "settings-wheel-desktops",
+    "settings-wheel-track",
+    "settings-wheel-off",
     "settings-dock-layout-row",
     "layout-short-dual-bar",
     "layout-short-floating-dock",
@@ -391,6 +398,24 @@ mod assets;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn wheel_labels_reach_the_embedded_settings_page() {
+        for key in [
+            "settings-wheel",
+            "settings-wheel-bar",
+            "settings-wheel-pill",
+            "settings-wheel-volume",
+            "settings-wheel-desktops",
+            "settings-wheel-track",
+            "settings-wheel-off",
+        ] {
+            assert!(I18N_KEYS.contains(&key), "{key}");
+            for lang in ["ru", "en"] {
+                assert_ne!(I18nService::new(lang, None).text(key), key);
+            }
+        }
+    }
 
     #[test]
     fn embedded_page_serves_every_local_script_and_stylesheet() {
