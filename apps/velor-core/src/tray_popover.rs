@@ -61,8 +61,10 @@ impl TrayPopover {
         guard: &mut VelorAppState,
         rctx: &RenderContext,
     ) -> Result<Self, String> {
-        bridge.request_rescan();
         let entries = bridge.snapshot();
+        if entries.is_empty() {
+            bridge.request_rescan();
+        }
         let scale = mon.scale_factor().factor();
         let rows = entries.len().div_ceil(COLS).clamp(1, ROWS);
         let inner_h = GRID_Y0 + rows as f32 * CELL_PITCH + FOOTER_PAD;
@@ -303,7 +305,11 @@ impl TrayPopover {
             return;
         }
         let idx = start + vis_idx;
-        let Some(entry) = self.entries.get(idx).cloned() else {
+        // Resolve the tile the user saw, never a stale callback or its new neighbour.
+        let Some(tile) = self.entries.get(idx) else {
+            return;
+        };
+        let Some(entry) = bridge.snapshot().into_iter().find(|e| e.key == tile.key) else {
             return;
         };
         let mut rect = crate::tray_chrome::tray_tile_screen_rect(
@@ -337,9 +343,9 @@ impl TrayPopover {
                 }
             }
             TrayClickKind::DoubleClick | TrayClickKind::RightClick => {
+                SystemTrayBridge::send_click(&entry, kind, sx, sy);
                 self.host.hide();
                 self.closing = true;
-                SystemTrayBridge::send_click(&entry, kind, sx, sy);
             }
         }
     }
@@ -358,19 +364,21 @@ impl TrayPopover {
             .take(COLS * ROWS)
             .enumerate()
             .filter_map(|(idx, entry)| {
-                entry.icon_rgba.as_ref()?;
+                let (w, h, _) = entry.icon_rgba.as_ref()?;
                 let srv = self.tray_icons.get(&entry.key)?;
                 let (tx, ty) = tile_origin(idx);
                 let focus = self.motion.level(idx);
                 let lift = if self.motion.reduced { 0. } else { focus };
-                let isz = ICON_SZ + 2. * lift;
+                let native = (*w).min(*h) as f32;
+                let side = (ICON_SZ * s).round().min(native.max((16. * s).round()));
+                let isz = side / s;
                 let off = (TILE_SZ - isz) * 0.5;
                 Some(IconDrawItem::plain(
                     [
-                        pad_px + (tx + off) * s,
-                        pad_px + (ty + off - 1.15 * lift) * s + slide_y,
+                        (pad_px + (tx + off) * s).round(),
+                        (pad_px + (ty + off - 1.15 * lift) * s + slide_y).round(),
                     ],
-                    [isz * s, isz * s],
+                    [side, side],
                     0.33 * focus,
                     alpha,
                     srv,
@@ -434,7 +442,7 @@ impl TrayPopover {
                 bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
                     sound: rctx.sound,
-                    sound_glass:rctx.sound_glass,
+                    sound_glass: rctx.sound_glass,
                     surface_size: [sw as f32, sh as f32],
                     count: 1.0,
                     alpha,

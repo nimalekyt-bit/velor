@@ -85,13 +85,13 @@ pub fn prepare_notify_assets(dw_message: u32, nid: &NotifyIconData32) -> Prepare
     if (nid.u_flags & NIF_ICON) != 0 && nid.h_icon != 0 {
         let hicon_raw = (nid.h_icon as i32) as isize;
         icon_rgba =
-            extract_hicon_rgba(hicon_raw, 32).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
+            extract_hicon_rgba(hicon_raw, 64).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
     }
     if icon_rgba.is_none()
         && (dw_message == NIM_ADD || (nid.u_flags & NIF_ICON) != 0)
         && !exe_path.is_empty()
     {
-        icon_rgba = extract_app_icon(&exe_path, 32).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
+        icon_rgba = extract_app_icon(&exe_path, 64).map(|ic| (ic.width, ic.height, ic.pixels_rgba));
     }
     PreparedTrayAssets {
         exe_path,
@@ -102,6 +102,7 @@ pub fn prepare_notify_assets(dw_message: u32, nid: &NotifyIconData32) -> Prepare
 
 pub struct TrayStore {
     entries: Vec<TrayIconEntry>,
+    order: Vec<String>,
     revision: u64,
 }
 
@@ -110,6 +111,7 @@ impl TrayStore {
     pub const fn new() -> Self {
         Self {
             entries: Vec::new(),
+            order: Vec::new(),
             revision: 0,
         }
     }
@@ -125,7 +127,10 @@ impl TrayStore {
 
         match dw_message {
             NIM_DELETE => {
-                self.entries.retain(|e| e.key != key);
+                // A delayed DELETE from a previous callback window must not
+                // remove a new registration of the same GUID.
+                self.entries
+                    .retain(|e| e.key != key || (hwnd_raw != 0 && e.hwnd_raw != hwnd_raw));
             }
             NIM_SETVERSION => {
                 if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
@@ -148,8 +153,8 @@ impl TrayStore {
                         existing.version = 0;
                         existing.exe_path.clear();
                         existing.process_name.clear();
-                        existing.icon_rgba = None;
-                        existing.icon_revision = 0;
+                        // Keep the last valid image until the replacement arrives.
+                        // The GUID is the same even when the host window changes.
                     }
                     if hwnd_raw != 0 {
                         existing.uid = nid.uid;
@@ -170,11 +175,28 @@ impl TrayStore {
                         hidden: false,
                     };
                     merge_entry(&mut entry, nid, assets, &mut self.revision);
-                    self.entries.push(entry);
+                    self.remember(&entry.key);
+                    let rank =
+                        |k: &str| self.order.iter().position(|x| x == k).unwrap_or(usize::MAX);
+                    let index = self
+                        .entries
+                        .partition_point(|e| rank(&e.key) < rank(&entry.key));
+                    self.entries.insert(index, entry);
                 }
             }
             _ => {}
         }
+    }
+
+    fn remember(&mut self, key: &str) {
+        if self.order.iter().any(|k| k == key) {
+            return;
+        }
+        if self.order.len() >= self.entries.len() + 128 {
+            self.order
+                .retain(|k| self.entries.iter().any(|e| e.key == *k));
+        }
+        self.order.push(key.to_owned());
     }
 
     pub fn prune_dead_windows(&mut self) {
@@ -276,6 +298,64 @@ fn resolve_tray_process(hwnd_raw: isize) -> (String, String) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn readding_icons_in_reverse_keeps_original_order() {
+        let mut store = TrayStore::new();
+        let mut notify = |op, uid| {
+            store.apply_notify_message(
+                op,
+                &NotifyIconData32 {
+                    hwnd: 42,
+                    uid,
+                    ..Default::default()
+                },
+                PreparedTrayAssets::default(),
+            )
+        };
+        for uid in 1..=4 {
+            notify(NIM_ADD, uid);
+        }
+        for uid in [2, 1] {
+            notify(NIM_DELETE, uid);
+            notify(NIM_ADD, uid);
+        }
+        assert_eq!(
+            store
+                .visible_snapshot()
+                .iter()
+                .map(|e| e.uid)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
+    }
+    #[test]
+    fn late_delete_does_not_remove_replacement() {
+        let mut store = TrayStore::new();
+        let old = NotifyIconData32 {
+            hwnd: 4,
+            uid: 7,
+            u_flags: NIF_GUID,
+            guid_item: [8; 16],
+            ..Default::default()
+        };
+        let new = NotifyIconData32 { hwnd: 5, ..old };
+        store.apply_notify_message(
+            NIM_ADD,
+            &old,
+            PreparedTrayAssets {
+                icon_rgba: Some((1, 1, vec![255; 4])),
+                ..Default::default()
+            },
+        );
+        store.apply_notify_message(NIM_ADD, &new, PreparedTrayAssets::default());
+        store.apply_notify_message(NIM_DELETE, &old, PreparedTrayAssets::default());
+        let items = store.visible_snapshot();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].hwnd_raw, 5);
+        assert!(items[0].icon_rgba.is_some());
+        store.apply_notify_message(NIM_DELETE, &new, PreparedTrayAssets::default());
+        assert_eq!(store.visible_count(), 0);
+    }
     #[test]
     fn distinct_guid_icons_can_share_owner_and_numeric_id() {
         let mut store = TrayStore::new();
