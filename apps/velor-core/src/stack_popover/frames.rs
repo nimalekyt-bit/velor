@@ -38,6 +38,11 @@ fn stack_fan_grid_frames() {
                     "stack-grid"
                 },
             );
+            if view == StackView::Fan {
+                pop.open_spring = Spring::new(0.56);
+                pop.render(0., &studio.locale, &studio.guard, &theme, &mut studio.ctx);
+                studio.save_translucent(size, kind, "stack-bloom-midpoint");
+            }
         }
     }
 }

@@ -17,6 +17,13 @@ pub struct CcAnimState {
 }
 
 impl CcAnimState {
+    pub fn animating(&self) -> bool {
+        self.hover
+            .iter()
+            .chain(self.press.iter())
+            .chain(std::iter::once(&self.mixer))
+            .any(|s| !s.is_settled())
+    }
     pub fn new() -> Self {
         Self {
             hover: [Spring::new(0.0); CC_BUBBLE_COUNT],

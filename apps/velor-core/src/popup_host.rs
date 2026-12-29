@@ -137,6 +137,21 @@ pub fn step_popup_bloom(
 mod tests {
     use super::*;
     #[test]
+    fn bloom_stops_requesting_frames_after_open_and_close() {
+        for preset in [AnimationPreset::MacOs, AnimationPreset::ReduceMotion] {
+            let mut spring = new_bloom_spring();
+            for closing in [false, true] {
+                for _ in 0..240 {
+                    step_popup_bloom(&mut spring, closing, 1. / 120., preset);
+                }
+                assert!(spring.is_settled());
+                for _ in 0..100 {
+                    assert!(!step_popup_bloom(&mut spring, closing, 1. / 120., preset));
+                }
+            }
+        }
+    }
+    #[test]
     fn small_high_dpi_monitor_keeps_controls_reachable() {
         let mon = PhysicalRect {
             left: -1280,

@@ -73,6 +73,9 @@ impl CalendarPopover {
     pub const fn is_closing(&self) -> bool {
         self.closing
     }
+    pub fn animating(&self) -> bool {
+        !self.open_spring.is_settled()
+    }
 
     pub fn dismiss_rect(&self) -> (isize, PhysicalRect) {
         (self.host.hwnd().0 as isize, self.bounds)

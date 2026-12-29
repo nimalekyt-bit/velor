@@ -69,6 +69,9 @@ impl NotificationPanel {
     pub fn request_close(&mut self) {
         self.closing = true;
     }
+    pub fn animating(&self) -> bool {
+        !self.spring.is_settled()
+    }
     pub fn tick(
         &mut self,
         dt: f32,

@@ -82,6 +82,16 @@ impl UiSurfaces {
             || self.stack_popover.is_some()
             || self.notifications.is_some()
     }
+    pub fn has_animated_overlay(&self) -> bool {
+        self.popup.is_some()
+            || self.control_center.as_ref().is_some_and(|p| p.animating())
+            || self.spotlight.is_some()
+            || self.calendar.as_ref().is_some_and(|p| p.animating())
+            || self.settings.is_some()
+            || self.onboarding.is_some()
+            || self.tray_popover.as_ref().is_some_and(|p| p.animating())
+            || self.stack_popover.as_ref().is_some_and(|p| p.animating())
+    }
 
     pub fn drop_all_gpu_surfaces(&mut self) {
         self.snap.clear();
@@ -337,7 +347,11 @@ fn step_open_popups(
     {
         surfaces.notifications = None;
     }
-    let any = surfaces.has_open_overlay();
+    let any = surfaces.has_animated_overlay()
+        || surfaces
+            .notifications
+            .as_ref()
+            .is_some_and(|p| p.animating());
     (any, exit_req)
 }
 

@@ -138,6 +138,9 @@ impl ControlCenterPopup {
     pub const fn is_closing(&self) -> bool {
         self.closing
     }
+    pub fn animating(&self) -> bool {
+        !self.open_spring.is_settled() || self.anim.animating()
+    }
 
     pub fn dismiss_rect(&self) -> (isize, PhysicalRect) {
         (self.host.hwnd().0 as isize, self.visible_bounds)

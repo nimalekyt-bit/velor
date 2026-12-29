@@ -20,6 +20,11 @@ impl Default for Motion {
 }
 
 impl Motion {
+    pub fn animating(&self) -> bool {
+        self.rotation < 1.
+            || !self.refresh.is_settled()
+            || self.tiles.iter().any(|s| !s.is_settled())
+    }
     pub fn step(
         &mut self,
         dt: f32,
