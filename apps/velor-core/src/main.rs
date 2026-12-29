@@ -18,6 +18,7 @@ mod dock_indicators;
 mod dock_model;
 mod dock_springs;
 mod drag_reveal;
+mod dynamic_island;
 mod event_dispatch;
 mod frame_render;
 mod glass_panel;

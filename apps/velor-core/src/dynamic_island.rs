@@ -1,0 +1,316 @@
+//! Per-bar state. No polling, animation thread or timer runs inside the pill.
+//! The owner supplies event snapshots, local physical bounds and an absolute clock.
+use physics::{Spring, SpringParams};
+use std::time::{Duration, Instant};
+use tray_widgets::media_smtc::MediaNowPlaying;
+
+mod art;
+mod draw;
+mod input;
+#[cfg(test)]
+mod tests;
+mod timer;
+
+use timer::{Preset, Timer};
+const SKY: [f32; 3] = [0.30, 0.74, 1.0];
+const MINT: [f32; 3] = [0.19, 0.88, 0.71];
+const ROSE: [f32; 3] = [1.0, 0.32, 0.41];
+const OSD_HOLD: Duration = Duration::from_millis(1550);
+const FRAME: Duration = Duration::from_millis(8);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    Layout(String),
+    Caps(bool),
+    Volume { level: f32, muted: bool },
+    Brightness(f32),
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Action {
+    Previous,
+    PlayPause,
+    Next,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Idle,
+    Player,
+    Presets,
+    Timer,
+    Recording,
+    Download,
+    Osd,
+}
+
+/// Input for download and recording providers. Only explicit recording
+/// signals should light the indicator, regardless of which apps are running.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Activity {
+    pub download_percent: Option<u8>,
+    pub recording: bool,
+}
+
+pub struct Island {
+    media: Option<MediaNowPlaying>,
+    art: art::Cover,
+    expanded: bool,
+    presets: bool,
+    osd: Option<(Notice, Instant)>,
+    download: Option<u8>,
+    recording: bool,
+    timer: Timer,
+    width: Spring,
+    bounds: Option<[f32; 4]>,
+    scale: f32,
+    color: [Spring; 3],
+    levels: [u8; 5],
+    dirty: bool,
+    next: Option<Instant>,
+}
+
+impl Default for Island {
+    fn default() -> Self {
+        Self {
+            media: None,
+            art: art::Cover::default(),
+            expanded: false,
+            presets: false,
+            osd: None,
+            download: None,
+            recording: false,
+            timer: Timer::default(),
+            width: Spring::new(0.),
+            bounds: None,
+            scale: 1.,
+            color: SKY.map(Spring::new),
+            levels: [0; 5],
+            dirty: true,
+            next: None,
+        }
+    }
+}
+
+impl Island {
+    pub fn media(&self) -> Option<&MediaNowPlaying> {
+        self.media.as_ref()
+    }
+
+    /// Called on a new SMTC snapshot. Repeated snapshots leave the GPU cache alone.
+    pub fn set_media(&mut self, mut media: Option<MediaNowPlaying>) {
+        if let Some(track) = media.as_mut()
+            && track.art_accent.is_none()
+            && let Some((_, _, rgba)) = track.art_rgba.as_ref()
+            && !rgba.is_empty()
+        {
+            track.art_accent = Some(win_platform::image_decode::dominant_vibrant_rgb(rgba));
+        }
+        if let (Some(old), Some(new)) = (&self.media, &media) {
+            if old.title == new.title
+                && old.artist == new.artist
+                && old.art_rgba == new.art_rgba
+                && old.art_accent == new.art_accent
+            {
+                if old.is_playing != new.is_playing {
+                    self.media = media;
+                    self.dirty = true;
+                }
+                return;
+            }
+        } else if self.media.is_none() && media.is_none() {
+            return;
+        }
+        let lost = self.media.is_some() && media.is_none();
+        self.media = media;
+        self.art.invalidate();
+        if lost && !self.presets && !self.timer.active() {
+            self.expanded = false;
+        }
+        self.dirty = true;
+    }
+
+    pub fn notify(&mut self, notice: Notice, now: Instant) {
+        self.osd = Some((notice, now + OSD_HOLD));
+        self.dirty = true;
+    }
+
+    /// A producer publishes only changes. None means no download. Never infer
+    /// recording from process names: a running OBS instance may be idle.
+    pub fn set_activity(&mut self, download_percent: Option<u8>, recording: bool) {
+        let value = download_percent.map(|n| n.min(100));
+        self.dirty |= self.download != value || self.recording != recording;
+        self.download = value;
+        self.recording = recording;
+    }
+
+    pub fn set_expanded(&mut self, expanded: bool) {
+        self.dirty |= self.expanded != expanded;
+        self.expanded = expanded;
+        if !expanded {
+            self.presets = false;
+        }
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        self.next
+    }
+
+    pub fn rect(&self) -> Option<[f32; 4]> {
+        self.bounds
+    }
+
+    pub fn accent(&self) -> [f32; 3] {
+        self.color.map(|v| v.value.clamp(0., 1.))
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> bool {
+        self.bounds.is_some_and(|[l, t, w, h]| {
+            let r = h * 0.5;
+            let dx = x - x.clamp(l + r, l + w - r);
+            let dy = y - (t + r);
+            dx * dx + dy * dy <= r * r
+        })
+    }
+
+    fn page(&self) -> Page {
+        if self.osd.is_some() {
+            Page::Osd
+        } else if self.timer.active() {
+            Page::Timer
+        } else if self.expanded && (self.presets || self.media.is_none()) {
+            Page::Presets
+        } else if self.recording && !self.expanded {
+            Page::Recording
+        } else if self.download.is_some() && !self.expanded {
+            Page::Download
+        } else if self.media.is_some() {
+            Page::Player
+        } else {
+            Page::Idle
+        }
+    }
+
+    fn target(&self) -> (f32, [f32; 3]) {
+        match self.page() {
+            Page::Idle => (62., SKY),
+            Page::Player => {
+                let color = self.media().and_then(|m| m.art_accent).unwrap_or(SKY);
+                (if self.expanded { 344. } else { 88. }, color)
+            }
+            Page::Recording => (112., ROSE),
+            Page::Download => (134., SKY),
+            Page::Presets => (254., MINT),
+            Page::Timer => (if self.expanded { 208. } else { 100. }, MINT),
+            Page::Osd => {
+                let width = match self.osd.as_ref().map(|(n, _)| n) {
+                    Some(Notice::Caps(_)) => 124.,
+                    Some(Notice::Layout(_)) => 82.,
+                    _ => 168.,
+                };
+                (width, SKY)
+            }
+        }
+    }
+
+    /// bounds = [x, y, width, height] of the free interval between existing zones.
+    /// Time is absolute for expirations, relative only for the interruptible springs.
+    pub fn tick(
+        &mut self,
+        now: Instant,
+        dt: f32,
+        reduced: bool,
+        bounds: [f32; 4],
+        scale: f32,
+        bands: &[f32; 16],
+    ) -> bool {
+        let mut dirty = std::mem::take(&mut self.dirty);
+        if self.osd.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.osd = None;
+            dirty = true;
+        }
+        dirty |= self.timer.update(now);
+        let [left, top, max_width, bar_h] = bounds;
+        if !bounds.iter().all(|v| v.is_finite())
+            || !scale.is_finite()
+            || scale <= 0.
+            || max_width < 60. * scale
+            || bar_h < 18. * scale
+        {
+            self.next = None;
+            return self.bounds.take().is_some();
+        }
+        let (width, accent) = self.target();
+        let snap = reduced || self.bounds.is_none();
+        let previous = self.accent();
+        // A narrow gap can fit only the compact face, even if the logical
+        // page expands. Settle against its visible width to avoid phantom frames.
+        let width = width.min(max_width / scale);
+        let mut moving = advance(&mut self.width, width, dt, snap, false);
+        for (spring, channel) in self.color.iter_mut().zip(accent) {
+            let value = if channel.is_finite() {
+                channel.clamp(0., 1.)
+            } else {
+                0.5
+            };
+            moving |= advance(spring, value, dt, snap, true);
+        }
+        let w = (self.width.value * scale).clamp(60. * scale, max_width);
+        let h = (22. * scale).min(bar_h);
+        let rect = Some([left + (max_width - w) * 0.5, top + (bar_h - h) * 0.5, w, h]);
+        let levels = if !reduced
+            && self.page() == Page::Player
+            && self.media().is_some_and(|m| m.is_playing)
+        {
+            meter(bands)
+        } else {
+            [0; 5]
+        };
+        dirty |= self.bounds != rect
+            || self.levels != levels
+            || self.scale != scale
+            || previous != self.accent();
+        self.bounds = rect;
+        self.scale = scale;
+        self.levels = levels;
+        self.next = [
+            moving.then_some(now + FRAME),
+            self.osd.as_ref().map(|(_, until)| *until),
+            self.timer.deadline(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        dirty
+    }
+}
+
+fn advance(spring: &mut Spring, target: f32, dt: f32, snap: bool, tint: bool) -> bool {
+    if snap {
+        *spring = Spring::new(target);
+        return false;
+    }
+    spring.set_target(target);
+    if spring.value == target && spring.velocity == 0. {
+        return false;
+    }
+    let params = if tint {
+        SpringParams {
+            stiffness: 256.,
+            damping: 32.,
+        }
+    } else {
+        SpringParams {
+            stiffness: crate::tokens::SPRING_K,
+            damping: crate::tokens::SPRING_D,
+        }
+    };
+    spring.step(dt, params)
+}
+
+fn meter(bands: &[f32; 16]) -> [u8; 5] {
+    [(0, 2), (2, 5), (5, 8), (8, 12), (12, 16)].map(|(a, b)| {
+        let peak = bands[a..b].iter().copied().fold(0f32, f32::max);
+        (peak.clamp(0., 1.).sqrt() * 12.).round() as u8
+    })
+}

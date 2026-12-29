@@ -76,6 +76,13 @@ impl MultiMonitorManager {
         actions
     }
 
+    pub fn next_island_event(&self) -> Option<Instant> {
+        self.secondary_bars
+            .iter()
+            .filter_map(|(_, bar)| bar.island_deadline())
+            .min()
+    }
+
     fn sync_secondary_bars(
         &mut self,
         smoke_test: bool,

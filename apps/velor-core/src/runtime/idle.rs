@@ -105,6 +105,8 @@ impl LoopClock {
                 g.next_config_retry.filter(|_| g.config_dirty),
                 ui.work_schedule.deadline().filter(|t| *t > now),
                 g.monitor_guard.deadline(),
+                ui.top_bar.as_ref().and_then(|bar| bar.island_deadline()),
+                ui.multi_mon.next_island_event(),
                 ui.volume_osd
                     .next_poll()
                     .filter(|_| !g.game_guard_paused && !g.session_locked),

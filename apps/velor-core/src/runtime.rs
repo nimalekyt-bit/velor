@@ -224,6 +224,7 @@ fn run_event_loop(
             guard.replacement_ready = false;
             break;
         }
+        guard.on_battery = clock.battery;
         render_engine::capture_dxgi::begin_frame(
             clock.battery || guard.game_guard_paused || guard.hidden_by_user || guard.auto_hidden,
         );

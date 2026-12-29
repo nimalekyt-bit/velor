@@ -7,7 +7,8 @@ use render_engine::materials::{LiquidBubblesRequest, LiquidBubblesUniforms, MAX_
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
-use tray_widgets::audio_mixer::read_master_audio;
+use tray_widgets::audio_mixer::{AudioEndpointSnapshot, read_master_audio};
+use win_platform::volume_watch::VolumeWatch;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 
 use crate::control_center_anim::{new_bloom_spring, step_popup_bloom};
@@ -38,6 +39,8 @@ pub struct VolumeOsdPopup {
     volume: f32,
     muted: bool,
     hold_until: Instant,
+    watch: Option<VolumeWatch>,
+    retry: Option<Instant>,
     last_poll: Option<Instant>,
 }
 
@@ -53,11 +56,16 @@ impl VolumeOsdPopup {
             volume: 0.5,
             muted: false,
             hold_until: Instant::now(),
+            watch: None,
+            retry: None,
             last_poll: None,
         }
     }
 
     pub fn next_poll(&self) -> Option<Instant> {
+        if self.watch.is_some() {
+            return None;
+        }
         self.last_poll.map(|t| t + Duration::from_millis(120))
     }
 
@@ -71,6 +79,7 @@ impl VolumeOsdPopup {
     pub fn tick(
         &mut self,
         smoke_test: bool,
+        bar: Option<&mut crate::top_bar::TopBarController>,
         dt: f32,
         time_sec: f32,
         mon: &MonitorInfo,
@@ -78,15 +87,11 @@ impl VolumeOsdPopup {
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
-        if smoke_test || guard.game_guard_paused {
+        if smoke_test || guard.game_guard_paused || guard.session_locked {
             return false;
         }
-        if self
-            .last_poll
-            .is_none_or(|t| t.elapsed().as_millis() >= 120)
-        {
-            self.last_poll = Some(Instant::now());
-            self.poll_audio(mon, guard, rctx);
+        if let Some(audio) = self.changed_audio(Instant::now()) {
+            self.show_audio(mon, guard, rctx, bar, audio);
         }
         if !self.visible {
             return false;
@@ -126,10 +131,51 @@ impl VolumeOsdPopup {
         active || !self.closing
     }
 
-    fn poll_audio(&mut self, mon: &MonitorInfo, guard: &mut VelorAppState, rctx: &RenderContext) {
-        let Some(audio) = read_master_audio() else {
-            return;
-        };
+    fn changed_audio(&mut self, now: Instant) -> Option<AudioEndpointSnapshot> {
+        if let Some(watch) = self.watch.as_mut() {
+            match watch.changed() {
+                Ok(false) => return None,
+                Ok(true) => {
+                    if let Ok((volume_scalar, muted)) = watch.read() {
+                        return Some(AudioEndpointSnapshot {
+                            volume_scalar,
+                            muted,
+                        });
+                    }
+                }
+                Err(_) => {}
+            }
+            self.watch = None;
+            self.last_poll = None;
+            self.retry = None;
+        }
+        if self.next_poll().is_some_and(|t| now < t) {
+            return None;
+        }
+        self.last_poll = Some(now);
+        if self.retry.is_none_or(|t| t <= now) {
+            self.retry = Some(now + Duration::from_secs(2));
+            if let Ok(watch) = VolumeWatch::subscribe()
+                && let Ok((volume_scalar, muted)) = watch.read()
+            {
+                self.watch = Some(watch);
+                return Some(AudioEndpointSnapshot {
+                    volume_scalar,
+                    muted,
+                });
+            }
+        }
+        read_master_audio()
+    }
+
+    fn show_audio(
+        &mut self,
+        mon: &MonitorInfo,
+        guard: &mut VelorAppState,
+        rctx: &RenderContext,
+        bar: Option<&mut crate::top_bar::TopBarController>,
+        audio: AudioEndpointSnapshot,
+    ) {
         let key = ((audio.volume_scalar * 100.0).round() as i32, audio.muted);
         if self.last_audio.is_none() {
             self.last_audio = Some(key);
@@ -148,6 +194,14 @@ impl VolumeOsdPopup {
         self.last_audio = Some(key);
         self.volume = audio.volume_scalar;
         self.muted = audio.muted;
+        if let Some(top) = bar
+            && top.volume_notice(audio)
+        {
+            if self.visible {
+                self.reset();
+            }
+            return;
+        }
         self.hold_until = Instant::now() + Duration::from_millis(1350);
         self.closing = false;
         if self.win.is_none() {

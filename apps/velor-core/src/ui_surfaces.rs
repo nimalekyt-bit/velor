@@ -173,19 +173,9 @@ pub fn step_secondary_surfaces(
             surfaces.multi_mon.refresh_backdrops(&rctx.gpu, guard);
         }
     }
-    if let Some(ref mut bar) = surfaces.top_bar {
-        let acts = bar.tick(i18n, dt, time_sec, theme, guard, rctx, smoke_test);
-        for act in acts {
-            dispatch_top_bar_action(mon, act, i18n, guard, theme, rctx, surfaces);
-        }
-    }
-    let sec_acts = surfaces
-        .multi_mon
-        .sync_and_tick(smoke_test, i18n, dt, time_sec, guard, theme, rctx);
-    for (sec_mon, act) in sec_acts {
-        dispatch_top_bar_action(&sec_mon, act, i18n, guard, theme, rctx, surfaces);
-    }
-
+    let osd_active = tick_bars(
+        smoke_test, dt, time_sec, mon, i18n, guard, theme, rctx, surfaces,
+    );
     if !smoke_test
         && !surfaces.onboarding_checked
         && !guard.safe_mode
@@ -215,14 +205,14 @@ pub fn step_secondary_surfaces(
         rctx,
         surfaces,
     );
-    let osd_active = surfaces
-        .volume_osd
-        .tick(smoke_test, dt, time_sec, mon, guard, theme, rctx);
     (
         preview_active || popups_active || osd_active,
         exit_req || guard.updater.is_launched(),
     )
 }
+
+mod bars;
+use bars::tick_bars;
 
 fn dispatch_top_bar_action(
     mon: &MonitorInfo,

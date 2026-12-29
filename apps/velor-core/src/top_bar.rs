@@ -13,12 +13,18 @@ use tray_widgets::network::read_network_status;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
 use win_platform::window_tracker::active_foreground_app_name;
 
+use crate::dynamic_island::{Action, Island, Notice};
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
     GlassPanelParams, HoverPillSpring, push_perf_hud_pill, push_top_bar_header, push_top_bar_zone,
     render_header,
 };
 use crate::state::VelorAppState;
+use config::AnimationPreset;
+mod interaction;
+mod layout;
+mod signals;
+mod wheel;
 
 const BAR_HEIGHT_DIP: f32 = 26.0;
 
@@ -49,6 +55,10 @@ pub enum TopBarAction {
 }
 
 pub struct TopBarController {
+    island: Island,
+    feed: signals::Feed,
+    wheel: wheel::Wheel,
+    contrast: overlay::LocalInk,
     host: HostWindow,
     ev_rx: Receiver<HostWindowEvent>,
     dcomp: DCompSurface,
@@ -59,6 +69,7 @@ pub struct TopBarController {
     scale: f32,
     visible: bool,
     active_app: String,
+    desktop_label: String,
     last_theme_id: String,
     last_locale: String,
     last_transparent: bool,
@@ -118,6 +129,10 @@ impl TopBarController {
             host.show();
         }
         let mut bar = Self {
+            island: Island::default(),
+            feed: signals::Feed::new(mon.is_primary && !smoke_test),
+            wheel: Default::default(),
+            contrast: Default::default(),
             host,
             ev_rx,
             dcomp,
@@ -127,7 +142,8 @@ impl TopBarController {
             scale,
             monitor: mon.id,
             visible,
-            active_app: i18n.text("top-desktop"),
+            active_app: String::new(),
+            desktop_label: i18n.text("top-desktop"),
             last_theme_id: guard.config.active_theme.clone(),
             last_locale: i18n.active_locale().to_owned(),
             last_transparent: guard.config.top_bar_transparent,
@@ -135,7 +151,7 @@ impl TopBarController {
             view_label: i18n.text("topbar-view"),
             win_label: i18n.text("topbar-windows"),
             clock_text: String::new(),
-            layout_tag: "EN".to_owned(),
+            layout_tag: String::new(),
             audio: None,
             net_connected: true,
             battery_pct: None,
@@ -153,18 +169,32 @@ impl TopBarController {
     }
 
     pub fn poll_widgets(&mut self, i18n: &I18nService) {
-        let is_ru = i18n.active_locale().starts_with("ru");
-        self.active_app = active_foreground_app_name().unwrap_or_else(|| i18n.text("top-desktop"));
-        self.file_label = i18n.text("topbar-file");
-        self.view_label = i18n.text("topbar-view");
-        self.win_label = i18n.text("topbar-windows");
-        self.clock_text = read_local_clock().format_macos_bar(is_ru);
-        self.layout_tag = read_keyboard_layout().short_tag;
-        self.audio = read_master_audio();
-        self.net_connected = read_network_status().connected;
-        self.battery_pct = read_battery_widget().and_then(|b| b.battery_percent);
-        self.compute_zones();
-        self.needs_redraw = true;
+        let ru = i18n.active_locale().starts_with("ru");
+        let app = active_foreground_app_name().unwrap_or_else(|| self.desktop_label.clone());
+        let clock = read_local_clock().format_macos_bar(ru);
+        let net = read_network_status().connected;
+        let battery = read_battery_widget().and_then(|b| b.battery_percent);
+        let tag = read_keyboard_layout().short_tag;
+        if !self.layout_tag.is_empty() && self.layout_tag != tag {
+            self.island
+                .notify(Notice::Layout(tag.clone()), Instant::now());
+        }
+        let audio = read_master_audio();
+        self.needs_redraw |= self.active_app != app
+            || self.clock_text != clock
+            || self.net_connected != net
+            || self.battery_pct != battery
+            || self.layout_tag != tag
+            || self.audio != audio;
+        self.active_app = app;
+        self.clock_text = clock;
+        self.net_connected = net;
+        self.battery_pct = battery;
+        self.layout_tag = tag;
+        self.audio = audio;
+        if self.needs_redraw {
+            self.compute_zones();
+        }
     }
 
     fn compute_zones(&mut self) {
@@ -198,6 +228,8 @@ impl TopBarController {
                     self.host.hide();
                     self.visible = false;
                     self.hovering = false;
+                    self.wheel = Default::default();
+                    self.island.set_expanded(false);
                     self.hovered = None;
                     self.hover_pill.set_target(None);
                 }
@@ -210,26 +242,9 @@ impl TopBarController {
             }
         }
 
-        if self.last_theme_id != guard.config.active_theme
-            || self.last_locale != i18n.active_locale()
-            || self.last_transparent != guard.config.top_bar_transparent
-        {
-            self.last_theme_id = guard.config.active_theme.clone();
-            self.last_locale = i18n.active_locale().to_owned();
-            self.last_transparent = guard.config.top_bar_transparent;
-            self.tray_count = guard.tray_icon_count;
-            if !rctx.use_capture && self.capture.as_ref().is_some_and(|c| !c.has_valid_frame) {
-                self.refresh_static_capture(&rctx.gpu, guard);
-            }
-            self.poll_widgets(i18n);
-        } else if self.tray_count != guard.tray_icon_count {
-            self.tray_count = guard.tray_icon_count;
-            self.compute_zones();
-            self.needs_redraw = true;
-        }
-
+        self.sync_style(i18n, guard, rctx);
         while let Ok(ev) = self.ev_rx.try_recv() {
-            self.handle_event(ev, &mut actions, i18n);
+            self.handle_event(ev, &mut actions, i18n, &guard.config);
         }
         self.hovering = self.hover_pill.step(dt);
         if self.hovering {
@@ -243,150 +258,57 @@ impl TopBarController {
         };
         if self.last_poll.elapsed().as_millis() >= poll_ms {
             self.last_poll = Instant::now();
+            self.needs_redraw |= guard.config.perf_hud_enabled;
             self.poll_widgets(i18n);
         }
-        if !guard.config.top_bar_transparent
-            && rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard)
-        {
+        if !smoke_test {
+            self.observe_signals();
+        }
+        self.step_island(Instant::now(), dt, guard);
+        if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
             self.needs_redraw = true;
         }
-        if guard.config.audio_header
-            && guard.audio_peak > 0.015
-            && guard.config.spectrum_strength > 0.
-            && guard.config.sound_surface != "off"
-        {
-            if self
-                .audio_frame
-                .is_none_or(|t| t.elapsed().as_millis() >= 15)
-            {
-                self.audio_frame = Some(Instant::now());
-                self.needs_redraw = true;
-            }
-        } else if self.audio_frame.take().is_some() {
-            self.needs_redraw = true;
-        }
+        self.needs_redraw |= self.contrast.map.collect(&rctx.gpu);
+        self.needs_redraw |= self.audio_due(guard);
         if self.needs_redraw {
             self.needs_redraw = false;
-            self.render(time_sec, theme, guard, rctx);
+            self.render(time_sec, theme, guard, rctx, i18n);
         }
         actions
     }
 
-    fn handle_event(
-        &mut self,
-        ev: HostWindowEvent,
-        actions: &mut Vec<TopBarAction>,
-        i18n: &I18nService,
-    ) {
-        match ev {
-            HostWindowEvent::CursorMoved(px, _) => {
-                let lx = px as f32 / self.scale;
-                let next = self
-                    .zones
-                    .iter()
-                    .find(|(_, x1, x2)| lx >= *x1 && lx <= *x2)
-                    .map(|(z, _, _)| *z);
-                if next != self.hovered {
-                    self.hovered = next;
-                    let b = next.and_then(|hz| {
-                        self.zones
-                            .iter()
-                            .find(|(z, _, _)| *z == hz)
-                            .map(|(_, x1, x2)| (*x1, *x2))
-                    });
-                    self.hover_pill.set_target(b);
-                    self.needs_redraw = true;
-                }
+    fn sync_style(&mut self, i18n: &I18nService, guard: &mut VelorAppState, rctx: &RenderContext) {
+        if self.last_theme_id != guard.config.active_theme
+            || self.last_locale != i18n.active_locale()
+            || self.last_transparent != guard.config.top_bar_transparent
+        {
+            self.last_theme_id = guard.config.active_theme.clone();
+            self.last_locale = i18n.active_locale().to_owned();
+            self.desktop_label = i18n.text("top-desktop");
+            self.file_label = i18n.text("topbar-file");
+            self.view_label = i18n.text("topbar-view");
+            self.win_label = i18n.text("topbar-windows");
+            self.needs_redraw = true;
+            self.last_transparent = guard.config.top_bar_transparent;
+            self.tray_count = guard.tray_icon_count;
+            if !rctx.use_capture && self.capture.as_ref().is_some_and(|c| !c.has_valid_frame) {
+                self.refresh_static_capture(&rctx.gpu, guard);
             }
-            HostWindowEvent::CursorLeft => {
-                if self.hovered.take().is_some() {
-                    self.hover_pill.set_target(None);
-                    self.needs_redraw = true;
-                }
-            }
-            HostWindowEvent::LeftClick(px, _) => {
-                let lx = px as f32 / self.scale;
-                if let Some((zone, x1, x2)) = self
-                    .zones
-                    .iter()
-                    .find(|(_, x1, x2)| lx >= *x1 && lx <= *x2)
-                    .copied()
-                {
-                    self.handle_zone_click(zone, x1, x2, actions, i18n);
-                } else {
-                    actions.push(TopBarAction::DismissPopups);
-                }
-            }
-            HostWindowEvent::RightClick {
-                screen_x, screen_y, ..
-            } => {
-                actions.push(TopBarAction::OpenDockMenu(screen_x, screen_y + 4));
-            }
-            HostWindowEvent::MouseWheel { x, delta, .. } => {
-                let lx = x as f32 / self.scale;
-                let on_audio = self.zones.iter().any(|(z, x1, x2)| {
-                    matches!(z, TopZone::Volume | TopZone::ControlCenter) && lx >= *x1 && lx <= *x2
-                });
-                if on_audio {
-                    let step = if delta >= 0 { 0.04 } else { -0.04 };
-                    self.audio = adjust_master_volume(step);
-                    self.needs_redraw = true;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn handle_zone_click(
-        &mut self,
-        zone: TopZone,
-        x1_dip: f32,
-        x2_dip: f32,
-        actions: &mut Vec<TopBarAction>,
-        i18n: &I18nService,
-    ) {
-        let sx = self.bounds.left + (x1_dip * self.scale) as i32;
-        let sy = self.bounds.bottom + 4;
-        match zone {
-            TopZone::System | TopZone::File | TopZone::View | TopZone::Windows => {
-                actions.push(TopBarAction::OpenMenu(zone, sx, sy));
-            }
-            TopZone::Tray => {
-                let cx = self.bounds.left + ((x1_dip + x2_dip) * 0.5 * self.scale) as i32;
-                actions.push(TopBarAction::ToggleTray(cx));
-            }
-            TopZone::Search => actions.push(TopBarAction::ToggleSpotlight),
-            TopZone::Keyboard => {
-                actions.push(TopBarAction::DismissPopups);
-                if let Some(next_tag) = cycle_keyboard_layout() {
-                    self.layout_tag = next_tag;
-                    self.compute_zones();
-                    self.last_poll = Instant::now();
-                    self.needs_redraw = true;
-                } else {
-                    self.poll_widgets(i18n);
-                }
-            }
-            TopZone::Volume | TopZone::ControlCenter | TopZone::Network | TopZone::Battery => {
-                actions.push(TopBarAction::ToggleControlCenter);
-            }
-            TopZone::Clock => actions.push(TopBarAction::ToggleCalendar),
-        }
-    }
-
-    pub fn refresh_static_capture(&mut self, gpu: &GpuDevice, guard: &mut VelorAppState) {
-        if let Some(ref mut cap) = self.capture {
-            capture_static_roi(self.bounds, self.mon_bounds, cap, gpu, guard);
+            self.poll_widgets(i18n);
+        } else if self.tray_count != guard.tray_icon_count {
+            self.tray_count = guard.tray_icon_count;
+            self.compute_zones();
             self.needs_redraw = true;
         }
     }
 
     fn render(
-        &self,
+        &mut self,
         time_sec: f32,
         theme: &ThemeConfig,
         guard: &VelorAppState,
         rctx: &mut RenderContext,
+        i18n: &I18nService,
     ) {
         let transparent = guard.config.top_bar_transparent;
         let alpha = match theme.material {
@@ -404,6 +326,8 @@ impl TopBarController {
             theme.tint_color[2],
             alpha,
         ];
+        self.contrast
+            .prepare(&rctx.gpu, self.capture.as_ref(), guard, bar_tint);
         render_header(
             GlassPanelParams {
                 dcomp: &self.dcomp,
@@ -435,15 +359,16 @@ impl TopBarController {
             rctx,
             guard,
         );
-        self.draw_overlay(theme, guard, rctx);
+        self.compose(time_sec, theme, guard, rctx, i18n);
         let _ = self.dcomp.present_immediate();
     }
-}
 
-fn is_dark_tint(tint: [f32; 4]) -> bool {
-    0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2] < 0.46
+    pub fn refresh_static_capture(&mut self, gpu: &GpuDevice, guard: &mut VelorAppState) {
+        if let Some(ref mut cap) = self.capture {
+            capture_static_roi(self.bounds, self.mon_bounds, cap, gpu, guard);
+            self.needs_redraw = true;
+        }
+    }
 }
-
 mod header;
-
 mod overlay;
