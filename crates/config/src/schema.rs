@@ -287,6 +287,20 @@ pub struct VelorConfig {
     pub spectrum_strength: f32,
     #[serde(default = "default_surface")]
     pub sound_surface: String,
+    #[serde(default = "theme_palette")]
+    pub sound_palette: String,
+    #[serde(default = "default_glow_color")]
+    pub sound_color: [f32; 3],
+    #[serde(default)]
+    pub sound_spill: bool,
+    #[serde(default = "default_one")]
+    pub sound_particles: f32,
+    #[serde(default = "default_one")]
+    pub sound_travel: f32,
+    #[serde(default)]
+    pub sound_deform: f32,
+    #[serde(default = "default_one")]
+    pub sound_bounce: f32,
     #[serde(default)]
     pub sound_icon_motion: bool,
     #[serde(default = "default_one")]
@@ -309,6 +323,10 @@ pub struct VelorConfig {
     pub click_ripple_enabled: bool,
     #[serde(default)]
     pub live_wallpaper_mode: LiveWallpaperMode,
+    #[serde(default)]
+    pub waves_custom: bool,
+    #[serde(default = "default_glow_color")]
+    pub waves_color: [f32; 3],
     #[serde(default = "default_true")]
     pub live_wallpaper_audio: bool,
     #[serde(default = "default_one")]
@@ -372,6 +390,9 @@ fn default_glow_intensity() -> f32 {
     0.95
 }
 
+fn theme_palette() -> String {
+    "theme".into()
+}
 fn default_surface() -> String {
     "aurora".into()
 }
@@ -384,6 +405,10 @@ fn default_glass_tint() -> [f32; 3] {
 }
 
 impl Default for VelorConfig {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Keep all persisted field defaults in one struct literal"
+    )]
     fn default() -> Self {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
@@ -428,6 +453,13 @@ impl Default for VelorConfig {
             spectrum_style: SpectrumStyle::default(),
             spectrum_strength: default_one(),
             sound_surface: default_surface(),
+            sound_palette: theme_palette(),
+            sound_color: default_glow_color(),
+            sound_spill: false,
+            sound_particles: 1.,
+            sound_travel: 1.,
+            sound_deform: 0.,
+            sound_bounce: 1.,
             sound_icon_motion: false,
             sound_tempo: 1.,
             finish: Finish::Theme,
@@ -439,6 +471,8 @@ impl Default for VelorConfig {
             click_fx_style: ClickFxStyle::Ripple,
             click_ripple_enabled: true,
             live_wallpaper_mode: LiveWallpaperMode::Off,
+            waves_custom: false,
+            waves_color: default_glow_color(),
             live_wallpaper_audio: true,
             live_wallpaper_speed: default_one(),
             dock_opacity: default_one(),
@@ -463,22 +497,4 @@ impl Default for VelorConfig {
 }
 
 #[cfg(test)]
-mod spectrum_config_tests {
-    use super::*;
-
-    #[test]
-    fn upgrade_keeps_old_dock_settings_and_roundtrips_new_styles() {
-        let mut table: toml::Table =
-            toml::from_str(&toml::to_string(&VelorConfig::default()).unwrap()).unwrap();
-        table.remove("spectrum_style");
-        table.remove("spectrum_strength");
-        let mut cfg: VelorConfig = toml::from_str(&toml::to_string(&table).unwrap()).unwrap();
-        assert_eq!(cfg.spectrum_style, SpectrumStyle::Crystal);
-        assert_eq!(cfg.spectrum_strength, 1.0);
-        cfg.spectrum_style = SpectrumStyle::Wings;
-        cfg.spectrum_strength = 0.65;
-        let saved = toml::to_string(&cfg).unwrap();
-        let loaded: VelorConfig = toml::from_str(&saved).unwrap();
-        assert_eq!(cfg, loaded);
-    }
-}
+mod tests;
