@@ -480,6 +480,33 @@
     controls.append(go,reset);f.append(controls);return f;
   }
 
+  // Native icons arrive after the first paint. Keep their pin order even when
+  // Windows can't extract one of the icons, and leave the cards themselves intact.
+  function fillStyleDock(dock) {
+    const pins = (cfg.pinned_apps || []).slice(0, 4);
+    const items = document.createDocumentFragment();
+    if (!pins.length) {
+      dock.innerHTML = ["appearance", "wallpapers", "animations", "dock"].map(k => window.Prism.icon(k)).join("");
+      return;
+    }
+    pins.forEach((path, index) => {
+      const item = document.createElement("span");
+      const name = String(path).split(/[\\/]/).pop();
+      const fallback = () => { item.textContent = Array.from(name || "?")[0].toUpperCase(); };
+      const src = state.app_icons?.[index];
+      if (src) {
+        const img = new Image();
+        img.alt = "";
+        img.draggable = false;
+        img.onerror = fallback;
+        img.src = src;
+        item.append(img);
+      } else fallback();
+      items.append(item);
+    });
+    dock.replaceChildren(items);
+  }
+
   function buildAppearance() {
     const frag = document.createDocumentFragment();
     if (!showThemes && !search) {
@@ -489,10 +516,11 @@
       VIBES.forEach((v, i) => {
         const candidate = () => ({...cfg, active_theme:v.theme, live_wallpaper_mode:v.live,
           animation_preset:v.anim, indicator_style:v.ind, glow_effect:v.glow, glow_color_mode:v.gmode,
-          glow_intensity:v.gi, audio_reactive_dock:v.audio, click_ripple_enabled:true});
+          glow_intensity:v.gi, click_ripple_enabled:true});
         const b = document.createElement("button");
         b.className = "style-option";
-        b.setAttribute("aria-pressed", String(cfg.active_theme === v.theme && cfg.live_wallpaper_mode === v.live));
+        // A custom dock material does not change the selected scene.
+        b.setAttribute("aria-pressed", String(cfg.live_wallpaper_mode === v.live));
         const name = tr(["Жидкое стекло", "Северное сияние", "Городской дождь", "Тихий космос"], ["Liquid glass", "Northern glow", "City in rain", "Quiet cosmos"])[i];
         b.setAttribute("aria-label",name);
         b.dataset.scene=v.live;
@@ -500,7 +528,7 @@
         const miniature=document.createElement("span");
         miniature.className="sample-dock";
         miniature.setAttribute("aria-hidden","true");
-        miniature.innerHTML=["wallpapers","display","animations","appearance"].map(k=>window.Prism.icon(k)).join("");
+        fillStyleDock(miniature);
         b.querySelector(".swatch").append(miniature);
         audition(b,candidate);
         b.onclick = () => {
@@ -1462,6 +1490,7 @@
   window.VelorStage.init(() => cfg, () => rgbArr(curTheme().accent), getGlowRgb, () => state.app_icons || []);
   window.__velorIcons=list=>{
     state.app_icons=list;
+    document.querySelectorAll(".style-option .sample-dock").forEach(fillStyleDock);
     list.forEach((src,i)=>{
       if(!src)return;
       const image=new Image(); image.alt=""; image.draggable=false;

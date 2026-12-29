@@ -120,7 +120,7 @@
 .shell .style-option .style-check{z-index:4}
 .shell .page-tools .quiet:disabled{color:#e5f3ff;opacity:.68}
 .shell .style-check{right:auto;left:8px;top:8px;color:white;background:#09234391}
-.shell .content[data-tab=appearance] .stage{height:clamp(182px,calc(100vh - 448px),400px)}
+.shell .content[data-tab=appearance] .stage{height:clamp(182px,calc(89vh - 402px),400px)}
 .shell .content[data-tab=appearance] .sec-row{margin-block:11px 8px}
 .shell .theme-card{border-radius:17px;border:1px solid #def1ff30;overflow:hidden;background:#12213e82}
 .shell .theme-card .tc-scene:before{content:"";position:absolute;inset:0;background:var(--theme-art) center/cover;opacity:.42;mix-blend-mode:luminosity;pointer-events:none}
@@ -144,12 +144,20 @@
 .shell .style-option[data-scene=star_parallax]{--sample:#d6c1ff;--plate:#110e26cc}
 .shell .content[data-tab=appearance] .style-option .swatch{height:clamp(68px,11vh,110px)}
 .shell .style-option .sample-dock{position:absolute;z-index:2;bottom:9px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:4px 7px;border-radius:10px;border:1px solid #e8f9ff75;background:linear-gradient(155deg,#f1fbff35,transparent 55%,#ecfaff12),var(--plate);backdrop-filter:blur(8px) saturate(170%);box-shadow:0 4px 9px #01081a70,inset 0 1px 1px #ffffff66,inset 0 -1px 1px #ffffff27;transition:transform .27s var(--spring)}
-.shell .sample-dock svg.optic{width:17px;height:17px;filter:drop-shadow(0 1px 2px #06102b88)}
+.shell .sample-dock :is(svg.optic,span){width:18px;height:18px;filter:drop-shadow(0 1px 2px #06102b88)}
+.shell .sample-dock span{display:grid;place-items:center}
+.shell .sample-dock span:not(:has(img)){background:#112342bd;color:white;font:600 11px/1 "Segoe UI",sans-serif;border-radius:5px}
+.shell .sample-dock span img{display:block;object-fit:contain}
 .shell .style-option:hover .sample-dock{transform:translate(-50%,-3px) scale(1.09)}
 .shell .style-option .style-card-copy{padding:9px 9px 10px 12px;background:linear-gradient(115deg,var(--plate),#09172b80);border:0}
 .shell .style-card-copy small{color:var(--sample);font-weight:500}
 .shell .style-option[aria-pressed=true]{border-color:var(--sample)}
-.shell .style-option .style-check{inset:7px 7px auto auto}
+.shell .style-option .style-check{
+ inset:7px 7px auto auto;width:21px;height:21px;
+ background:var(--sample);color:#0a1c31;border:1px solid #ffffffb3;
+ box-shadow:0 1px 5px #01081499;backdrop-filter:none
+}
+.shell .style-check svg{width:14px;height:14px}
 .shell .style-option .swatch:after{background:linear-gradient(0deg,#0210243b,transparent 55%)}
 @media(max-width:940px){.shell .stage .scene-actions button{min-width:42px;padding:0 7px}.shell .scene-actions span{display:none}}
 @media(prefers-reduced-motion:reduce){.shell .style-option:hover .sample-dock,.shell .stage .scene-actions button:hover .optic{transform:translateX(-50%)}.shell .stage .scene-actions button:hover .optic{transform:none}}
@@ -171,13 +179,22 @@ html.dwm .quick-glass,html.dwm .glass-card{background:linear-gradient(160deg,#ca
 .shell .titlebar{padding-inline:24px}
 @media (prefers-reduced-transparency:reduce),(forced-colors:active){html.dwm .shell{background:#0d1c31!important}}
 
-.stage .dock-icons{gap:var(--preview-gap,10px)}
+.stage .dock-icons{gap:var(--preview-gap,10px);--divider-space:16px}
+.stage .dock-slot:last-child{margin-left:var(--divider-space)}
+.stage .dock-slot:last-child .native-app-icon{width:94%;height:94%;padding:0;border-radius:25%}
+/* Keep the separator centered in the gap while the buttons lift and scale. */
+.stage:is([data-edge=bottom],[data-edge=top]) .dock-icons::after{
+ content:"";position:absolute;pointer-events:none;width:1px;height:calc(var(--tile) * .76);
+ right:calc(var(--tile) + (var(--preview-gap) + var(--divider-space) - 1px) / 2);
+ bottom:calc(14px + var(--tile) * .12);
+ background:linear-gradient(transparent,#e7f5ff91 20% 80%,transparent)
+}
 .stage:is([data-edge=left],[data-edge=right]) .dock-wrap{top:50%;bottom:auto;left:15px;transform:translateY(-50%)}
 .stage[data-edge=right] .dock-wrap{right:15px;left:auto}
 .stage:is([data-edge=left],[data-edge=right]) .dock-capsule{width:calc(var(--tile) + 26px);height:auto;min-height:0;padding:10px 0;justify-content:center}
 .stage:is([data-edge=left],[data-edge=right]) .dock-icons{flex-direction:column;align-items:center;justify-content:center;height:auto;padding:0}
 .stage:is([data-edge=left],[data-edge=right]) .dock-slot:last-child{margin:0}
-.stage:is([data-edge=left],[data-edge=right]) :is(.dock-slot:last-child:before,.dock-reflection,.dock-audio){display:none}
+.stage:is([data-edge=left],[data-edge=right]) :is(.dock-reflection,.dock-audio){display:none}
 .stage:is([data-edge=left],[data-edge=right]) .dock-ind{left:-6px;bottom:50%;transform:translateY(50%);width:3px;height:6px}
 .stage[data-edge=right] .dock-ind{left:auto;right:-6px}
 .shell .stage[data-edge=right] .scene-actions{right:calc(var(--tile) + 55px)}
@@ -405,7 +422,7 @@ html.dwm :is(.quick-glass,.glass-card,.soundscape){background-color:#08111e52}
 .shell .stage{--edge-radius:26px}
 .shell .content[data-tab=appearance] .style-option .swatch,
 .shell .theme-card .tc-scene{border-radius:17px 17px 0 0;overflow:hidden;backdrop-filter:none;clip-path:inset(0 round 17px 17px 0 0)}
-.shell .style-option .swatch img{border-radius:inherit}
+.shell .style-option .swatch > img{border-radius:inherit}
 .shell .style-option .style-card-copy,.shell .theme-card .tc-foot{border-radius:0 0 17px 17px}
 .shell .glass-edge{
  display:block;position:absolute;inset:0;z-index:5;pointer-events:none;border-radius:inherit;
@@ -419,6 +436,9 @@ html.dwm :is(.quick-glass,.glass-card,.soundscape){background-color:#08111e52}
  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
 .shell :is(.style-option,.theme-card):is(:hover,:focus-visible,[aria-pressed=true])>.glass-edge{
  box-shadow:inset 0 0 0 1.5px var(--sample,#bcf0ff),inset 0 0 10px #baeaff48}
+.shell .style-option[aria-pressed=true]>.glass-edge{
+ box-shadow:inset 0 0 0 2px var(--sample),inset 0 0 12px var(--plate)
+}
 .shell :is(.style-option,.theme-card):focus-visible{outline:2px solid white;outline-offset:-4px}
 @media(forced-colors:active),(prefers-reduced-transparency:reduce){.shell .glass-edge{display:none}}
 
