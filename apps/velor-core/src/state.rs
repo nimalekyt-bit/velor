@@ -199,42 +199,6 @@ impl VelorAppState {
         }
     }
 
-    pub fn update_fullscreen(
-        &mut self,
-        smoke_test: bool,
-        rules: &game_guard::ProcessRules,
-        now: std::time::Instant,
-    ) -> bool {
-        let enabled = self.config.game_guard.enabled && !smoke_test && !self.session_locked;
-        let previous = self.fullscreen_monitor;
-        let signal = enabled.then(|| game_guard::detect_fullscreen_signal(rules));
-        self.fullscreen_monitor = signal.as_ref().and_then(|s| s.monitor);
-        self.switch_game_excluded = signal.is_some_and(|s| s.active && s.exclusive);
-        if enabled {
-            self.monitor_guard.poll(
-                &self.monitors,
-                rules,
-                now,
-                self.display_changed || previous != self.fullscreen_monitor,
-            );
-        } else {
-            self.monitor_guard.clear();
-        }
-        let primary_paused = self
-            .monitors
-            .iter()
-            .find(|m| m.is_primary)
-            .or_else(|| self.monitors.first())
-            .is_some_and(|m| self.fullscreen_on(m.id));
-        let changed = primary_paused != self.game_guard_paused;
-        self.game_guard_paused = primary_paused;
-        changed
-    }
-
-    pub fn fullscreen_on(&self, monitor: core_types::MonitorId) -> bool {
-        self.fullscreen_monitor == Some(monitor) || self.monitor_guard.is_paused(monitor)
-    }
-
     pub fn refresh_apps(&mut self) -> bool {
         if self.dragging_index.is_some() {
             return false;
@@ -480,3 +444,5 @@ fn primary_filter_bounds(
         .or_else(|| monitors.first())
         .map(|m| m.bounds)
 }
+
+mod fullscreen;

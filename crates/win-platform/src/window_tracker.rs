@@ -1,5 +1,6 @@
 use core_types::{AppItem, PhysicalRect, WindowId};
 mod apps_folder;
+pub mod presentation;
 mod snapshot;
 pub use apps_folder::packaged_apps;
 pub use snapshot::{TrackedWindow, WindowSnapshot, activate_if_current, snapshot_windows};
@@ -231,39 +232,37 @@ pub fn cursor_screen_pos() -> Option<(i32, i32)> {
 pub fn is_foreground_overlapping_rect(
     rect_px: (i32, i32, i32, i32),
     ignore_hwnds: &[isize],
-) -> bool {
-    // SAFETY: Inspecting foreground HWND class and bounds using safe Win32 getters.
+) -> Option<bool> {
+    // No foreground or a transient overlay must preserve the prior hide state.
+    // SAFETY: queries use the current foreground HWND and a local RECT.
     unsafe {
         let fg = GetForegroundWindow();
-        if fg.0.is_null() || ignore_hwnds.contains(&(fg.0 as isize)) {
-            return false;
+        if ignore_hwnds.contains(&(fg.0 as isize)) {
+            return Some(false);
         }
-        if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
-            return false;
+        let probe = presentation::WindowProbe::read(fg)?;
+        if matches!(probe.flags.class.as_str(), "Progman" | "WorkerW") {
+            return Some(false);
         }
-        let mut cls_buf = [0_u16; 64];
-        let cls_len = GetClassNameW(fg, &mut cls_buf) as usize;
-        let cls = String::from_utf16_lossy(&cls_buf[..cls_len]);
-        if matches!(
-            cls.as_str(),
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-        ) {
-            return false;
+        if probe.transient() {
+            return None;
         }
         let mut wr = RECT::default();
-        let ok = DwmGetWindowAttribute(
+        let frame = if DwmGetWindowAttribute(
             fg,
             DWMWA_EXTENDED_FRAME_BOUNDS,
             (&raw mut wr).cast(),
-            std::mem::size_of::<RECT>() as u32,
+            size_of::<RECT>() as u32,
         )
         .is_ok()
-            || GetWindowRect(fg, &mut wr).is_ok();
-        if !ok {
-            return false;
-        }
+        {
+            (wr.left, wr.top, wr.right, wr.bottom)
+        } else {
+            let r = probe.window;
+            (r.left, r.top, r.right, r.bottom)
+        };
         let (rl, rt, rr, rb) = rect_px;
-        wr.left < rr && wr.right > rl && wr.top < rb && wr.bottom > rt
+        Some(frame.0 < rr && frame.2 > rl && frame.1 < rb && frame.3 > rt)
     }
 }
 
@@ -414,22 +413,7 @@ pub fn covered_by_app(rect: PhysicalRect) -> bool {
             if !intersects(&r) {
                 return BOOL(1);
             }
-            let mut cls = [0u16; 96];
-            let len = GetClassNameW(hwnd, &mut cls) as usize;
-            if matches!(
-                String::from_utf16_lossy(&cls[..len]).as_ref(),
-                "Progman"
-                    | "WorkerW"
-                    | "Shell_TrayWnd"
-                    | "Shell_SecondaryTrayWnd"
-                    | "Windows.UI.Core.CoreWindow.DesktopWindowXamlSource"
-                    | "tooltips_class32"
-            ) {
-                return BOOL(1);
-            }
-            let mut cloaked = 0u32;
-            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
-            if cloaked != 0 {
+            if presentation::WindowProbe::read(hwnd).is_none_or(|p| p.transient()) {
                 return BOOL(1);
             }
             let _ = DwmGetWindowAttribute(

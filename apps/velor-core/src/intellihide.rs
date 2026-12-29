@@ -7,14 +7,14 @@ use crate::frame_render::main_dock_island;
 use crate::state::VelorAppState;
 
 pub struct IntelliHideController {
-    last_reveal: Instant,
+    overlap_since: Option<Instant>,
     pub is_auto_hidden: bool,
 }
 
 impl IntelliHideController {
     pub fn new() -> Self {
         Self {
-            last_reveal: Instant::now(),
+            overlap_since: None,
             is_auto_hidden: false,
         }
     }
@@ -34,7 +34,7 @@ impl IntelliHideController {
             || overlay_open
             || guard.game_guard_paused;
         if should_suppress {
-            self.last_reveal = now;
+            self.overlap_since = None;
             let changed = self.is_auto_hidden;
             self.is_auto_hidden = false;
             return changed;
@@ -63,20 +63,54 @@ impl IntelliHideController {
         let hovered_dock =
             (guard.cursor_local_dip.is_some() || guard.preview_open) && !self.is_auto_hidden;
         if in_edge_band || hovered_dock {
-            self.last_reveal = now;
+            self.overlap_since = None;
             let changed = self.is_auto_hidden;
             self.is_auto_hidden = false;
             return changed;
         }
 
-        let overlapping = is_foreground_overlapping_rect(dock_px, velor_hwnds);
+        self.observe_overlap(now, is_foreground_overlapping_rect(dock_px, velor_hwnds))
+    }
+
+    fn observe_overlap(&mut self, now: Instant, overlap: Option<bool>) -> bool {
         let prev = self.is_auto_hidden;
-        if !overlapping {
-            self.last_reveal = now;
-            self.is_auto_hidden = false;
-        } else if now.duration_since(self.last_reveal).as_millis() >= 280 {
-            self.is_auto_hidden = true;
+        match overlap {
+            None => self.overlap_since = None,
+            Some(false) => {
+                self.overlap_since = None;
+                self.is_auto_hidden = false;
+            }
+            Some(true) => {
+                let since = *self.overlap_since.get_or_insert(now);
+                if now.saturating_duration_since(since).as_millis() >= 280 {
+                    self.is_auto_hidden = true;
+                }
+            }
         }
         prev != self.is_auto_hidden
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    #[test]
+    fn transient_overlays_neither_hide_nor_reveal_and_do_not_count_as_dwell() {
+        let mut hide = IntelliHideController::new();
+        let t = Instant::now();
+        for (ms, sample) in [
+            (0, Some(false)),
+            (5000, None),
+            (6000, Some(true)),
+            (6130, None),
+            (6300, Some(true)),
+        ] {
+            assert!(!hide.observe_overlap(t + Duration::from_millis(ms), sample));
+        }
+        assert!(hide.observe_overlap(t + Duration::from_millis(6580), Some(true)));
+        assert!(!hide.observe_overlap(t + Duration::from_secs(8), None));
+        assert!(hide.is_auto_hidden);
+        assert!(hide.observe_overlap(t + Duration::from_secs(9), Some(false)));
     }
 }
