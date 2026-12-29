@@ -11,6 +11,11 @@ win-platform.workspace = true
 [dependencies.windows]
 workspace = true
 features = [
+    "ApplicationModel",
+    "Foundation_Collections",
+    "UI_Notifications_Management",
+    "UI_Shell",
+    "Win32_Storage_Packaging_Appx",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
     "Win32_NetworkManagement_WiFi",

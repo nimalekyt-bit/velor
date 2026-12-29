@@ -24,10 +24,12 @@ use windows::core::Interface;
 
 use crate::d2d_helpers::{create_cached_text_format, d2d_color, detect_ui_font, push_rounded_clip};
 
+mod bell;
 mod commands;
 pub use commands::{OverlayDrawCmd, OverlayTextAlign};
 
 pub struct D2DOverlayRenderer {
+    bell: windows::Win32::Graphics::Direct2D::ID2D1PathGeometry,
     factory: ID2D1Factory1,
     _d2d_device: ID2D1Device,
     ctx: ID2D1DeviceContext,
@@ -62,7 +64,9 @@ impl D2DOverlayRenderer {
                 ..Default::default()
             };
             let round_stroke = ID2D1Factory::CreateStrokeStyle(&factory, &stroke_props, None).ok();
+            let bell = bell::create(&factory).map_err(|e| e.to_string())?;
             Ok(Self {
+                bell,
                 factory,
                 _d2d_device: d2d_device,
                 ctx,
@@ -123,6 +127,19 @@ impl D2DOverlayRenderer {
     }
 
     unsafe fn execute_cmd(&self, cmd: &OverlayDrawCmd) {
+        if let OverlayDrawCmd::Bell {
+            cx,
+            cy,
+            scale,
+            color,
+        } = cmd
+        {
+            bell::draw(self, *cx, *cy, *scale, *color);
+            return;
+        }
+        unsafe { self.execute_basic_cmd(cmd) };
+    }
+    unsafe fn execute_basic_cmd(&self, cmd: &OverlayDrawCmd) {
         match cmd {
             OverlayDrawCmd::PushClipRounded { .. } | OverlayDrawCmd::PopClip => {}
             OverlayDrawCmd::RoundedPill {
@@ -167,6 +184,7 @@ impl D2DOverlayRenderer {
             OverlayDrawCmd::RadialGlow { cx, cy, r, color } => unsafe {
                 crate::d2d_gradients::draw_radial_glow(&self.ctx, *cx, *cy, *r, *color);
             },
+            OverlayDrawCmd::Bell { .. } => {}
             OverlayDrawCmd::StrokeCircle {
                 cx,
                 cy,

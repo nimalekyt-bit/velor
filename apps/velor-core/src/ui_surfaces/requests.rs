@@ -1,5 +1,8 @@
 use super::*;
 pub(super) fn dismiss_transient_popups(surfaces: &mut UiSurfaces) {
+    if let Some(panel) = &mut surfaces.notifications {
+        panel.request_close();
+    }
     if let Some(ref mut p) = surfaces.control_center {
         p.request_close();
     }
@@ -82,6 +85,17 @@ pub(super) fn handle_open_requests(
         dismiss_all_popups(surfaces);
         if !was {
             surfaces.calendar = CalendarPopover::open(&target_mon, guard, rctx).ok();
+        }
+    }
+    if std::mem::take(&mut guard.toggle_notifications_requested) {
+        let was = surfaces
+            .notifications
+            .as_ref()
+            .is_some_and(|p| !p.is_closing());
+        dismiss_all_popups(surfaces);
+        if !was {
+            surfaces.notifications =
+                crate::notification_panel::NotificationPanel::open(&target_mon, guard, rctx).ok();
         }
     }
     if let Some(anchor_raw) = guard.toggle_tray_requested.take() {

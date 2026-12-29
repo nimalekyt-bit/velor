@@ -2,9 +2,12 @@ use super::*;
 use render_engine::OverlayTextAlign;
 
 pub(super) fn place(zones: &mut Vec<(TopZone, f32, f32)>) {
+    if let Some(&(_, left, _)) = zones.iter().find(|z| z.0 == TopZone::Tray) {
+        zones.push((TopZone::Notifications, left - 28., left - 2.));
+    }
     let right = zones
         .iter()
-        .find(|z| z.0 == TopZone::Tray)
+        .find(|z| z.0 == TopZone::Notifications)
         .map_or(0., |z| z.1)
         - 8.;
     let mut left = zones

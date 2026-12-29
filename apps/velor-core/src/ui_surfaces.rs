@@ -37,6 +37,7 @@ use crate::tray_popover::TrayPopover;
 use crate::autostart::WorkAreaSignature;
 
 pub struct UiSurfaces {
+    pub notifications: Option<crate::notification_panel::NotificationPanel>,
     pub snap: crate::snap_overlay::SnapOverlay,
     pub top_bar: Option<TopBarController>,
     privacy_watch: Option<win_platform::privacy::PrivacyWatch>,
@@ -79,10 +80,12 @@ impl UiSurfaces {
             || self.onboarding.is_some()
             || self.tray_popover.is_some()
             || self.stack_popover.is_some()
+            || self.notifications.is_some()
     }
 
     pub fn drop_all_gpu_surfaces(&mut self) {
         self.snap.clear();
+        self.notifications = None;
         self.live_bg.clear();
         self.top_bar = None;
         self.multi_mon.clear_bars();
@@ -100,6 +103,7 @@ impl UiSurfaces {
 
     pub fn new(smoke_test: bool) -> Self {
         Self {
+            notifications: None,
             snap: Default::default(),
             top_bar: None,
             privacy_watch: None,
@@ -254,6 +258,7 @@ fn dispatch_top_bar_action(
         TopBarAction::ToggleControlCenter => guard.toggle_control_center_requested = true,
         TopBarAction::ToggleSpotlight => guard.toggle_spotlight_requested = true,
         TopBarAction::ToggleCalendar => guard.toggle_calendar_requested = true,
+        TopBarAction::ToggleNotifications => guard.toggle_notifications_requested = true,
         TopBarAction::ToggleTray(anchor_x) => guard.toggle_tray_requested = Some(anchor_x),
         TopBarAction::DismissPopups => dismiss_all_popups(surfaces),
     }
@@ -325,6 +330,11 @@ fn step_open_popups(
         && pop.update_and_render(dt, time_sec, i18n, guard, theme, rctx)
     {
         surfaces.stack_popover = None;
+    }
+    if let Some(panel) = &mut surfaces.notifications
+        && panel.tick(dt, i18n, guard, theme, rctx)
+    {
+        surfaces.notifications = None;
     }
     let any = surfaces.has_open_overlay();
     (any, exit_req)

@@ -256,7 +256,12 @@ pub fn push_top_bar_zone(
         TopZone::ControlCenter => push_cc_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::Search => push_search_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::Tray => push_tray_zone(x, w, h, s, fg, tray_count, cmds),
-        TopZone::System | TopZone::File | TopZone::View | TopZone::Windows | TopZone::Desktops => {}
+        TopZone::System
+        | TopZone::File
+        | TopZone::View
+        | TopZone::Windows
+        | TopZone::Desktops
+        | TopZone::Notifications => {}
     }
 }
 
@@ -490,6 +495,7 @@ pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
             OverlayDrawCmd::Circle { cx, cy, .. }
             | OverlayDrawCmd::RadialGlow { cx, cy, .. }
             | OverlayDrawCmd::StrokeCircle { cx, cy, .. }
+            | OverlayDrawCmd::Bell { cx, cy, .. }
             | OverlayDrawCmd::Arc { cx, cy, .. } => {
                 *cx += dx;
                 *cy += dy;

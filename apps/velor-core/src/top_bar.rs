@@ -46,6 +46,7 @@ pub enum TopZone {
     Battery,
     Clock,
     Desktops,
+    Notifications,
 }
 
 pub enum TopBarAction {
@@ -54,6 +55,7 @@ pub enum TopBarAction {
     ToggleControlCenter,
     ToggleSpotlight,
     ToggleCalendar,
+    ToggleNotifications,
     ToggleTray(i32),
     DismissPopups,
 }

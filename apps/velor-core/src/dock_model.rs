@@ -18,9 +18,6 @@ pub fn merge_pinned_and_running_stable(
 ) -> (Vec<AppItem>, usize) {
     let mut by_key: HashMap<String, AppItem> = HashMap::with_capacity(running.len());
     for item in running {
-        let mut item = item;
-        item.badge_count = tray_widgets::notifications::compute_app_badge_count(&item.title, false)
-            .max(item.badge_count);
         by_key.insert(item.exe_path.to_lowercase(), item);
     }
 

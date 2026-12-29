@@ -2,6 +2,15 @@ use super::*;
 use render_engine::glass::{Contrast, ContrastMap, Ink, Pill, Sample};
 use std::time::Duration;
 
+fn notification_icon(rect: [f32; 4], s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
+    cmds.push(OverlayDrawCmd::Bell {
+        cx: rect[0] + rect[2] * 0.5,
+        cy: rect[1] + 13. * s,
+        scale: s,
+        color: fg,
+    });
+}
+
 // The left menus and each status item can sit over unrelated colors.
 // Temporal hysteresis belongs to the label, not the current screen position.
 #[derive(Default)]
@@ -103,6 +112,8 @@ impl TopBarController {
                 }
             } else if zone == TopZone::Desktops {
                 desktops::draw(self.desktops, rect, s, ink.fg, &mut cmds);
+            } else if zone == TopZone::Notifications {
+                notification_icon(rect, s, ink.fg, &mut cmds);
             } else {
                 let first = cmds.len();
                 push_top_bar_zone(

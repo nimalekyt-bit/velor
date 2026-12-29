@@ -333,3 +333,22 @@ settings-stack-custom = Пользовательские папки
 settings-stack-paths = Абсолютные пути, по одному на строку
 
 stack-title = Файлы
+
+notifications-title = Уведомления Windows
+notifications-loading = Проверка доступа к уведомлениям…
+notifications-allowed = История Windows · обновляется по событиям
+notifications-denied = Доступ запрещён. Разрешите чтение уведомлений в Windows.
+notifications-request = Windows ещё не предоставила доступ к истории.
+notifications-no-identity = У Velor нет package identity. История недоступна в этой сборке. Откройте центр уведомлений Windows или параметры.
+notifications-unavailable = Windows не предоставила доступ к истории. Проверьте разрешения и поддержку API.
+notifications-action-failed = Windows отклонила действие. Используйте системные параметры.
+notifications-on = Вкл.
+notifications-off = Выкл.
+notifications-managed = Статус недоступен
+notifications-dnd = Не беспокоить · Windows
+notifications-focus = Фокусировка · Windows
+notifications-history = История
+notifications-empty = В истории Windows нет уведомлений.
+notifications-settings = Параметры Windows
+notifications-grant = Разрешить доступ
+notifications-refresh = Обновить

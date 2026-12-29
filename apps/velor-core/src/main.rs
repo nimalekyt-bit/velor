@@ -48,6 +48,7 @@ mod preview_popup;
 mod tokens {
     include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 }
+mod notification_panel;
 mod runtime;
 mod settings_animations;
 mod settings_controls;

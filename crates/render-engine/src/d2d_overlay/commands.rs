@@ -73,6 +73,12 @@ pub enum OverlayDrawCmd {
         width: f32,
         color: [f32; 4],
     },
+    Bell {
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        color: [f32; 4],
+    },
     PushClipRounded {
         x: f32,
         y: f32,

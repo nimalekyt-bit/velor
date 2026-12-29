@@ -33,6 +33,13 @@ pub fn check_and_dismiss_popups(surfaces: &mut UiSurfaces) {
         })
         .or_else(|| {
             surfaces
+                .notifications
+                .as_ref()
+                .filter(|p| !p.is_closing())
+                .map(|p| p.dismiss_rect())
+        })
+        .or_else(|| {
+            surfaces
                 .spotlight
                 .as_ref()
                 .filter(|p| !p.is_closing())
@@ -46,6 +53,9 @@ pub fn check_and_dismiss_popups(surfaces: &mut UiSurfaces) {
                 .map(|p| p.dismiss_rect())
         });
     if surfaces.popup_dismiss.check_should_dismiss(active_pop) {
+        if let Some(panel) = &mut surfaces.notifications {
+            panel.request_close();
+        }
         if let Some(ref mut p) = surfaces.control_center {
             p.request_close();
         }

@@ -332,3 +332,22 @@ settings-stack-custom = Custom folders
 settings-stack-paths = Absolute paths, one per line
 
 stack-title = Files
+
+notifications-title = Windows notifications
+notifications-loading = Checking notification access…
+notifications-allowed = Windows history · event-driven updates
+notifications-denied = Access denied. Allow notification access in Windows.
+notifications-request = Windows has not granted history access yet.
+notifications-no-identity = Velor has no package identity. History is unavailable in this build. Open Windows notification center or Settings.
+notifications-unavailable = Windows did not provide history access. Check permissions and API support.
+notifications-action-failed = Windows rejected this action. Use system Settings.
+notifications-on = On
+notifications-off = Off
+notifications-managed = Status unavailable
+notifications-dnd = Do not disturb · Windows
+notifications-focus = Focus · Windows
+notifications-history = History
+notifications-empty = Windows notification history is empty.
+notifications-settings = Windows Settings
+notifications-grant = Grant access
+notifications-refresh = Refresh
