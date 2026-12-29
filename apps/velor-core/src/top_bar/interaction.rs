@@ -144,6 +144,7 @@ impl TopBarController {
             }
             TopZone::Clock => actions.push(TopBarAction::ToggleCalendar),
             TopZone::Notifications => actions.push(TopBarAction::ToggleNotifications),
+            TopZone::Widget => actions.push(TopBarAction::OpenSettings),
             TopZone::Desktops => {
                 win_platform::virtual_desktop::show_task_view();
             }

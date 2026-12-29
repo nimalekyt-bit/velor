@@ -114,6 +114,8 @@ impl TopBarController {
                 desktops::draw(self.desktops, rect, s, ink.fg, &mut cmds);
             } else if zone == TopZone::Notifications {
                 notification_icon(rect, s, ink.fg, &mut cmds);
+            } else if zone == TopZone::Widget {
+                self.widgets.draw(rect, s, ink.fg, &mut cmds);
             } else {
                 let first = cmds.len();
                 push_top_bar_zone(

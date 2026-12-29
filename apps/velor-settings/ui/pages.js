@@ -1,5 +1,6 @@
 import { $, cfg, fromHex, I, state, t, toHex, tr, view } from "./model.js";
 import { buildStacks } from "./stacks.js";
+import { buildWidgets } from "./widgets.js";
 import { card, makeSliderRow, makeToggleRow, sec, segCol } from "./controls.js";
 
 export const shortcutTitle = () => tr("Поиск Spotlight", "Spotlight search");
@@ -79,6 +80,7 @@ export function systemPages({ scheduleSave, renderPage, send, buildSoundscape })
     c1.append(panel);
     frag.appendChild(c1);
     frag.append(buildStacks(scheduleSave, () => renderPage(true)));
+    frag.append(buildWidgets(scheduleSave));
 
     const wheel = card();
     const volume = [t("settings-wheel-volume"), "volume"];

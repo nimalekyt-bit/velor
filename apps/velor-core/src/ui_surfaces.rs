@@ -259,6 +259,7 @@ fn dispatch_top_bar_action(
         TopBarAction::ToggleSpotlight => guard.toggle_spotlight_requested = true,
         TopBarAction::ToggleCalendar => guard.toggle_calendar_requested = true,
         TopBarAction::ToggleNotifications => guard.toggle_notifications_requested = true,
+        TopBarAction::OpenSettings => guard.open_settings_requested = true,
         TopBarAction::ToggleTray(anchor_x) => guard.toggle_tray_requested = Some(anchor_x),
         TopBarAction::DismissPopups => dismiss_all_popups(surfaces),
     }

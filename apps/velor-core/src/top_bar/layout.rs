@@ -12,6 +12,7 @@ fn slot(width: f32, height: f32, scale: f32, zones: &[(TopZone, f32, f32)], hud:
             | TopZone::View
             | TopZone::Windows
             | TopZone::Desktops => left = left.max(r),
+            TopZone::Widget => left = left.max(r),
             TopZone::Tray if hud => right = right.min(l - 174.),
             _ => right = right.min(l),
         }

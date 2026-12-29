@@ -28,6 +28,7 @@ mod layout;
 mod privacy;
 mod signals;
 mod wheel;
+mod widgets;
 
 const BAR_HEIGHT_DIP: f32 = 26.0;
 
@@ -47,6 +48,7 @@ pub enum TopZone {
     Clock,
     Desktops,
     Notifications,
+    Widget,
 }
 
 pub enum TopBarAction {
@@ -56,11 +58,13 @@ pub enum TopBarAction {
     ToggleSpotlight,
     ToggleCalendar,
     ToggleNotifications,
+    OpenSettings,
     ToggleTray(i32),
     DismissPopups,
 }
 
 pub struct TopBarController {
+    widgets: widgets::Widgets,
     desktops: win_platform::virtual_desktop::Status,
     island: Island,
     feed: signals::Feed,
@@ -137,6 +141,7 @@ impl TopBarController {
             host.show();
         }
         let mut bar = Self {
+            widgets: widgets::Widgets::default(),
             desktops: win_platform::virtual_desktop::snapshot(),
             island: Island::default(),
             privacy: guard.privacy,
@@ -213,6 +218,7 @@ impl TopBarController {
             self.tray_count,
         );
         desktops::place(&mut self.zones);
+        self.widgets.place(&mut self.zones);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -248,6 +254,10 @@ impl TopBarController {
         }
 
         self.sync_style(i18n, guard, rctx);
+        if self.widgets.sync(&guard.config.widgets.note) {
+            self.compute_zones();
+            self.needs_redraw = true;
+        }
         let desktops = win_platform::virtual_desktop::snapshot();
         if self.desktops != desktops {
             self.desktops = desktops;

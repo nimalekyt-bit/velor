@@ -261,7 +261,8 @@ pub fn push_top_bar_zone(
         | TopZone::View
         | TopZone::Windows
         | TopZone::Desktops
-        | TopZone::Notifications => {}
+        | TopZone::Notifications
+        | TopZone::Widget => {}
     }
 }
 

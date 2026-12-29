@@ -352,3 +352,8 @@ notifications-empty = В истории Windows нет уведомлений.
 notifications-settings = Параметры Windows
 notifications-grant = Разрешить доступ
 notifications-refresh = Обновить
+
+widget-heading = Мини-виджеты · plugins-api
+widget-note = Заметка в верхней панели
+widget-note-detail = Статический текст. Нет таймеров или фоновых опросов. На узкой панели скрывается, чтобы сохранить место для проигрывателя.
+widget-note-placeholder = Что важно сегодня?

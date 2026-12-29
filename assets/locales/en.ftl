@@ -351,3 +351,8 @@ notifications-empty = Windows notification history is empty.
 notifications-settings = Windows Settings
 notifications-grant = Grant access
 notifications-refresh = Refresh
+
+widget-heading = Mini widgets · plugins-api
+widget-note = Top bar note
+widget-note-detail = Static text. No timers or background polling. Hidden on narrow bars to preserve player space.
+widget-note-placeholder = What matters today?

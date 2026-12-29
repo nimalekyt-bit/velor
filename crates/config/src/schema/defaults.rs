@@ -7,6 +7,7 @@ impl Default for VelorConfig {
     )]
     fn default() -> Self {
         Self {
+            widgets: WidgetSettings::default(),
             stacks: StackSettings::default(),
             schema_version: CURRENT_SCHEMA_VERSION,
             locale: "auto".to_owned(),
