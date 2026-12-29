@@ -22,7 +22,17 @@ pub fn resolve_shortcut_target(path: &Path) -> Option<String> {
     let wide_lnk: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: Loading a .lnk file via COM IShellLinkW + IPersistFile on current thread.
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                // SAFETY: only balance successful initialization on this thread.
+                unsafe { windows::Win32::System::Com::CoUninitialize() }
+            }
+        }
+        let _apartment = CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .is_ok()
+            .then_some(())
+            .map(|_| Apartment);
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let persist: IPersistFile = link.cast().ok()?;
         persist.Load(PCWSTR(wide_lnk.as_ptr()), STGM_READ).ok()?;

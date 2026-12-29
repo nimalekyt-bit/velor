@@ -3079,6 +3079,7 @@ dependencies = [
  "config",
  "core-types",
  "diagnostics",
+ "directories",
  "game-guard",
  "i18n",
  "ipc",

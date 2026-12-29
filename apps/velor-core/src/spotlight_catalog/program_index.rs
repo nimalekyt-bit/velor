@@ -121,10 +121,28 @@ fn start_menu_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-fn scan(mut folders: Vec<PathBuf>, packaged: Vec<(String, String)>) -> Vec<Program> {
+fn scan(folders: Vec<PathBuf>, packaged: Vec<(String, String)>) -> Vec<Program> {
+    let desktops = directories::UserDirs::new()
+        .and_then(|d| d.desktop_dir().map(Path::to_owned))
+        .into_iter()
+        .chain(std::env::var_os("PUBLIC").map(|base| PathBuf::from(base).join("Desktop")))
+        .collect();
+    collect_programs(folders, desktops, packaged)
+}
+
+fn collect_programs(
+    folders: Vec<PathBuf>,
+    desktops: Vec<PathBuf>,
+    packaged: Vec<(String, String)>,
+) -> Vec<Program> {
+    let mut folders: Vec<_> = folders
+        .into_iter()
+        .map(|p| (p, true))
+        .chain(desktops.into_iter().map(|p| (p, false)))
+        .collect();
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
-    while let Some(folder) = folders.pop() {
+    while let Some((folder, recursive)) = folders.pop() {
         let Ok(items) = std::fs::read_dir(folder) else {
             continue;
         };
@@ -137,7 +155,9 @@ fn scan(mut folders: Vec<PathBuf>, packaged: Vec<(String, String)>) -> Vec<Progr
             }
             let path = item.path();
             if meta.is_dir() {
-                folders.push(path);
+                if recursive {
+                    folders.push((path, true));
+                }
                 continue;
             }
             if !path
@@ -198,8 +218,11 @@ mod tests {
         }
         std::fs::write(deep.join("App0.LNK"), []).unwrap();
         std::fs::write(deep.join("uninstall.lnk"), []).unwrap();
-        let entries = scan(
+        let desktop = collect_programs(vec![], vec![dir.clone()], vec![]);
+        assert_eq!(desktop.len(), 175);
+        let entries = collect_programs(
             vec![dir.clone(), dir.clone()],
+            vec![],
             vec![("Store".into(), "shell:AppsFolder\\Foo!App".into())],
         );
         std::fs::remove_dir_all(dir).unwrap();
@@ -214,6 +237,26 @@ mod tests {
             start_menu_dirs(),
             win_platform::window_tracker::packaged_apps(),
         );
+        if let Ok(title) = std::env::var("VELOR_VERIFY_SHORTCUT") {
+            let link = entries
+                .iter()
+                .find(|e| e.title == title)
+                .expect("missing desktop shortcut");
+            let image = win_platform::icons::win32_extract::extract_jumbo_icon(&link.path, 128)
+                .expect("shell icon");
+            assert!(
+                image
+                    .pixels_rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] > 0)
+            );
+            println!(
+                "Desktop shortcut and shell icon verified: {}x{}",
+                image.width, image.height
+            );
+        }
         println!(
             "{} launch targets, {} packaged",
             entries.len(),

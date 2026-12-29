@@ -9,6 +9,7 @@ name = "velor"
 path = "src/main.rs"
 
 [dependencies]
+directories.workspace = true
 core-types.workspace = true
 config.workspace = true
 diagnostics.workspace = true

@@ -102,6 +102,17 @@ fn borrowed_icon(hwnd: HWND, size: u32) -> Option<ExtractedIconRgba> {
     }
 }
 
+fn has_detail(icon: &ExtractedIconRgba) -> bool {
+    icon.pixels_rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|rgba| rgba[3] > 48)
+        .take(2304)
+        .count()
+        == 2304
+}
+
 fn settings_path(name: &str, title: &str) -> bool {
     name.eq_ignore_ascii_case("SystemSettings.exe")
         || (name.eq_ignore_ascii_case("ApplicationFrameHost.exe")
@@ -130,10 +141,32 @@ pub(super) fn icon(
     {
         return Some(icon);
     }
+    if super::lnk_resolver::is_shortcut_file(Path::new(path)) {
+        // Respect custom shortcut resources. If the shell only offers a
+        // small thumbnail, try the executable without changing the launch path.
+        let image = shell(path);
+        if image.as_ref().is_some_and(has_detail) {
+            return image;
+        }
+        return super::lnk_resolver::resolve_shortcut_target(Path::new(path))
+            .filter(|s| s.to_ascii_lowercase().ends_with(".exe") && !s.starts_with(r"\"))
+            .and_then(|target| pe_extract::extract_largest_pe_png_icon(&target, size))
+            .filter(usable)
+            .or(image);
+    }
     pe_extract::extract_largest_pe_png_icon(path, size)
         .filter(usable)
-        .or_else(|| hwnd.and_then(|h| borrowed_icon(h, size)).filter(usable))
-        .or_else(|| shell(path))
+        .or_else(|| {
+            // Prefer a detailed shell image over a 16/32px title-bar bitmap.
+            // A tiny icon centred on a jumbo transparent canvas is not detailed.
+            let shell_icon = shell(path);
+            if shell_icon.as_ref().is_some_and(has_detail) {
+                return shell_icon;
+            }
+            hwnd.and_then(|h| borrowed_icon(h, size))
+                .filter(usable)
+                .or(shell_icon)
+        })
 }
 
 #[cfg(test)]
@@ -145,6 +178,18 @@ mod tests {
         assert!(settings_path("ApplicationFrameHost.exe", "Параметры"));
         assert!(!settings_path("ApplicationFrameHost.exe", "Calculator"));
         assert!(!settings_path("editor.exe", "Параметры"));
+    }
+    #[test]
+    fn jumbo_canvas_does_not_disguise_small_icon() {
+        let mut img = ExtractedIconRgba {
+            width: 256,
+            height: 256,
+            pixels_rgba: vec![0; 256 * 256 * 4],
+        };
+        img.pixels_rgba[..32 * 32 * 4].fill(255);
+        assert!(!has_detail(&img));
+        img.pixels_rgba[..96 * 96 * 4].fill(255);
+        assert!(has_detail(&img));
     }
     #[test]
     fn transparent_frames_are_not_cached() {
