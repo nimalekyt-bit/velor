@@ -21,6 +21,8 @@ use crate::glass_panel::{
 };
 use crate::state::VelorAppState;
 use config::AnimationPreset;
+#[cfg(all(test, debug_assertions))]
+mod frames;
 mod interaction;
 mod layout;
 mod signals;
@@ -360,6 +362,8 @@ impl TopBarController {
             guard,
         );
         self.compose(time_sec, theme, guard, rctx, i18n);
+        #[cfg(all(test, debug_assertions))]
+        frames::capture(self, rctx);
         let _ = self.dcomp.present_immediate();
     }
 
