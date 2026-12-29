@@ -69,6 +69,11 @@ pub fn apply_dwm_acrylic_glass(hwnd_raw: isize) -> bool {
             (&raw const round).cast(),
             std::mem::size_of_val(&round) as u32,
         );
+        // Keep the documented DWM path as fallback on systems without a
+        // tintable acrylic compositor or with transparency disabled.
+        if clear_acrylic(hwnd) {
+            return true;
+        }
         // DWMSBT_TRANSIENTWINDOW = true Acrylic frosted blur-behind on Windows 11 22H2–26H2.
         let backdrop: DWM_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW;
         DwmSetWindowAttribute(
@@ -106,5 +111,49 @@ unsafe extern "system" fn full_client(
             let _ = RemoveWindowSubclass(hwnd, Some(full_client), id);
         }
         DefSubclassProc(hwnd, msg, wp, lp)
+    }
+}
+
+// Resolve the optional API at runtime so older Windows versions still start.
+fn clear_acrylic(hwnd: HWND) -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::w;
+    #[repr(C)]
+    struct Policy {
+        state: u32,
+        flags: u32,
+        tint: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct Attribute {
+        key: u32,
+        data: *const Policy,
+        size: usize,
+    }
+    type Apply = unsafe extern "system" fn(HWND, *const Attribute) -> i32;
+    // SAFETY: user32 is loaded for this window's lifetime. The synchronous
+    // call borrows two C-layout records only until it returns.
+    unsafe {
+        let Ok(user) = GetModuleHandleW(w!("user32.dll")) else {
+            return false;
+        };
+        let Some(proc) = GetProcAddress(user, windows::core::s!("SetWindowCompositionAttribute"))
+        else {
+            return false;
+        };
+        let apply = std::mem::transmute::<unsafe extern "system" fn() -> isize, Apply>(proc);
+        let policy = Policy {
+            state: 4,
+            flags: 0,
+            tint: 0x272e2016,
+            animation: 0,
+        };
+        let attr = Attribute {
+            key: 19,
+            data: &policy,
+            size: std::mem::size_of::<Policy>(),
+        };
+        apply(hwnd, &attr) != 0
     }
 }

@@ -46,6 +46,7 @@ pub struct UiSurfaces {
     pub spotlight: Option<SpotlightPopup>,
     pub calendar: Option<CalendarPopover>,
     pub settings: Option<SettingsWindow>,
+    warm: Option<std::process::Child>,
     pub onboarding: Option<OnboardingWindow>,
     pub onboarding_checked: bool,
     pub auto_profiles: AutoProfileController,
@@ -103,6 +104,7 @@ impl UiSurfaces {
             spotlight: None,
             calendar: None,
             settings: None,
+            warm: None,
             onboarding: None,
             onboarding_checked: false,
             auto_profiles: AutoProfileController::new(),
@@ -364,10 +366,7 @@ fn handle_open_requests(
     }
     if guard.open_settings_requested {
         guard.open_settings_requested = false;
-        let ext = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("velor-settings.exe")));
-        if ext.is_none_or(|p| !p.exists() || std::process::Command::new(p).spawn().is_err()) {
+        if !open_external(surfaces) {
             match surfaces.settings {
                 Some(ref win) => win.bring_to_front(),
                 None => surfaces.settings = SettingsWindow::open(mon, guard, rctx).ok(),
@@ -508,3 +507,6 @@ fn sync_music(
     );
     rctx.sound_glass = guard.sound.glass(&guard.config);
 }
+
+mod managed;
+use managed::open_external;

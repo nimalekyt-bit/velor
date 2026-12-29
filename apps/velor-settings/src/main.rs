@@ -33,6 +33,21 @@ struct Args {
 
 fn main() {
     let args = Args::parse();
+    if !args.cli && !args.stats && args.theme.is_none() && args.inspect_theme.is_none() {
+        let initial_tab = match args.tab.as_deref() {
+            Some("wallpapers") => "wallpapers",
+            Some("dock") => "dock",
+            Some("animations") | Some("glow") => "animations",
+            Some("display") | Some("gaming") => "display",
+            Some("system") => "system",
+            _ => "appearance",
+        };
+        if let Err(err) = webview::run_webview(initial_tab) {
+            eprintln!("velor-settings UI error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let paths = VelorPaths::discover();
     let cfg = load_config_with_recovery(&paths.config_file()).unwrap_or_default();
     let i18n = I18nService::new(&cfg.locale, Some(&paths.locales_dir));
@@ -90,19 +105,5 @@ fn main() {
             tray_toggle.id,
             tray_toggle.enabled,
         );
-        return;
-    }
-
-    let initial_tab = match args.tab.as_deref() {
-        Some("wallpapers") => "wallpapers",
-        Some("dock") => "dock",
-        Some("animations") | Some("glow") => "animations",
-        Some("display") | Some("gaming") => "display",
-        Some("system") => "system",
-        _ => "appearance",
-    };
-    if let Err(err) = webview::run_webview(initial_tab) {
-        eprintln!("velor-settings UI error: {err}");
-        std::process::exit(1);
     }
 }

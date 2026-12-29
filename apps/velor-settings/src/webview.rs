@@ -20,6 +20,9 @@ const LOGO_PNG: &[u8] = include_bytes!("../../../assets/branding/velor-icon.png"
 
 enum UserEvent {
     Ipc(String),
+    Reopen,
+    Detached,
+    Icons(u64, Vec<Option<String>>),
     Release(Result<crate::updates::ResultState, String>),
     Stats(Option<RuntimeStatsSnapshot>),
 }
@@ -29,6 +32,19 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let releases = event_loop.create_proxy();
+    let mut managed = std::env::var_os("VELOR_MANAGED_SETTINGS").is_some();
+    if managed {
+        let wake = event_loop.create_proxy();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                if line == "open" && wake.send_event(UserEvent::Reopen).is_err() {
+                    return;
+                }
+            }
+            let _ = wake.send_event(UserEvent::Detached);
+        });
+    }
+    let mut parked = false;
     let mut busy = false;
     let mut offered = None;
 
@@ -53,6 +69,10 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
 
     let ipc = start_ipc_worker(event_loop.create_proxy())?;
     let mut backend = SettingsBackend::new(initial_tab, ipc.clone());
+    let icons = event_loop.create_proxy();
+    let mut pins = backend.pins();
+    let mut generation = 0u64;
+    load_icons(icons.clone(), generation, pins.clone());
     let init_script = format!(
         "window.__VELOR_GLASS__ = {native}; window.__VELOR_INIT__ = {};",
         backend.state_json()
@@ -111,15 +131,73 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
     // Keep the window hidden until the WebView2 page has painted its first frame and sent
     // `{"cmd":"ready"}`. Showing earlier exposes the uninitialized white surface (white flash).
     let mut shown = false;
+    let mut icon_script = None::<String>;
+    let mut ready = false;
+    let mut last_response = Instant::now();
+    let mut retries = 0u8;
+    let mut failures = std::collections::VecDeque::<Instant>::new();
+    let mut next_probe = Instant::now() + Duration::from_secs(3);
+    let mut recovering = false;
+    let mut pending_close = None::<Instant>;
     let reveal_deadline = Instant::now() + Duration::from_millis(6500);
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = if shown {
-            ControlFlow::Wait
-        } else {
-            ControlFlow::WaitUntil(reveal_deadline)
-        };
+        let now=Instant::now();
+        if pending_close.is_some_and(|deadline|now>=deadline){
+            *control_flow=ControlFlow::Exit;
+            return;
+        }
+        let wake=if shown{next_probe}else{reveal_deadline};
+        *control_flow=ControlFlow::WaitUntil(pending_close.map_or(wake,|deadline|deadline.min(wake)));
         match event {
             Event::NewEvents(StartCause::Init) => {}
+            Event::NewEvents(StartCause::ResumeTimeReached {..}) if shown=>{
+                next_probe=now+Duration::from_secs(3);
+                if parked || window.is_minimized() || busy || !window.is_focused() || pending_close.is_some(){
+                    last_response=now;
+                }else if retries<2 {
+                    if now.duration_since(last_response)>Duration::from_secs(12){
+                        failures.retain(|t|now.duration_since(*t)<Duration::from_secs(60));
+                        if failures.len()<2{
+                            failures.push_back(now);
+                            recovering=true;
+                            retries+=1;
+                            last_response=now;
+                            let _=webview.reload();
+                        }
+                    }else{
+                        let _=webview.evaluate_script("window.ipc.postMessage(JSON.stringify({cmd:'alive'}))");
+                    }
+                }
+                *control_flow=ControlFlow::WaitUntil(pending_close.map_or(next_probe,|t|t.min(next_probe)));
+            }
+            Event::UserEvent(UserEvent::Detached)=>{
+                managed=false;
+                if parked{*control_flow=ControlFlow::Exit;}
+            }
+            Event::UserEvent(UserEvent::Reopen)=>{
+                last_response=Instant::now();
+                if parked{
+                    parked=false;
+                    let _=webview.evaluate_script("window.__parked=false;window.dispatchEvent(new Event('velor-reopen'))");
+                    let script=backend.reload_if_changed();
+                    if pins!=backend.pins(){
+                        pins=backend.pins();
+                        generation=generation.wrapping_add(1);
+                        icon_script=None;
+                        backend.set_icons(Vec::new());
+                        let _=webview.evaluate_script(&format!("window.__velorHydrate({});window.VelorStage.rebuildIcons()",backend.state_json()));
+                        load_icons(icons.clone(),generation,pins.clone());
+                    }else if let Some(script)=script{let _=webview.evaluate_script(&script);}
+                }
+                if ready{window.set_minimized(false);window.set_visible(true);window.set_focus();}
+            }
+            Event::UserEvent(UserEvent::Icons(id,list)) if id==generation=>{
+                if let Ok(json)=serde_json::to_string(&list){
+                    let script=format!("window.__velorIcons({json})");
+                    if ready{let _=webview.evaluate_script(&script);}else{icon_script=Some(script);}
+                }
+                backend.set_icons(list);
+            }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) if !shown => {
                 shown = true;
                 window.set_visible(true);
@@ -148,7 +226,24 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
             Event::UserEvent(UserEvent::Ipc(raw)) => {
                 if let Ok(msg) = serde_json::from_str::<Value>(&raw) {
                     let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("");
+                    last_response=Instant::now();
+                    if cmd=="close" || cmd=="close_cancelled"{pending_close=None;}
                     match cmd {
+                        "alive"=>{},
+                        "ready" if recovering=>{
+                            recovering=false;
+                            ready=true;
+                            retries=0;
+                            let _=backend.reload_if_changed();
+                            if pins!=backend.pins(){
+                                pins=backend.pins();
+                                generation=generation.wrapping_add(1);
+                                backend.set_icons(Vec::new());
+                                load_icons(icons.clone(),generation,pins.clone());
+                            }
+                            let _=webview.evaluate_script(&format!("window.__velorHydrate({});window.VelorStage.rebuildIcons()",backend.state_json()));
+                            let _=ipc.send(IpcCommand::GetStats);
+                        }
                         "check_release"|"get_release" if !busy=>{
                             let download=cmd=="get_release";
                             let info=offered.take();
@@ -161,10 +256,12 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                                 let _=proxy.send_event(UserEvent::Release(result));
                             });
                         }
-                        "get_stats" => {
+                        "get_stats" if !parked => {
                             let _ = ipc.send(IpcCommand::GetStats);
                         }
                         "ready" => {
+                            ready=true;
+                            if let Some(script)=icon_script.take(){let _=webview.evaluate_script(&script);}
                             let _ = ipc.send(IpcCommand::GetStats);
                             if !shown {
                                 shown = true;
@@ -184,9 +281,18 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                         }
                         "minimize" => window.set_minimized(true),
                         "toggle_max" => window.set_maximized(!window.is_maximized()),
+                        "close" if managed && ready && !busy=>{
+                            parked=true;
+                            window.set_visible(false);
+                            let _=webview.evaluate_script("window.__parked=true");
+                        }
                         "close" => *control_flow = ControlFlow::Exit,
                         _ => {
                             if let Some(js) = backend.apply_action(&msg) {
+                                if cmd=="save" && pending_close.is_some(){
+                                    // A completed synchronous write gets a fresh JS acknowledgement window.
+                                    pending_close=if js.contains("__velorError"){None}else{Some(Instant::now()+Duration::from_secs(5))};
+                                }
                                 let _ = webview.evaluate_script(&js);
                             }
                         }
@@ -207,6 +313,8 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                let deadline=*pending_close.get_or_insert(now+Duration::from_secs(5));
+                *control_flow=ControlFlow::WaitUntil(wake.min(deadline));
                 // Use the same save handshake as the custom close button.
                 if webview.evaluate_script("if(window.__velorRequestClose){window.__velorRequestClose()}else{window.ipc.postMessage(JSON.stringify({cmd:'close'}))}").is_err(){
                     *control_flow=ControlFlow::Exit;
@@ -219,6 +327,25 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
 
 // A stalled or stopped dock must not freeze WebView2. Coalesce requests that
 // arrived while the client was waiting for a response.
+fn load_icons(
+    proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+    generation: u64,
+    pins: Vec<String>,
+) {
+    if pins.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("velor-preview-icons".into())
+        .spawn(move || {
+            let list = pins
+                .iter()
+                .map(|p| crate::backend::extract_preview_icon(p))
+                .collect();
+            let _ = proxy.send_event(UserEvent::Icons(generation, list));
+        });
+}
+
 fn start_ipc_worker(
     proxy: tao::event_loop::EventLoopProxy<UserEvent>,
 ) -> Result<mpsc::Sender<IpcCommand>, String> {

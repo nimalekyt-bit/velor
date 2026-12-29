@@ -179,11 +179,7 @@ impl SettingsBackend {
     pub fn new(initial_tab: &str, ipc: Sender<IpcCommand>) -> Self {
         let paths = VelorPaths::discover();
         let cfg = load_config_with_recovery(&paths.config_file()).unwrap_or_default();
-        let app_icons = cfg
-            .pinned_apps
-            .iter()
-            .map(|path| extract_preview_icon(path))
-            .collect();
+        let app_icons = Vec::new();
         let i18n = I18nService::new(&cfg.locale, Some(&paths.locales_dir));
         Self {
             paths,
@@ -196,6 +192,21 @@ impl SettingsBackend {
         }
     }
 
+    pub fn reload_if_changed(&mut self) -> Option<String> {
+        let new = load_config_with_recovery(&self.paths.config_file()).ok()?;
+        if self.cfg == new {
+            return None;
+        }
+        self.cfg = new;
+        self.i18n = I18nService::new(&self.cfg.locale, Some(&self.paths.locales_dir));
+        Some(format!("window.__velorHydrate({})", self.state_json()))
+    }
+    pub fn pins(&self) -> Vec<String> {
+        self.cfg.pinned_apps.iter().take(6).cloned().collect()
+    }
+    pub fn set_icons(&mut self, icons: Vec<Option<String>>) {
+        self.app_icons = icons;
+    }
     pub fn state_json(&self) -> String {
         let themes = ThemeConfig::builtin_ids()
             .iter()
@@ -302,7 +313,7 @@ impl SettingsBackend {
     }
 }
 
-fn extract_preview_icon(path: &str) -> Option<String> {
+pub(crate) fn extract_preview_icon(path: &str) -> Option<String> {
     let icon = win_platform::icons::extract_app_icon_styled(path, 56, false)?;
     let width = icon.width;
     let height = icon.height;
