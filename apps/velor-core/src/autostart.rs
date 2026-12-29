@@ -4,6 +4,7 @@ use i18n::I18nService;
 use plugins_api::UiNode;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::cli::CliArgs;
 use crate::onboarding::should_show_onboarding;
@@ -99,6 +100,33 @@ impl WorkAreaSignature {
     }
 }
 
+// Explorer may briefly reveal its taskbar during Alt+Tab. Re-hide it immediately,
+// but let display and shell notifications settle before touching system geometry.
+#[derive(Default)]
+pub struct WorkAreaSchedule {
+    pending: bool,
+    quiet_until: Option<Instant>,
+}
+
+impl WorkAreaSchedule {
+    pub fn invalidate(&mut self, now: Instant) {
+        self.pending = true;
+        self.settle(now);
+    }
+
+    pub fn settle(&mut self, now: Instant) {
+        self.quiet_until = Some(now + Duration::from_millis(400));
+    }
+
+    pub fn retry(&mut self) {
+        self.pending = true;
+    }
+
+    pub fn due(&self, now: Instant, blocked: bool) -> bool {
+        self.pending && !blocked && self.quiet_until.is_none_or(|t| now >= t)
+    }
+}
+
 pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut UiSurfaces) {
     if smoke_test
         || guard.session_locked
@@ -127,16 +155,28 @@ pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut Ui
     } else {
         None
     };
-    surfaces.work_area.sync_monitors(
+    let (changed, complete) = surfaces.work_area.sync_monitors(
         top_bar_enabled,
         guard.config.display.multi_monitor_bars,
         replace,
         dock_reserve,
         guard.config.display.multi_monitor_docks && !guard.safe_mode,
+        |id| guard.fullscreen_on(id),
     );
+    // Remember attempts to avoid per-frame retries. Retry partial failures on the fallback tick.
+    surfaces.retry_work_area = !complete;
+    let signature = WorkAreaSignature::new(guard);
+    let layout_changed = surfaces.prev_work_sig.as_ref() != Some(&signature);
+    surfaces.prev_work_sig = Some(signature);
+    surfaces.work_schedule = WorkAreaSchedule::default();
+    // A shell restart, DPI change or retry may require repairing rcWork. In
+    // those cases Windows already owns the placement transition for open apps.
+    if changed && layout_changed {
+        clamp_all_active_monitors(&surfaces.work_area, guard);
+    }
 }
 
-pub fn clamp_all_active_monitors(
+fn clamp_all_active_monitors(
     work_area: &win_platform::appbar::WorkAreaReservation,
     guard: &VelorAppState,
 ) {
@@ -159,6 +199,7 @@ pub fn clamp_all_active_monitors(
 pub struct Watchdog {
     child: std::process::Child,
     lease: win_platform::watchdog::Lease,
+    retry_hide_after: Option<Instant>,
 }
 
 impl Watchdog {
@@ -181,7 +222,11 @@ impl Watchdog {
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn()
             .ok()?;
-        Some(Self { child, lease })
+        Some(Self {
+            child,
+            lease,
+            retry_hide_after: None,
+        })
     }
 
     fn status(&mut self) -> win_platform::watchdog::Status {
@@ -210,10 +255,23 @@ pub fn ensure_watchdog_spawned(
         match surfaces.watchdog.as_mut().map(Watchdog::status) {
             Some(Status::Starting) => return,
             Some(Status::Ready) => {
-                if guard.game_guard_paused && !guard.replacement_ready {
+                if guard.session_locked || (guard.game_guard_paused && !guard.replacement_ready) {
+                    return;
+                }
+                let Some(watchdog) = surfaces.watchdog.as_mut() else {
+                    return;
+                };
+                if watchdog
+                    .retry_hide_after
+                    .is_some_and(|t| Instant::now() < t)
+                {
                     return;
                 }
                 let ready = win_platform::taskbar_hider::hide_explorer_taskbar();
+                // A partially available Explorer must not cause a hide/restore
+                // cycle on every frame. Keep pulsing the lease while waiting.
+                watchdog.retry_hide_after =
+                    (!ready).then(|| Instant::now() + Duration::from_secs(2));
                 if ready != guard.replacement_ready {
                     guard.backdrop_refresh_requested = true;
                 }
@@ -241,5 +299,44 @@ pub fn ensure_watchdog_spawned(
     }
     if let Some(watchdog) = surfaces.watchdog.take() {
         watchdog.lease.disarm();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_focus_or_fullscreen_alone_never_requests_a_work_area_write() {
+        let mut schedule = WorkAreaSchedule::default();
+        let now = Instant::now();
+        for i in 0..10 {
+            schedule.settle(now + Duration::from_millis(i * 100));
+        }
+        assert!(!schedule.due(now + Duration::from_secs(2), false));
+    }
+
+    #[test]
+    fn shell_bursts_wait_for_a_quiet_unlocked_desktop_after_fullscreen() {
+        let mut schedule = WorkAreaSchedule::default();
+        let now = Instant::now();
+        schedule.invalidate(now);
+        schedule.invalidate(now + Duration::from_millis(250));
+        assert!(!schedule.due(now + Duration::from_millis(500), false));
+        assert!(!schedule.due(now + Duration::from_secs(3), true));
+        schedule.settle(now + Duration::from_secs(3));
+        assert!(!schedule.due(now + Duration::from_millis(3200), false));
+        assert!(schedule.due(now + Duration::from_millis(3450), false));
+    }
+
+    #[test]
+    fn retry_does_not_cancel_or_extend_the_fullscreen_quiet_period() {
+        let mut schedule = WorkAreaSchedule::default();
+        let now = Instant::now();
+        schedule.settle(now);
+        schedule.retry();
+        assert!(!schedule.due(now + Duration::from_millis(200), false));
+        schedule.retry();
+        assert!(schedule.due(now + Duration::from_millis(450), false));
     }
 }

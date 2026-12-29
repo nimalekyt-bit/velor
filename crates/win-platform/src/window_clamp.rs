@@ -8,10 +8,10 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
+    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
     GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_CAPTION, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 struct ClampCtx {
@@ -147,28 +147,52 @@ unsafe fn clamp_single_window(hwnd: HWND, ctx: &ClampCtx, pid: u32) {
         return;
     }
     let mut ext = wr;
-    let _ = unsafe {
+    if unsafe {
         DwmGetWindowAttribute(
             hwnd,
             DWMWA_EXTENDED_FRAME_BOUNDS,
             (&raw mut ext).cast(),
             std::mem::size_of::<RECT>() as u32,
         )
-    };
+    }
+    .is_err()
+    {
+        // GetWindowRect alone includes invisible resize borders. Guessing
+        // their thickness can visibly shift a correctly placed window.
+        return;
+    }
     let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
     let frame = physical(ext);
     let outer = physical(wr);
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 };
+    if !can_adjust_frame(style, frame, outer, ctx.mon) {
+        return;
+    }
     let target = placement(ctx, frame, outer, zoomed);
-    if !on_monitor(frame, ctx.mon) || !record(hwnd, pid, ctx.work, zoomed, target.is_some()) {
+    if !on_monitor(frame, ctx.mon) {
         return;
     }
     let Some(rect) = target else {
+        record(hwnd, pid, ctx.work, zoomed, false);
         return;
     };
-    let mut flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-    if !zoomed {
-        flags |= SWP_NOSIZE;
+    // A pending switch, restore or DPI transition can change the outer
+    // bounds between the DWM sample and the asynchronous placement request.
+    let mut latest = RECT::default();
+    let mut latest_pid = 0;
+    if unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut latest_pid));
+        GetWindowRect(hwnd, &mut latest).is_err()
+            || latest_pid != pid
+            || physical(latest) != outer
+            || !IsZoomed(hwnd).as_bool()
+            || IsIconic(hwnd).as_bool()
+            || GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 != style
+    } || !record(hwnd, pid, ctx.work, zoomed, true)
+    {
+        return;
     }
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
     // SAFETY: enum_proc validated this visible, non-minimized top-level window.
     // Keep the existing maximization state, focus, z-order and restore bounds.
     let _ = unsafe {
@@ -182,6 +206,32 @@ unsafe fn clamp_single_window(hwnd: HWND, ctx: &ClampCtx, pid: u32) {
             flags,
         )
     };
+}
+
+fn can_adjust_frame(
+    style: u32,
+    frame: PhysicalRect,
+    outer: PhysicalRect,
+    mon: PhysicalRect,
+) -> bool {
+    // Some browsers and games keep WS_MAXIMIZE while switching to a
+    // borderless fullscreen popup. IsZoomed alone is insufficient.
+    if style & WS_POPUP.0 != 0 || style & WS_CAPTION.0 != WS_CAPTION.0 || outer == mon {
+        return false;
+    }
+    // Ignore spanning windows and stale DWM frames sampled mid-animation.
+    // Ordinary maximized windows have a small invisible border around them.
+    let margins = [
+        frame.left - outer.left,
+        frame.top - outer.top,
+        outer.right - frame.right,
+        outer.bottom - frame.bottom,
+    ];
+    margins.into_iter().all(|px| (0..=48).contains(&px))
+        && frame.left >= mon.left - 2
+        && frame.top >= mon.top - 2
+        && frame.right <= mon.right + 2
+        && frame.bottom <= mon.bottom + 2
 }
 
 fn physical(r: RECT) -> PhysicalRect {
@@ -215,25 +265,10 @@ fn placement(
     {
         return None;
     }
+    // Restored, snapped, manually positioned and borderless windows belong to
+    // the user. Newly maximized windows already use the current rcWork.
     if !zoomed {
-        // Avoid games, borderless full-screen video and windows intentionally
-        // spanning vertically stacked screens. Never resize a restored window.
-        if work.top <= mon.top
-            || frame.top >= work.top - 2
-            || frame.top < mon.top - 12
-            || (frame.left <= mon.left + 2
-                && frame.right >= mon.right - 2
-                && frame.bottom >= mon.bottom - 2
-                && frame.top <= mon.top + 2)
-        {
-            return None;
-        }
-        let dy = work.top - frame.top;
-        return Some(PhysicalRect {
-            top: outer.top + dy,
-            bottom: outer.bottom + dy,
-            ..outer
-        });
+        return None;
     }
     // Do not stretch a maximized app with a custom maximum size merely because
     // there is unoccupied space below it. Honour the invisible DWM frame.
@@ -275,16 +310,24 @@ mod tests {
         }
     }
     #[test]
+    fn zoomed_fullscreen_spanning_or_stale_dwm_samples_are_not_repositioned() {
+        let mon = area().mon;
+        let caption = WS_CAPTION.0;
+        let outer = rect(-8, -8, 1928, 1088);
+        assert!(can_adjust_frame(caption, mon, outer, mon));
+        assert!(!can_adjust_frame(caption, mon, mon, mon));
+        assert!(!can_adjust_frame(0, mon, mon, mon));
+        assert!(!can_adjust_frame(caption | WS_POPUP.0, mon, mon, mon));
+        let spanning = rect(-500, 0, 1850, 1080);
+        assert!(!can_adjust_frame(caption, spanning, spanning, mon));
+        assert!(!can_adjust_frame(caption, area().work, outer, mon));
+    }
+    #[test]
     fn restored_windows_keep_user_dimensions_even_at_the_bottom() {
         let frame = rect(10, 0, 1050, 985);
         let outer = rect(2, -8, 1058, 993);
-        let result = placement(&area(), frame, outer, false).unwrap();
-        assert_eq!(result, rect(2, 31, 1058, 1032));
-        assert_eq!(result.height(), outer.height());
-        assert_eq!(
-            placement(&area(), rect(10, 39, 1050, 1024), result, false),
-            None
-        );
+        assert_eq!(placement(&area(), frame, outer, false), None);
+        assert_eq!(placement(&area(), area().mon, outer, false), None);
     }
     #[test]
     fn fullscreen_spanning_and_neighbouring_windows_remain_untouched() {

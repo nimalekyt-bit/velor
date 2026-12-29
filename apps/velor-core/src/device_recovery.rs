@@ -18,7 +18,6 @@ use crate::ui_surfaces::{UiSurfaces, init_render_context, update_bounds_and_capt
 /// Display notifications and the periodic topology poll can both replace the
 /// monitor list. Use the same primary output for layout, hit testing and rendering.
 pub fn sync_primary_monitor(
-    smoke_test: bool,
     current: &mut MonitorInfo,
     guard: &mut VelorAppState,
     rctx: &mut RenderContext,
@@ -51,7 +50,6 @@ pub fn sync_primary_monitor(
     if let Some(cap) = &mut rctx.capture {
         cap.invalidate();
     }
-    crate::autostart::sync_work_area(smoke_test, guard, surfaces);
 }
 
 #[must_use]

@@ -41,6 +41,9 @@ impl MultiMonitorManager {
             self.last_topology_check = Instant::now();
             let latest = win_platform::display_topology::enumerate_monitors();
             if !latest.is_empty() {
+                // Polling can discover a hotplug without WM_DISPLAYCHANGE.
+                // Use the same delayed reservation path for all displays.
+                guard.display_changed |= !same_work_geometry(&guard.monitors, &latest);
                 self.force_rebuild |= !monitors_match(&guard.monitors, &latest);
                 // A reservation can change rcWork without a topology change.
                 guard.monitors = latest;
@@ -127,6 +130,18 @@ impl MultiMonitorManager {
         self.secondary_bars.clear();
         self.force_rebuild = true;
     }
+}
+
+fn same_work_geometry(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {
+    a.len() == b.len()
+        && a.iter().all(|x| {
+            b.iter().any(|y| {
+                x.id == y.id
+                    && x.bounds == y.bounds
+                    && x.dpi == y.dpi
+                    && x.is_primary == y.is_primary
+            })
+        })
 }
 
 fn monitors_match(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {

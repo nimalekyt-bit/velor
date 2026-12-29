@@ -233,6 +233,17 @@ fn target_area(
     }
 }
 
+// Only a newly contracted region can require a one-time adjustment for
+// already maximized windows. Explorer can restore rcWork transiently; that
+// does not mean applications have to be resized a second time.
+fn contracted(current: PhysicalRect, previous: Option<PhysicalRect>, target: PhysicalRect) -> bool {
+    previous != Some(target)
+        && (target.left > current.left
+            || target.top > current.top
+            || target.right < current.right
+            || target.bottom < current.bottom)
+}
+
 impl WorkAreaReservation {
     pub fn sync_monitors(
         &mut self,
@@ -241,10 +252,11 @@ impl WorkAreaReservation {
         replace_taskbar: bool,
         dock_reserve: Option<(DockPosition, f32)>,
         multi_monitor_docks: bool,
-    ) -> bool {
+        fullscreen_on: impl Fn(core_types::MonitorId) -> bool,
+    ) -> (bool, bool) {
         let monitors = enumerate_monitors();
         if monitors.is_empty() {
-            return false;
+            return (false, false);
         }
         // HMONITOR can be reused after a display or DPI change. Never write a
         // stale rectangle into another physical display on shutdown.
@@ -253,6 +265,7 @@ impl WorkAreaReservation {
                 .iter()
                 .any(|m| m.id.0 == *id && s.bounds == m.bounds && s.dpi == m.dpi)
         });
+        let mut complete = true;
         let mut changed = false;
         self.active.clear();
         for mon in monitors {
@@ -284,7 +297,10 @@ impl WorkAreaReservation {
                 .map(|(p, dip)| (p, (dip * scale).round() as i32));
             let target = target_area(mon.bounds, original, replace_taskbar, top, dock);
             if mon.work_area != target {
-                if !set_monitor_work_area(target) {
+                // rcWork itself can cause a resize. A video or game on a
+                // secondary screen must be left alone even with primary active.
+                if fullscreen_on(mon.id) || !set_monitor_work_area(target) {
+                    complete = false;
                     continue;
                 }
                 changed = true;
@@ -302,9 +318,11 @@ impl WorkAreaReservation {
                     applied: target,
                 },
             );
-            self.active.push((target, mon.bounds));
+            if contracted(mon.work_area, prev.map(|s| s.applied), target) {
+                self.active.push((target, mon.bounds));
+            }
         }
-        changed
+        (changed, complete)
     }
 
     #[must_use]
@@ -347,6 +365,22 @@ mod tests {
         right: 0,
         bottom: 680,
     };
+    #[test]
+    fn only_a_new_contraction_can_reflow_maximized_windows() {
+        let bar = PhysicalRect {
+            top: MON.top + 26,
+            ..MON
+        };
+        assert!(contracted(MON, None, bar));
+        assert!(!contracted(bar, Some(bar), bar));
+        assert!(!contracted(MON, Some(bar), bar));
+        assert!(!contracted(bar, Some(bar), MON));
+        let taller = PhysicalRect {
+            top: MON.top + 39,
+            ..MON
+        };
+        assert!(contracted(bar, Some(bar), taller));
+    }
     #[test]
     fn dual_bar_respects_existing_work_area_and_never_stacks_its_own_inset() {
         let orig = PhysicalRect {

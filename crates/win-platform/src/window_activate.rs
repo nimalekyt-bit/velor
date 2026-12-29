@@ -28,6 +28,9 @@ unsafe fn bring_window_to_foreground(hwnd: HWND) {
             return;
         }
         let target = resolve_target_hwnd(hwnd);
+        let origin = GetForegroundWindow();
+        let mut pid = 0;
+        windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
         for window in [Some(hwnd), (target != hwnd).then_some(target)]
             .into_iter()
             .flatten()
@@ -53,11 +56,17 @@ unsafe fn bring_window_to_foreground(hwnd: HWND) {
         }
         // A minimized Electron window can still be iconic when the asynchronous
         // restore is queued. Let the shell complete that switch on the owner thread.
-        if !SetForegroundWindow(target).as_bool()
-            || IsIconic(target).as_bool()
-            || GetForegroundWindow() != target
-        {
+        let accepted = SetForegroundWindow(target).as_bool();
+        if !IsIconic(target).as_bool() && (!accepted || GetForegroundWindow() != target) {
             focus_from_dock(target);
+        }
+        if IsIconic(hwnd).as_bool() || GetForegroundWindow() != target {
+            PENDING.set(Some(Pending {
+                hwnd: hwnd.0 as isize,
+                pid,
+                origin: origin.0 as isize,
+                started: std::time::Instant::now(),
+            }));
         }
     }
 }
@@ -112,6 +121,13 @@ fn retry_valid(request: Pending, pid: u32, foreground: isize, elapsed: u128) -> 
         && elapsed < 380
         && (foreground == request.origin || foreground == request.hwnd)
 }
+
+fn wait_for_restore(iconic: bool, elapsed: u128) -> bool {
+    // A busy application can take several frames to process SC_RESTORE.
+    // A second queued restore can undo its original maximized state.
+    iconic || elapsed < 115
+}
+
 pub fn finish_restore() {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let Some(request) = PENDING.take() else {
@@ -127,15 +143,13 @@ pub fn finish_restore() {
         if !retry_valid(request, pid, fg.0 as isize, elapsed) {
             return;
         }
-        if fg == target && !IsIconic(target).as_bool() {
+        let iconic = IsIconic(target).as_bool();
+        if fg == target && !iconic {
             return;
         }
-        if elapsed < 115 {
+        if wait_for_restore(iconic, elapsed) {
             PENDING.set(Some(request));
             return;
-        }
-        if IsIconic(target).as_bool() {
-            let _ = ShowWindowAsync(target, SW_RESTORE);
         }
         focus_from_dock(resolve_target_hwnd(target));
     }
@@ -154,17 +168,7 @@ pub fn activate_or_toggle_window(window_id: WindowId) {
         {
             let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
         } else {
-            let mut pid = 0;
-            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
             bring_window_to_foreground(hwnd);
-            if IsIconic(hwnd).as_bool() || GetForegroundWindow() != target {
-                PENDING.set(Some(Pending {
-                    hwnd: window_id.0,
-                    pid,
-                    origin: fg.0 as isize,
-                    started: std::time::Instant::now(),
-                }));
-            }
         }
     }
 }
@@ -227,6 +231,14 @@ pub fn cycle_app_windows(exe_path: &str, forward: bool) -> bool {
 #[cfg(test)]
 mod restore_tests {
     use super::*;
+    #[test]
+    fn slow_restore_is_never_reissued_while_the_owner_is_still_minimized() {
+        assert!(wait_for_restore(true, 115));
+        assert!(wait_for_restore(true, 375));
+        assert!(wait_for_restore(false, 20));
+        assert!(!wait_for_restore(false, 190));
+    }
+
     #[test]
     fn pending_restore_does_not_steal_focus_or_follow_recycled_handles() {
         let p = Pending {

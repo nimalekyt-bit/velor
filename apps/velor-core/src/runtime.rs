@@ -10,7 +10,7 @@ use physics::layout::LayoutFrame;
 use render_engine::GpuDevice;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use win_platform::power_monitor::query_power_state;
 use win_platform::win_event_hook::WinEventWatcher;
 use win_platform::window_host::{HostWindow, HostWindowEvent};
@@ -24,8 +24,8 @@ use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 use crate::top_bar::TopBarController;
 use crate::ui_surfaces::{
-    UiSurfaces, clamp_all_active_monitors, ensure_watchdog_spawned, init_render_context,
-    log_startup_info, shutdown_surfaces_and_restore, step_secondary_surfaces, sync_work_area,
+    UiSurfaces, ensure_watchdog_spawned, init_render_context, log_startup_info,
+    shutdown_surfaces_and_restore, step_secondary_surfaces, sync_work_area,
 };
 
 #[allow(clippy::too_many_lines)]
@@ -137,7 +137,10 @@ fn prepare_startup(
     surfaces: &mut UiSurfaces,
 ) {
     let mut guard = state.lock().expect("lock");
-    if is_optical(theme.material)
+    let rules = guard.process_rules();
+    guard.update_fullscreen(args.smoke_test, &rules, Instant::now());
+    if !guard.game_guard_paused
+        && is_optical(theme.material)
         && allow_dupl
         && let Some(ref mut cap) = rctx.capture
     {
@@ -155,21 +158,8 @@ fn prepare_startup(
     log_startup_info(args, mon, &guard, theme, i18n);
 }
 
-fn compute_initial_geometry(
-    state: &Arc<Mutex<VelorAppState>>,
-) -> (MonitorInfo, PhysicalRect, LayoutFrame) {
-    let guard = state.lock().expect("state lock");
-    let mon = guard
-        .monitors
-        .iter()
-        .find(|m| m.is_primary)
-        .or_else(|| guard.monitors.first())
-        .cloned()
-        .expect("at least one monitor present");
-    let frame = build_layout_frame(&mon, &guard);
-    let abs_rect = crate::device_recovery::frame_to_abs_rect(&mon, &frame);
-    (mon, abs_rect, frame)
-}
+mod geometry;
+use geometry::compute_initial_geometry;
 
 #[allow(clippy::too_many_arguments)]
 fn run_event_loop(
@@ -313,7 +303,7 @@ fn step_frame_and_surfaces(
         rctx,
         surfaces,
     );
-    crate::device_recovery::sync_primary_monitor(args.smoke_test, mon, guard, rctx, surfaces);
+    crate::device_recovery::sync_primary_monitor(mon, guard, rctx, surfaces);
     let (spring_active, icon_spring_active) = crate::device_recovery::update_frame_geometry(
         args.smoke_test,
         now,
@@ -347,13 +337,12 @@ fn step_frame_and_surfaces(
     }
 
     let (morphed_ref, theme_morphing) = surfaces.theme_morph.step(theme, dt);
-    let morphed_theme = morphed_ref.clone();
+    let morphed_theme = morphed_ref;
     let paused_frozen =
         crate::device_recovery::sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
     let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
-    let fx_active = crate::dock_fx::step_click_ripples(guard, dt)
-        || ((guard.config.audio_reactive_dock || guard.config.audio_light)
-            && guard.audio_peak > 0.015);
+    let fx_active =
+        crate::dock_fx::step_click_ripples(guard, dt) || crate::sound::dock_active(guard);
     if fx_active {
         rctx.scheduler.request_redraw();
     }
@@ -376,7 +365,7 @@ fn step_frame_and_surfaces(
         mon,
         latest_frame,
         guard,
-        &morphed_theme,
+        morphed_theme,
         rctx,
     );
     *frame_counter += 1;
@@ -410,17 +399,7 @@ fn tick_render_or_sleep(
         && crate::glow_style::is_animated_glow(&guard.config, theme)
         && now.duration_since(*last_idle_glow).as_millis() >= 33;
     let active = !smoke_test && !guard.game_guard_paused && (interactive_active || idle_glow_due);
-    let wait = |fallback_ms| {
-        let fallback = Duration::from_millis(fallback_ms);
-        let delay = next_wallpaper.map_or(fallback, |deadline| {
-            deadline
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(17))
-        });
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
-        }
-    };
+    let wait = |ms| idle::wait(next_wallpaper, ms);
     if paused_frozen {
         wait(50);
     } else if smoke_test
@@ -436,7 +415,17 @@ fn tick_render_or_sleep(
         }
         render_single_frame(mon, latest_frame, theme, time_sec, dt, guard, rctx);
     } else {
-        wait(12);
+        wait(
+            if (guard.config.audio_reactive_dock || guard.config.audio_header)
+                && guard.config.sound_surface != "off"
+                && guard.config.spectrum_strength > 0.
+                && guard.audio_peak > 0.015
+            {
+                6
+            } else {
+                12
+            },
+        );
     }
 }
 
@@ -451,19 +440,23 @@ fn poll_runtime_signals(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
+    let previous_fullscreen = (guard.fullscreen_monitor, guard.monitor_guard.any_paused());
     let guard_changed = guard.update_fullscreen(smoke_test, rules, now);
-    if guard_changed {
+    if guard_changed
+        || previous_fullscreen != (guard.fullscreen_monitor, guard.monitor_guard.any_paused())
+    {
+        surfaces.work_schedule.settle(now);
         rctx.scheduler.request_redraw();
     }
     if guard.display_changed {
         guard.display_changed = false;
+        surfaces.work_schedule.invalidate(now);
         let monitors = win_platform::display_topology::enumerate_monitors();
         if !monitors.is_empty() {
             guard.monitors = monitors;
         }
         rctx.hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&rctx.gpu.device);
         guard.backdrop_refresh_requested = true;
-        sync_work_area(smoke_test, guard, surfaces);
     }
     if guard_changed
         && guard.game_guard_paused
@@ -478,12 +471,17 @@ fn poll_runtime_signals(
         rctx.scheduler.request_redraw();
     }
     let work_sig = crate::autostart::WorkAreaSignature::new(guard);
-    let mode_changed = surfaces.prev_work_sig.as_ref() != Some(&work_sig);
-    if mode_changed {
-        surfaces.prev_work_sig = Some(work_sig);
-    }
+    let mode_changed = !smoke_test
+        && !guard.session_locked
+        && !guard.game_guard_paused
+        && surfaces.prev_work_sig.as_ref() != Some(&work_sig);
+    // A watchdog pulse or a window-title change must not reposition other
+    // applications. Remember the last attempted layout, even if no monitor changed.
     let awaiting_ready = surfaces.watchdog.is_some() && !guard.replacement_ready;
     let revealed = win_events.take_taskbar_shown() && guard.replacement_ready;
+    if revealed {
+        surfaces.work_schedule.invalidate(now);
+    }
     if fallback_due || mode_changed || awaiting_ready || guard_changed || revealed {
         if fallback_due {
             *last_win_poll = now;
@@ -491,10 +489,22 @@ fn poll_runtime_signals(
                 rctx.scheduler.request_redraw();
             }
         }
+        let was_ready = guard.replacement_ready;
         ensure_watchdog_spawned(smoke_test, guard, surfaces);
+        if mode_changed || was_ready != guard.replacement_ready {
+            sync_work_area(smoke_test, guard, surfaces);
+        } else if fallback_due && surfaces.retry_work_area {
+            surfaces.work_schedule.retry();
+        }
+    }
+    let blocked = smoke_test
+        || guard.session_locked
+        || guard.game_guard_paused
+        || (guard.config.taskbar_mode == core_types::TaskbarMode::ReplaceWindows
+            && !guard.replacement_ready);
+    if surfaces.work_schedule.due(now, blocked) {
         sync_work_area(smoke_test, guard, surfaces);
     }
-    if !smoke_test && (events_dirty || fallback_due || mode_changed || guard_changed) {
-        clamp_all_active_monitors(&surfaces.work_area, guard);
-    }
 }
+
+mod idle;

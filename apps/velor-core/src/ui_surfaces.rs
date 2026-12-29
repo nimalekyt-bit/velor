@@ -58,6 +58,8 @@ pub struct UiSurfaces {
     pub audio_meter: tray_widgets::audio_meter::AudioPeakMeter,
     pub tray_bridge: SystemTrayBridge,
     pub work_area: WorkAreaReservation,
+    pub work_schedule: crate::autostart::WorkAreaSchedule,
+    pub retry_work_area: bool,
     pub prev_work_sig: Option<WorkAreaSignature>,
     pub watchdog: Option<crate::autostart::Watchdog>,
 }
@@ -113,6 +115,8 @@ impl UiSurfaces {
             audio_meter: tray_widgets::audio_meter::AudioPeakMeter::start(!smoke_test),
             tray_bridge: SystemTrayBridge::start(!smoke_test),
             work_area: WorkAreaReservation::default(),
+            work_schedule: Default::default(),
+            retry_work_area: false,
             prev_work_sig: None,
             watchdog: None,
         }
@@ -123,8 +127,7 @@ mod init;
 pub use init::init_render_context;
 
 pub use crate::autostart::{
-    clamp_all_active_monitors, ensure_watchdog_spawned, log_startup_info,
-    shutdown_surfaces_and_restore, sync_work_area,
+    ensure_watchdog_spawned, log_startup_info, shutdown_surfaces_and_restore, sync_work_area,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -148,7 +151,7 @@ pub fn step_secondary_surfaces(
         surfaces.top_bar = None;
     }
 
-    sync_music(guard,theme,rctx,surfaces,dt,smoke_test);
+    sync_music(guard, theme, rctx, surfaces, dt, smoke_test);
     surfaces.live_bg.tick(
         smoke_test,
         dt,
@@ -480,6 +483,7 @@ pub fn update_bounds_and_capture(
         rctx.capture = capture;
     }
 }
+
 fn sync_music(
     guard: &mut VelorAppState,
     theme: &ThemeConfig,
