@@ -107,6 +107,43 @@ mod tests {
     }
 
     #[test]
+    fn stage_two_labels_are_present_in_both_builtins_without_english_fallback() {
+        for (tag, output, find, preview) in [
+            ("ru", "Выход", "Поиск в буфере", "Быстрый просмотр"),
+            ("en", "Output", "Search clipboard", "Quick Look"),
+        ] {
+            let loc = I18nService::new(tag, None);
+            assert_eq!(loc.text("cc-output"), output);
+            assert_eq!(loc.text("clip-search"), find);
+            assert_eq!(loc.text("spot-preview"), preview);
+            let catalog = LocaleCatalog::with_builtins();
+            let bundled = catalog.get_source(tag).unwrap();
+            for source in ["ru", "en"].map(|lang| builtin(lang).unwrap()) {
+                for (key, _) in source.lines().filter_map(|line| line.split_once(" = ")) {
+                    if [
+                        "cc-",
+                        "spot-",
+                        "clip-",
+                        "settings-clipboard",
+                        "settings-sources",
+                    ]
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix))
+                    {
+                        let expected = bundled
+                            .lines()
+                            .filter_map(|line| line.split_once(" = "))
+                            .find_map(|(k, value)| (k == key).then_some(value))
+                            .unwrap_or_else(|| panic!("missing {tag} {key}"));
+                        assert!(!expected.is_empty());
+                        assert_eq!(loc.text(key), expected, "{tag} {key}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_partial_older_translation_preserves_local_overrides_and_new_captions() {
         let mut catalog = LocaleCatalog::with_builtins();
         catalog

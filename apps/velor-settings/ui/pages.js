@@ -105,6 +105,10 @@ export function systemPages({ scheduleSave, renderPage, send, buildSoundscape })
     keyboard.append(shortcuts);
     keyboard.appendChild(segCol(t("settings-win-key"), [[t("win-key-native"), "native_start"], [t("win-key-velor"), "velor_launcher"]], cfg.win_key_action, (v) => { cfg.win_key_action = v; scheduleSave(); }));
     keyboard.appendChild(makeToggleRow("monitor", tr("Переключатель Velor · Alt+Tab", "Velor switcher · Alt+Tab"), tr("Экспериментально. Удерживайте левый Alt для просмотра окон. Esc отменяет выбор.", "Experimental. Hold left Alt to preview windows. Esc cancels."), Boolean(cfg.velor_alt_tab), (v) => { cfg.velor_alt_tab = v; scheduleSave(); }));
+    keyboard.append(
+      makeToggleRow("monitor", t("settings-clipboard"), t("settings-clipboard-detail"), Boolean(cfg.clipboard_history), on => { cfg.clipboard_history = on; scheduleSave(); }),
+      makeToggleRow("layers", t("settings-sources"), t("settings-sources-detail"), Boolean(cfg.island_sources), on => { cfg.island_sources = on; scheduleSave(); }),
+    );
     frag.appendChild(keyboard);
 
     frag.appendChild(sec(t("settings-dock-section"), tr("Размеры и отклик", "Size and response")));

@@ -71,6 +71,15 @@ const playwright = require("playwright-core");
         assert.deepEqual(await p.evaluate(()=>window.lastSave.keys),["island_wheel"]);
         assert.equal(await selected(bar),i18n["settings-wheel-desktops"]);
         assert.equal(await selected(pill),i18n["settings-wheel-off"]);
+        for (const [label,key] of [["settings-clipboard","clipboard_history"],["settings-sources","island_sources"]]){
+          const button=p.getByRole("switch",{name:i18n[label], exact:true});
+          assert.equal(await button.getAttribute("aria-checked"),"false");
+          for(const value of [true,false]){
+            await button.click();
+            await p.waitForFunction(([k,v])=>window.lastSave?.config[k]===v,[key,value]);
+            assert.deepEqual(await p.evaluate(()=>window.lastSave.keys),[key]);
+          }
+        }
       }
       if(tab==="animations"){await p.locator(".try-audio").click();await sleep(260);await p.locator(".try-audio").click()}
     }

@@ -58,3 +58,19 @@ fn wheel_actions_roundtrip_independently_with_the_settings_wire_names() {
         }
     }
 }
+
+#[test]
+fn upgrades_preserve_windows_clipboard_and_keep_external_events_off() {
+    let mut table = toml::Table::try_from(VelorConfig::default()).unwrap();
+    for key in ["clipboard_history", "island_sources"] {
+        table.remove(key);
+    }
+    let mut cfg: VelorConfig = toml::Value::Table(table).try_into().unwrap();
+    assert!(!cfg.clipboard_history && !cfg.island_sources);
+    cfg.clipboard_history = true;
+    cfg.island_sources = true;
+    assert_eq!(
+        toml::from_str::<VelorConfig>(&toml::to_string(&cfg).unwrap()).unwrap(),
+        cfg
+    );
+}

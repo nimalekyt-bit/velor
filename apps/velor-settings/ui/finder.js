@@ -34,6 +34,8 @@ export function mountFinder({ openSection, renderPage, NAV_FLAT }) {
     ["dock",["размер иконок","размер значков","icon size"],t("settings-icon-size")],
     ["dock",["интервал","отступ","spacing"],t("settings-spacing")],
     ["dock",["увеличение","magnification"],t("settings-magnification")],
+    ["dock",["win+v","буфер","история","clipboard","history"],t("settings-clipboard")],
+    ["dock",["obs","live pill","источники","запись","sources","recording"],t("settings-sources")],
     ["dock",["колесо мыши","прокрутка","громкость","рабочие столы","mouse wheel","scroll","volume","virtual desktops"],t("settings-wheel-bar")],
     ["dock",["колесо мыши","прокрутка","громкость","смена трека","плеер","капсула","mouse wheel","scroll","volume","track","dynamic island","live pill"],t("settings-wheel-pill")],
     ["display",["рабочий стол","виртуаль","virtual desktop"],t("settings-virtual-desktops")],
