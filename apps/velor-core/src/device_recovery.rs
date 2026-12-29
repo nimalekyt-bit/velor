@@ -2,6 +2,7 @@ use config::ThemeConfig;
 use core_types::{MonitorInfo, PhysicalRect, TaskbarMode};
 use physics::layout::LayoutFrame;
 use render_engine::GpuDevice;
+use std::sync::PoisonError;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use win_platform::keyboard_hook::DockHotkeyHook;
@@ -85,6 +86,7 @@ pub fn update_frame_geometry(
             rctx.scheduler.request_redraw();
         }
         guard.auto_hidden = intellihide.is_auto_hidden;
+        guard.autohide_deadline = intellihide.deadline();
     }
     let spring_active = guard.tick_hide_spring(dt);
     *latest_frame = build_layout_frame(mon, guard);
@@ -110,7 +112,10 @@ pub fn start_dock_hotkey_hook(
     if smoke_test {
         return None;
     }
-    let enabled = state.lock().expect("lock").replacement_ready;
+    let enabled = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replacement_ready;
     Some(DockHotkeyHook::start(enabled))
 }
 
@@ -250,6 +255,7 @@ pub fn check_and_recover_gpu(
 
     guard.gpu_recovery_needed = false;
     if let Some(mut new_ctx) = rebuilt {
+        guard.software_renderer = new_ctx.gpu.probe.snapshot.is_software_adapter;
         new_ctx.capture_allowed = rctx.capture_allowed;
         *rctx = new_ctx;
         guard.icon_cache_dirty = true;

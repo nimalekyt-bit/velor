@@ -298,6 +298,9 @@ fn route_chord(kb: &KBDLLHOOKSTRUCT, vk: u16, down: bool) -> bool {
 fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let shared = hook_state();
     let vk = kb.vkCode as u16;
+    if !kb.flags.contains(LLKHF_INJECTED) {
+        crate::snap::key(vk, down);
+    }
     if !down && vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_CAPITAL.0 {
         crate::wake::signal();
     }
@@ -320,7 +323,6 @@ fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         }
         return false;
     }
-    crate::snap::key(vk, down);
     if route_chord(kb, vk, down) {
         cancel_tap();
         return true;

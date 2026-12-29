@@ -104,7 +104,10 @@ impl SystemTrayBridge {
 
     #[must_use]
     pub fn snapshot(&self) -> Vec<TrayIconEntry> {
-        let mut guard = self.store.lock().expect("tray store lock");
+        let mut guard = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.prune_dead_windows();
         self.visible_count
             .store(guard.visible_count(), Ordering::Relaxed);
@@ -117,12 +120,18 @@ impl SystemTrayBridge {
     }
 
     pub fn set_click_anchor(&self, hwnd_raw: isize, uid: u32, rect_px: [i32; 4]) {
-        *self.last_clicked_rect.lock().expect("anchor lock") = Some((hwnd_raw, uid, rect_px));
+        *self
+            .last_clicked_rect
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((hwnd_raw, uid, rect_px));
     }
 
     pub fn request_rescan(&self) {
         if self.enabled
-            && let Some(raw) = *self.proxy_hwnd.lock().expect("proxy hwnd lock")
+            && let Some(raw) = *self
+                .proxy_hwnd
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
             // SAFETY: queue work on our own proxy thread. Do not broadcast on the render thread.
             unsafe {
@@ -217,7 +226,11 @@ unsafe fn post_legacy_click(hwnd: HWND, entry: &TrayIconEntry, kind: TrayClickKi
 
 impl Drop for SystemTrayBridge {
     fn drop(&mut self) {
-        if let Some(raw) = *self.proxy_hwnd.lock().expect("proxy hwnd lock") {
+        if let Some(raw) = *self
+            .proxy_hwnd
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
             let hwnd = HWND(raw as *mut core::ffi::c_void);
             // SAFETY: Signalling background proxy loop to destroy its window and exit cleanly.
             unsafe {
@@ -316,7 +329,9 @@ fn run_proxy_thread(
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         );
-        *proxy_slot.lock().expect("proxy slot lock") = Some(hwnd.0 as isize);
+        *proxy_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hwnd.0 as isize);
         broadcast_taskbar_created();
 
         let mut msg = MSG::default();
@@ -324,7 +339,9 @@ fn run_proxy_thread(
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        *proxy_slot.lock().expect("proxy slot lock") = None;
+        *proxy_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut BridgeWindowContext;
         if !ptr.is_null() {
             drop(Box::from_raw(ptr));
@@ -409,7 +426,10 @@ unsafe extern "system" fn proxy_wnd_proc(
                     );
                 }
                 let assets = prepare_notify_assets(hdr.dw_message, &nid);
-                let mut guard = ctx.store.lock().expect("tray store lock");
+                let mut guard = ctx
+                    .store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard.apply_notify_message(hdr.dw_message, &nid, assets);
                 ctx.visible_count
                     .store(guard.visible_count(), Ordering::Relaxed);

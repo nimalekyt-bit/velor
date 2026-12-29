@@ -12,6 +12,10 @@ use crate::dock_model::{
 
 pub struct VelorAppState {
     pub config: VelorConfig,
+    pub runtime_theme: Option<String>,
+    pub software_renderer: bool,
+    pub loop_iterations: u64,
+    pub autohide_deadline: Option<std::time::Instant>,
     pub committed_config: VelorConfig,
     pub next_config_retry: Option<std::time::Instant>,
     pub monitors: Vec<MonitorInfo>,
@@ -122,6 +126,10 @@ impl VelorAppState {
         let n_apps = apps.len();
         Self {
             config,
+            runtime_theme: None,
+            software_renderer: false,
+            loop_iterations: 0,
+            autohide_deadline: None,
             committed_config,
             next_config_retry: None,
             monitors,
@@ -355,8 +363,13 @@ impl VelorAppState {
             mb
         });
         RuntimeStatsSnapshot {
+            software_renderer: self.software_renderer,
+            loop_iterations: self.loop_iterations,
             pid: std::process::id(),
-            active_theme: self.config.active_theme.clone(),
+            active_theme: self
+                .runtime_theme
+                .clone()
+                .unwrap_or_else(|| self.config.active_theme.clone()),
             active_material,
             active_layout: self.config.layout,
             fps_estimate: self.fps_estimate,

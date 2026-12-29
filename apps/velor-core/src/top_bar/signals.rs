@@ -20,6 +20,31 @@ impl Feed {
     }
 }
 impl TopBarController {
+    pub(super) fn poll_on_event(&mut self, i18n: &I18nService, hud: bool) {
+        let now = Instant::now();
+        let fg = win_platform::win_event_hook::foreground_revision();
+        let power = win_platform::power_monitor::state_watch::revision();
+        let language = win_platform::input_locale::revision();
+        if now >= self.widget_deadline
+            || self.foreground_revision != fg
+            || self.power_revision != power
+            || self.language_revision != language
+        {
+            self.foreground_revision = fg;
+            self.power_revision = power;
+            self.language_revision = language;
+            self.last_poll = now;
+            self.widget_deadline = now
+                + if hud {
+                    std::time::Duration::from_millis(500)
+                } else {
+                    crate::runtime::idle::minute_delay()
+                };
+            self.needs_redraw |= hud;
+            self.poll_widgets(i18n);
+        }
+    }
+
     pub fn volume_notice(&mut self, audio: AudioEndpointSnapshot) -> bool {
         if !self.visible || self.island.rect().is_none() {
             return false;
@@ -63,6 +88,7 @@ impl TopBarController {
             .deadline()
             .into_iter()
             .chain(self.popup.as_ref().and_then(|p| p.deadline()))
+            .chain(Some(self.widget_deadline))
             .min()
             .filter(|_| self.visible)
     }

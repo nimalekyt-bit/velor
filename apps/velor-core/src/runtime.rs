@@ -8,6 +8,7 @@ use i18n::I18nService;
 use ipc::server::LocalIpcServer;
 use physics::layout::LayoutFrame;
 use render_engine::GpuDevice;
+use std::sync::PoisonError;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -54,10 +55,15 @@ pub fn run(
         render_profile.allow_desktop_duplication,
     );
     let mut app_state = VelorAppState::new(cfg, safe_mode.is_safe_mode, &i18n);
+    app_state.software_renderer = gpu.probe.snapshot.is_software_adapter;
     app_state.open_settings_requested = args.settings;
     let state = Arc::new(Mutex::new(app_state));
 
-    let (mon, initial_bounds, initial_frame) = compute_initial_geometry(&state);
+    let Some((mon, initial_bounds, initial_frame)) = compute_initial_geometry(&state) else {
+        tracing::warn!("no monitor available during shell startup");
+        safe_mode.mark_clean_shutdown();
+        return 1;
+    };
     let (ev_tx, ev_rx) = std::sync::mpsc::channel();
     let Ok(host) = HostWindow::create(initial_bounds, exclude, ev_tx) else {
         safe_mode.mark_clean_shutdown();
@@ -101,7 +107,7 @@ pub fn run(
     .ok();
 
     if !args.smoke_test {
-        let mut guard = state.lock().expect("lock");
+        let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
         guard.host_visible =
             !guard.game_guard_paused && !guard.session_locked && !guard.hidden_by_user;
         if guard.host_visible {
@@ -150,7 +156,7 @@ fn prepare_startup(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
-    let mut guard = state.lock().expect("lock");
+    let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
     let rules = guard.process_rules();
     guard.update_fullscreen(args.smoke_test, &rules, Instant::now());
     if !guard.game_guard_paused
@@ -196,7 +202,10 @@ fn run_event_loop(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
-    let mut rules = state.lock().expect("lock").process_rules();
+    let mut rules = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .process_rules();
     let mut clock = idle::LoopClock::new();
     let mut intellihide = IntelliHideController::new();
     let mut switcher = crate::switcher::Controller::default();
@@ -221,10 +230,8 @@ fn run_event_loop(
         win_platform::window_activate::finish_restore();
         let now = Instant::now();
         let dt = clock.advance(now);
-        let mut guard = state.lock().expect("lock");
-        if !args.smoke_test && win_platform::watchdog::revoked() {
-            surfaces.work_area.disarm();
-            guard.replacement_ready = false;
+        let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+        if idle::stop_if_revoked(args.smoke_test, &mut guard, surfaces) {
             break;
         }
         guard.on_battery = clock.battery;
@@ -270,6 +277,7 @@ fn run_event_loop(
         ) else {
             break;
         };
+        guard.loop_iterations = clock.iterations;
         let delay = clock.schedule(now, delay, &guard, surfaces, switcher.is_active());
         drop(guard);
         clock.wait(now, delay, args.smoke_idle_seconds);
@@ -444,7 +452,7 @@ fn tick_render_or_sleep(
         render_single_frame(mon, latest_frame, theme, time_sec, dt, guard, rctx);
         return Duration::ZERO;
     }
-    let mut delay = Duration::from_secs(2);
+    let mut delay = Duration::from_secs(60);
     if !paused_frozen && rctx.use_capture {
         // DXGI has no window message for a changed desktop image.
         delay = delay.min(Duration::from_millis(33));
@@ -458,6 +466,6 @@ fn tick_render_or_sleep(
     delay
 }
 
-mod idle;
+pub(crate) mod idle;
 mod signals;
 use signals::poll_runtime_signals;

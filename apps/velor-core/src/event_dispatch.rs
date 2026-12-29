@@ -5,6 +5,7 @@ use game_guard::ProcessRules;
 use i18n::I18nService;
 use physics::Spring;
 use physics::layout::LayoutFrame;
+use std::sync::PoisonError;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -106,7 +107,7 @@ pub fn drain_host_events(
     popup: &mut Option<GlassPopupMenu>,
 ) -> bool {
     while let Ok(ev) = ev_rx.try_recv() {
-        let mut guard = state.lock().expect("lock");
+        let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
         let s = primary_monitor.scale_factor().factor();
         let to_dip = |px: i32, py: i32| {
             (
@@ -183,7 +184,7 @@ pub fn drain_host_events(
             other => handle_sys_host_event(other, &mut guard, rctx),
         }
     }
-    crate::drag_reveal::tick(&mut state.lock().expect("lock"));
+    crate::drag_reveal::tick(&mut state.lock().unwrap_or_else(PoisonError::into_inner));
     false
 }
 

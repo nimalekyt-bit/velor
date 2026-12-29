@@ -3,6 +3,7 @@ use core_types::{MonitorInfo, TaskbarMode};
 use i18n::I18nService;
 use plugins_api::UiNode;
 use std::path::Path;
+use std::sync::PoisonError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,7 +58,10 @@ pub fn shutdown_surfaces_and_restore(
 ) {
     let should_restore = !smoke_test
         && !win_platform::watchdog::revoked()
-        && (state.lock().expect("lock").replacement_ready
+        && (state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replacement_ready
             || win_platform::taskbar_hider::was_taskbar_hidden());
     if should_restore {
         surfaces.work_area.disarm();

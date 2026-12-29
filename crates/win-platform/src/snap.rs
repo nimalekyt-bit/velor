@@ -37,6 +37,15 @@ pub fn take() -> Vec<Event> {
         .map(|mut q| std::mem::take(&mut *q))
         .unwrap_or_default()
 }
+pub(crate) fn destroyed(hwnd: HWND) -> bool {
+    let moving = MOVING
+        .compare_exchange(hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok();
+    if moving {
+        push(Event::End);
+    }
+    moving
+}
 pub(crate) fn observe(event: u32, hwnd: HWND) {
     let id = hwnd.0 as isize;
     match event {
@@ -81,7 +90,7 @@ pub fn eligible(id: isize) -> bool {
             && IsWindowVisible(hwnd).as_bool()
             && !IsIconic(hwnd).as_bool()
             && style & WS_THICKFRAME.0 != 0
-            && style & WS_CAPTION.0 != 0
+            && (style & WS_CAPTION.0) == WS_CAPTION.0
             && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) == 0
             && GetForegroundWindow() == hwnd
     }

@@ -1,4 +1,5 @@
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+pub mod state_watch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PowerState {

@@ -106,6 +106,10 @@ pub struct TopBarController {
     pub(crate) hovering: bool,
     zones: Vec<(TopZone, f32, f32)>,
     last_poll: Instant,
+    widget_deadline: Instant,
+    foreground_revision: u64,
+    power_revision: u64,
+    language_revision: u64,
     audio_frame: Option<Instant>,
     needs_redraw: bool,
 }
@@ -188,6 +192,10 @@ impl TopBarController {
             hovering: false,
             zones: Vec::new(),
             last_poll: Instant::now(),
+            widget_deadline: Instant::now(),
+            foreground_revision: 0,
+            power_revision: 0,
+            language_revision: 0,
             audio_frame: None,
             needs_redraw: true,
         };
@@ -271,6 +279,11 @@ impl TopBarController {
             self.compute_zones();
             self.needs_redraw = true;
         }
+        if self.tray_count != guard.tray_icon_count {
+            self.tray_count = guard.tray_icon_count;
+            self.compute_zones();
+            self.needs_redraw = true;
+        }
         let desktops = win_platform::virtual_desktop::snapshot();
         if self.desktops != desktops {
             self.desktops = desktops;
@@ -284,16 +297,7 @@ impl TopBarController {
             self.needs_redraw = true;
         }
 
-        let poll_ms = if guard.config.perf_hud_enabled {
-            500
-        } else {
-            900
-        };
-        if self.last_poll.elapsed().as_millis() >= poll_ms {
-            self.last_poll = Instant::now();
-            self.needs_redraw |= guard.config.perf_hud_enabled;
-            self.poll_widgets(i18n);
-        }
+        self.poll_on_event(i18n, guard.config.perf_hud_enabled);
         if !smoke_test {
             self.observe_signals(guard.master_audio);
         }
@@ -314,11 +318,18 @@ impl TopBarController {
     }
 
     fn sync_style(&mut self, i18n: &I18nService, guard: &mut VelorAppState, rctx: &RenderContext) {
-        if self.last_theme_id != guard.config.active_theme
+        if self.last_theme_id
+            != *guard
+                .runtime_theme
+                .as_ref()
+                .unwrap_or(&guard.config.active_theme)
             || self.last_locale != i18n.active_locale()
             || self.last_transparent != guard.config.top_bar_transparent
         {
-            self.last_theme_id = guard.config.active_theme.clone();
+            self.last_theme_id = guard
+                .runtime_theme
+                .clone()
+                .unwrap_or_else(|| guard.config.active_theme.clone());
             self.last_locale = i18n.active_locale().to_owned();
             self.desktop_label = i18n.text("top-desktop");
             self.file_label = i18n.text("topbar-file");

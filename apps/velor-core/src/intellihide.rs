@@ -19,6 +19,11 @@ impl IntelliHideController {
         }
     }
 
+    pub fn deadline(&self) -> Option<Instant> {
+        self.overlap_since
+            .filter(|_| !self.is_auto_hidden)
+            .map(|t| t + std::time::Duration::from_millis(280))
+    }
     pub fn update(
         &mut self,
         now: Instant,

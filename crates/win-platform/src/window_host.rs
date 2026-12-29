@@ -159,6 +159,9 @@ impl HostWindow {
                 has_hotkeys: AtomicBool::new(false),
             };
             host.set_exclude_from_capture(exclude_from_capture);
+            if accept_drops {
+                crate::input_locale::subscribe(host.hwnd);
+            }
             Ok(host)
         }
     }
@@ -316,6 +319,9 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if crate::input_locale::observe(msg, wparam) {
+        return LRESULT(0);
+    }
     if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCHITTEST {
         use windows::Win32::UI::WindowsAndMessaging::{
             GWL_EXSTYLE, HTTRANSPARENT, WS_EX_TRANSPARENT,

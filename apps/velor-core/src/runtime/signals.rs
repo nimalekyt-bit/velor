@@ -38,7 +38,7 @@ pub(super) fn poll_runtime_signals(
     }
     guard.tray_icon_count = surfaces.tray_bridge.active_count();
     let events_dirty = win_events.take_dirty();
-    let fallback_due = now.duration_since(*last_win_poll).as_millis() >= 2000;
+    let fallback_due = now.duration_since(*last_win_poll).as_millis() >= 30_000;
     if (events_dirty || fallback_due) && guard.refresh_apps() {
         rctx.scheduler.request_redraw();
     }

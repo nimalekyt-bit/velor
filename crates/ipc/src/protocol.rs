@@ -23,6 +23,10 @@ pub enum IpcCommand {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuntimeStatsSnapshot {
+    #[serde(default)]
+    pub software_renderer: bool,
+    #[serde(default)]
+    pub loop_iterations: u64,
     pub pid: u32,
     #[serde(default)]
     pub spotlight_shortcut: Option<core_types::SpotlightShortcut>,

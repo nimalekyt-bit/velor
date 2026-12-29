@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -9,6 +9,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_MOVESIZEEND, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
+static FOREGROUND_REVISION: AtomicU64 = AtomicU64::new(0);
+pub fn foreground_revision() -> u64 {
+    FOREGROUND_REVISION.load(Ordering::Acquire)
+}
 static TASKBAR_SHOWN: AtomicBool = AtomicBool::new(false);
 static WINDOW_EVENTS_DIRTY: AtomicBool = AtomicBool::new(false);
 
@@ -125,8 +129,14 @@ unsafe extern "system" fn win_event_proc(
     if id_object != OBJID_WINDOW.0 || hwnd.is_invalid() {
         return;
     }
+    if event == EVENT_SYSTEM_FOREGROUND {
+        FOREGROUND_REVISION.fetch_add(1, Ordering::Release);
+    }
     if event == windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_MOVESIZESTART {
         start_move_hook(hwnd);
+    }
+    if event == EVENT_OBJECT_DESTROY && crate::snap::destroyed(hwnd) {
+        stop_move_hook();
     }
     if event == EVENT_SYSTEM_MOVESIZEEND {
         stop_move_hook();

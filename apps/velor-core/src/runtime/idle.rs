@@ -1,5 +1,13 @@
 use super::{UiSurfaces, VelorAppState};
 use std::time::{Duration, Instant};
+pub(super) fn stop_if_revoked(smoke: bool, g: &mut VelorAppState, ui: &mut UiSurfaces) -> bool {
+    if smoke || !win_platform::watchdog::revoked() {
+        return false;
+    }
+    ui.work_area.disarm();
+    g.replacement_ready = false;
+    true
+}
 
 pub(super) struct LoopClock {
     pub start: Instant,
@@ -8,6 +16,9 @@ pub(super) struct LoopClock {
     pub last_idle_glow: Instant,
     pub battery: bool,
     power_checked: Instant,
+    power_watch: Option<win_platform::power_monitor::state_watch::Watch>,
+    power_revision: u64,
+    edge: Option<win_platform::edge_watch::Watch>,
     pub pending_reload: Option<Instant>,
     pub iterations: u64,
 }
@@ -21,6 +32,9 @@ impl LoopClock {
             last_idle_glow: now,
             battery: super::query_power_state().on_battery,
             power_checked: now,
+            power_watch: win_platform::power_monitor::state_watch::Watch::subscribe(),
+            power_revision: win_platform::power_monitor::state_watch::revision(),
+            edge: None,
             pending_reload: None,
             iterations: 0,
         }
@@ -28,11 +42,45 @@ impl LoopClock {
     pub fn advance(&mut self, now: Instant) -> f32 {
         let elapsed = now.duration_since(self.last_tick);
         self.last_tick = now;
-        if now.duration_since(self.power_checked).as_secs() >= 2 {
+        let revision = win_platform::power_monitor::state_watch::revision();
+        if revision != self.power_revision
+            || now.duration_since(self.power_checked).as_secs()
+                >= if self.power_watch.as_ref().is_some_and(|w| w.complete()) {
+                    300
+                } else {
+                    60
+                }
+        {
+            self.power_revision = revision;
             self.battery = super::query_power_state().on_battery;
             self.power_checked = now;
         }
         elapsed.as_secs_f32().clamp(0.001, 0.05)
+    }
+    fn sync_edges(&mut self, g: &VelorAppState) {
+        let enabled = g.config.smart_autohide
+            && !g.game_guard_paused
+            && !g.session_locked
+            && !g.hidden_by_user;
+        let rects = if enabled {
+            g.monitors
+                .iter()
+                .map(|m| {
+                    let mut r = m.bounds;
+                    let pad = (14. * m.scale_factor().factor()).round() as i32;
+                    match g.config.position {
+                        core_types::DockPosition::Bottom => r.top = r.bottom - pad,
+                        core_types::DockPosition::Top => r.bottom = r.top + pad,
+                        core_types::DockPosition::Left => r.right = r.left + pad,
+                        core_types::DockPosition::Right => r.left = r.right - pad,
+                    };
+                    r
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        win_platform::edge_watch::Watch::sync(&mut self.edge, rects);
     }
     pub fn wait(&self, now: Instant, delay: Duration, limit: Option<u64>) {
         let delay = limit.map_or(delay, |s| {
@@ -50,7 +98,7 @@ impl LoopClock {
 // Animation clocks are independent. An active popup must not force a dock present.
 impl LoopClock {
     pub(super) fn schedule(
-        &self,
+        &mut self,
         now: Instant,
         mut delay: Duration,
         g: &VelorAppState,
@@ -73,10 +121,7 @@ impl LoopClock {
         {
             delay = delay.min(Duration::from_millis(8));
         }
-        if g.config.smart_autohide && !g.game_guard_paused && !g.session_locked && !g.hidden_by_user
-        {
-            delay = delay.min(Duration::from_millis(if g.auto_hidden { 16 } else { 100 }));
-        }
+        self.sync_edges(g);
         // F11 may change the frame in place without changing the foreground
         // window. Bound detection latency even while the primary dock is hidden.
         if g.monitor_guard.any_paused() {
@@ -86,11 +131,18 @@ impl LoopClock {
             delay = delay.min(Duration::from_millis(50));
         }
         if ui.top_bar.is_some() {
-            delay = delay.min(Duration::from_millis(if g.config.perf_hud_enabled {
-                500
+            delay = delay.min(if g.config.perf_hud_enabled {
+                Duration::from_millis(500)
             } else {
-                900
-            }));
+                minute_delay()
+            });
+        }
+        // Keep the existing input freshness and restoration leases intact.
+        if g.replacement_ready || g.config.velor_alt_tab || g.config.clipboard_history {
+            delay = delay.min(Duration::from_secs(2));
+        }
+        if ui.watchdog.is_some() {
+            delay = delay.min(Duration::from_secs(5));
         }
         if g.config_dirty && g.next_config_retry.is_none() || g.display_changed {
             return Duration::ZERO;
@@ -106,6 +158,19 @@ impl LoopClock {
                 ui.work_schedule.deadline().filter(|t| *t > now),
                 g.monitor_guard.deadline(),
                 g.activity.deadline(),
+                ui.auto_profiles.deadline(),
+                g.autohide_deadline,
+                Some(self.last_win_poll + Duration::from_secs(30)),
+                Some(
+                    self.power_checked
+                        + Duration::from_secs(
+                            if self.power_watch.as_ref().is_some_and(|w| w.complete()) {
+                                300
+                            } else {
+                                60
+                            },
+                        ),
+                ),
                 ui.snap.deadline(),
                 ui.top_bar.as_ref().and_then(|bar| bar.island_deadline()),
                 ui.multi_mon.next_island_event(),
@@ -115,6 +180,15 @@ impl LoopClock {
             ],
         )
     }
+}
+pub(crate) fn minute_delay() -> Duration {
+    let elapsed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    minute_delay_at(elapsed)
+}
+fn minute_delay_at(elapsed: Duration) -> Duration {
+    Duration::from_secs(60) - Duration::from_nanos((elapsed.as_nanos() % 60_000_000_000) as u64)
 }
 fn earliest<const N: usize>(
     now: Instant,
@@ -130,6 +204,34 @@ fn earliest<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_clock_sleeps_until_the_next_wall_minute_without_900ms_polls() {
+        assert_eq!(
+            minute_delay_at(Duration::from_secs(120)),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            minute_delay_at(Duration::from_secs(123)),
+            Duration::from_secs(57)
+        );
+        assert_eq!(
+            minute_delay_at(Duration::from_millis(179900)),
+            Duration::from_millis(100)
+        );
+        let now = Instant::now();
+        assert_eq!(
+            earliest(now, Duration::from_secs(60), [None; 8]),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            earliest(
+                now,
+                Duration::from_secs(60),
+                [Some(now + Duration::from_secs(30))]
+            ),
+            Duration::from_secs(30)
+        );
+    }
     #[test]
     fn idle_preserves_maintenance_but_never_delays_animation_or_reload() {
         let now = Instant::now();
