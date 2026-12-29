@@ -180,8 +180,8 @@ fn features(ru: bool) -> [(&'static str, &'static str, &'static str); 4] {
         [
             (
                 "Звуковая сцена",
-                "8 эффектов и 4 пресета для дока,",
-                "стекла, верхней панели и обоев.",
+                "7 сцен, свет в цвет обложки",
+                "и движение значков под музыку.",
             ),
             (
                 "Живые обои",
@@ -203,8 +203,8 @@ fn features(ru: bool) -> [(&'static str, &'static str, &'static str); 4] {
         [
             (
                 "Sound scene",
-                "Under Animations, choose how your",
-                "dock and wallpaper react to music.",
+                "Choose from seven scenes, album",
+                "colours and motion for dock icons.",
             ),
             (
                 "Live wallpapers",
