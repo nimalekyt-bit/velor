@@ -7,9 +7,11 @@ fn slot(width: f32, height: f32, scale: f32, zones: &[(TopZone, f32, f32)], hud:
     let mut right = width;
     for &(z, l, r) in zones {
         match z {
-            TopZone::System | TopZone::File | TopZone::View | TopZone::Windows => {
-                left = left.max(r)
-            }
+            TopZone::System
+            | TopZone::File
+            | TopZone::View
+            | TopZone::Windows
+            | TopZone::Desktops => left = left.max(r),
             TopZone::Tray if hud => right = right.min(l - 174.),
             _ => right = right.min(l),
         }

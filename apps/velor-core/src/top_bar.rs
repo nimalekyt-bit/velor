@@ -20,6 +20,7 @@ use crate::glass_panel::{
 };
 use crate::state::VelorAppState;
 use config::AnimationPreset;
+mod desktops;
 #[cfg(all(test, debug_assertions))]
 mod frames;
 mod interaction;
@@ -44,6 +45,7 @@ pub enum TopZone {
     Network,
     Battery,
     Clock,
+    Desktops,
 }
 
 pub enum TopBarAction {
@@ -57,6 +59,7 @@ pub enum TopBarAction {
 }
 
 pub struct TopBarController {
+    desktops: win_platform::virtual_desktop::Status,
     island: Island,
     feed: signals::Feed,
     privacy: win_platform::privacy::Usage,
@@ -132,6 +135,7 @@ impl TopBarController {
             host.show();
         }
         let mut bar = Self {
+            desktops: win_platform::virtual_desktop::snapshot(),
             island: Island::default(),
             privacy: guard.privacy,
             feed: signals::Feed::new(mon.is_primary && !smoke_test),
@@ -206,6 +210,7 @@ impl TopBarController {
             self.battery_pct.is_some(),
             self.tray_count,
         );
+        desktops::place(&mut self.zones);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -241,6 +246,11 @@ impl TopBarController {
         }
 
         self.sync_style(i18n, guard, rctx);
+        let desktops = win_platform::virtual_desktop::snapshot();
+        if self.desktops != desktops {
+            self.desktops = desktops;
+            self.needs_redraw = true;
+        }
         while let Ok(ev) = self.ev_rx.try_recv() {
             self.handle_event(ev, &mut actions, i18n, &guard.config);
         }
@@ -360,6 +370,8 @@ impl TopBarController {
         self.compose(time_sec, theme, guard, rctx, i18n);
         #[cfg(all(test, debug_assertions))]
         frames::capture(self, rctx);
+        #[cfg(all(test, debug_assertions))]
+        crate::popup_frames::capture(&self.dcomp, rctx);
         let _ = self.dcomp.present_immediate();
     }
 

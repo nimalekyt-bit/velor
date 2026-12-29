@@ -58,6 +58,7 @@ mod settings_theme_cards;
 mod settings_wallpapers;
 mod settings_window;
 mod single_instance;
+mod snap_overlay;
 mod sound;
 mod spotlight;
 mod spotlight_catalog;

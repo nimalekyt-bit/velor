@@ -168,6 +168,17 @@ impl HostWindow {
         self.hwnd
     }
 
+    pub fn set_input_transparent(&self) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_TRANSPARENT,
+        };
+        // SAFETY: change only the input style of this owned nonactivating surface.
+        unsafe {
+            let style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT.0 as isize);
+        }
+    }
+
     pub fn set_exclude_from_capture(&self, exclude: bool) {
         let affinity = if exclude {
             WDA_EXCLUDEFROMCAPTURE
@@ -305,6 +316,14 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_NCHITTEST {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, HTTRANSPARENT, WS_EX_TRANSPARENT,
+        };
+        if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TRANSPARENT.0 as isize != 0 {
+            return LRESULT(HTTRANSPARENT as isize);
+        }
+    }
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Sender<HostWindowEvent> };
     if msg == WM_ENDSESSION && wparam.0 != 0 {
         if crate::taskbar_hider::was_taskbar_hidden() {

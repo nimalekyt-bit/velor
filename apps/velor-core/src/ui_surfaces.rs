@@ -37,6 +37,7 @@ use crate::tray_popover::TrayPopover;
 use crate::autostart::WorkAreaSignature;
 
 pub struct UiSurfaces {
+    pub snap: crate::snap_overlay::SnapOverlay,
     pub top_bar: Option<TopBarController>,
     privacy_watch: Option<win_platform::privacy::PrivacyWatch>,
     network: Option<tray_widgets::network::Connectivity>,
@@ -81,6 +82,7 @@ impl UiSurfaces {
     }
 
     pub fn drop_all_gpu_surfaces(&mut self) {
+        self.snap.clear();
         self.live_bg.clear();
         self.top_bar = None;
         self.multi_mon.clear_bars();
@@ -98,6 +100,7 @@ impl UiSurfaces {
 
     pub fn new(smoke_test: bool) -> Self {
         Self {
+            snap: Default::default(),
             top_bar: None,
             privacy_watch: None,
             network: None,
@@ -160,6 +163,7 @@ pub fn step_secondary_surfaces(
     }
 
     sync_sources(smoke_test, guard, surfaces);
+    surfaces.snap.tick(smoke_test, guard, theme, rctx);
     sync_music(guard, theme, rctx, surfaces, dt, smoke_test);
     surfaces.live_bg.tick(
         smoke_test,

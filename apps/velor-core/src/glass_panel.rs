@@ -256,7 +256,7 @@ pub fn push_top_bar_zone(
         TopZone::ControlCenter => push_cc_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::Search => push_search_icon(x + w * 0.5, cy, s, fg, cmds),
         TopZone::Tray => push_tray_zone(x, w, h, s, fg, tray_count, cmds),
-        TopZone::System | TopZone::File | TopZone::View | TopZone::Windows => {}
+        TopZone::System | TopZone::File | TopZone::View | TopZone::Windows | TopZone::Desktops => {}
     }
 }
 

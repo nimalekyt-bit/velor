@@ -320,6 +320,7 @@ fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         }
         return false;
     }
+    crate::snap::key(vk, down);
     if route_chord(kb, vk, down) {
         cancel_tap();
         return true;

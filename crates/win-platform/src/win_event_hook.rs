@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
@@ -14,6 +15,41 @@ static WINDOW_EVENTS_DIRTY: AtomicBool = AtomicBool::new(false);
 // Record every foreground transition, including several between two frames.
 // No Win32 or COM calls while the history lock is held.
 static HISTORY: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+thread_local! {static MOVE_LOCATION:Cell<Option<HWINEVENTHOOK>>=const {Cell::new(None)};}
+fn stop_move_hook() {
+    if let Some(hook) = MOVE_LOCATION.take() {
+        unsafe {
+            let _ = UnhookWinEvent(hook);
+        }
+    }
+}
+fn start_move_hook(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EVENT_OBJECT_LOCATIONCHANGE, GetWindowThreadProcessId,
+    };
+    stop_move_hook();
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 {
+        return;
+    }
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            None,
+            Some(win_event_proc),
+            pid,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    if !hook.is_invalid() {
+        MOVE_LOCATION.set(Some(hook));
+    }
+}
 
 pub(crate) fn foreground_order() -> Vec<isize> {
     HISTORY.lock().map(|v| v.clone()).unwrap_or_default()
@@ -37,7 +73,10 @@ impl WinEventWatcher {
         let ranges = [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (
+                windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_MOVESIZESTART,
+                EVENT_SYSTEM_MOVESIZEEND,
+            ),
             (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
             (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         ];
@@ -64,6 +103,7 @@ impl WinEventWatcher {
 
 impl Drop for WinEventWatcher {
     fn drop(&mut self) {
+        stop_move_hook();
         for hook in self.hooks.drain(..) {
             // SAFETY: Unhooking handle previously returned by SetWinEventHook.
             unsafe {
@@ -82,6 +122,19 @@ unsafe extern "system" fn win_event_proc(
     _id_event_thread: u32,
     _dwms_event_time: u32,
 ) {
+    if id_object != OBJID_WINDOW.0 || hwnd.is_invalid() {
+        return;
+    }
+    if event == windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_MOVESIZESTART {
+        start_move_hook(hwnd);
+    }
+    if event == EVENT_SYSTEM_MOVESIZEEND {
+        stop_move_hook();
+    }
+    crate::snap::observe(event, hwnd);
+    if event == windows::Win32::UI::WindowsAndMessaging::EVENT_OBJECT_LOCATIONCHANGE {
+        return;
+    }
     if id_object == OBJID_WINDOW.0 && !hwnd.is_invalid() {
         use windows::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_SHOW, GetClassNameW};
         if event == EVENT_OBJECT_SHOW {
@@ -96,7 +149,7 @@ unsafe extern "system" fn win_event_proc(
             }
         }
         if matches!(event, EVENT_SYSTEM_FOREGROUND | EVENT_OBJECT_DESTROY)
-            && let Ok(mut history) = HISTORY.lock()
+            && let Ok(mut history) = HISTORY.try_lock()
         {
             record(
                 &mut history,

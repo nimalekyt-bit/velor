@@ -84,6 +84,9 @@ pub fn run(
     let _cfg_watcher =
         ConfigWatcher::watch_with_wake(&paths.config_dir, cfg_tx, win_platform::wake::signal).ok();
     let win_events = WinEventWatcher::install();
+    let _desktop_watch = (!args.smoke_test)
+        .then(win_platform::virtual_desktop::Watch::subscribe)
+        .flatten();
     let endpoint_file = crate::single_instance::endpoint(&paths.data_dir, args.smoke_test);
     let ipc_state = Arc::clone(&state);
     let mut ipc_server = LocalIpcServer::bind_and_spawn(&endpoint_file, move |cmd| {

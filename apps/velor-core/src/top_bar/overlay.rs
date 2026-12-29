@@ -7,7 +7,7 @@ use std::time::Duration;
 #[derive(Default)]
 pub(super) struct LocalInk {
     pub(super) map: ContrastMap,
-    text: [Contrast; 14],
+    text: [Contrast; 18],
     tint: [f32; 4],
     fallback: f32,
     reduced: bool,
@@ -80,7 +80,7 @@ impl TopBarController {
         };
         let app_w = (self.active_app.chars().take(18).count() as f32 * 7.6 + 18.).clamp(64., 155.);
         let rect = [5. * s, 0., (37. + app_w) * s, h];
-        let ink = self.contrast.resolve(12, rect);
+        let ink = self.contrast.resolve(16, rect);
         scrim(&mut layers, rect, ink.scrim, s);
         let mut cmds = self.build_header_cmds(s, sw as f32, h, ink.fg, rim);
         let (vol, muted) = self
@@ -101,6 +101,8 @@ impl TopBarController {
                         *color = ink.fg;
                     }
                 }
+            } else if zone == TopZone::Desktops {
+                desktops::draw(self.desktops, rect, s, ink.fg, &mut cmds);
             } else {
                 let first = cmds.len();
                 push_top_bar_zone(
@@ -141,7 +143,7 @@ impl TopBarController {
             && let Some(&(_, tx1, _)) = self.zones.iter().find(|&&(z, _, _)| z == TopZone::Tray)
         {
             let rect = [(tx1 - 174.) * s, 0., 166. * s, h];
-            let ink = self.contrast.resolve(13, rect);
+            let ink = self.contrast.resolve(17, rect);
             scrim(layers, rect, ink.scrim, s);
             let snap = guard.snapshot(theme.material);
             push_perf_hud_pill(

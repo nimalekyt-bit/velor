@@ -106,6 +106,7 @@ impl LoopClock {
                 ui.work_schedule.deadline().filter(|t| *t > now),
                 g.monitor_guard.deadline(),
                 g.activity.deadline(),
+                ui.snap.deadline(),
                 ui.top_bar.as_ref().and_then(|bar| bar.island_deadline()),
                 ui.multi_mon.next_island_event(),
                 ui.volume_osd

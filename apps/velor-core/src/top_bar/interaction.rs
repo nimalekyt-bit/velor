@@ -77,6 +77,16 @@ impl TopBarController {
             return;
         }
         let pill = self.island.hit(x as f32, y as f32);
+        let mut desktop_cfg;
+        let cfg = if self.zones.iter().any(|(z, l, r)| {
+            *z == TopZone::Desktops && (*l..=*r).contains(&(x as f32 / self.scale))
+        }) {
+            desktop_cfg = cfg.clone();
+            desktop_cfg.top_bar_wheel = config::schema::BarWheel::Desktops;
+            &desktop_cfg
+        } else {
+            cfg
+        };
         let Some(action) = self.wheel.take(cfg, pill, delta, Instant::now()) else {
             return;
         };
@@ -133,6 +143,9 @@ impl TopBarController {
                 actions.push(TopBarAction::ToggleControlCenter);
             }
             TopZone::Clock => actions.push(TopBarAction::ToggleCalendar),
+            TopZone::Desktops => {
+                win_platform::virtual_desktop::show_task_view();
+            }
         }
     }
 }

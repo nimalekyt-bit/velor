@@ -169,4 +169,10 @@ impl Studio {
         );
         std::fs::write(self.path.join(format!("{kind}-{name}-{w}x{h}.bgra")), bytes).unwrap();
     }
+    pub fn save_translucent(&self, (w, h): (u32, u32), kind: &str, name: &str) {
+        let bytes = FRAME.with(|v| v.borrow_mut().take().unwrap());
+        assert_eq!(bytes.len(), (w * h * 4) as usize);
+        assert!(bytes.as_chunks::<4>().0.iter().any(|p| p[3] > 16));
+        std::fs::write(self.path.join(format!("{kind}-{name}-{w}x{h}.bgra")), bytes).unwrap();
+    }
 }
