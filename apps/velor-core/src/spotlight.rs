@@ -338,6 +338,8 @@ impl SpotlightPopup {
             },
         );
         self.draw_overlay(alpha, slide_y, dark, time_sec, &icon_rows, i18n, rctx);
+        #[cfg(all(test, debug_assertions))]
+        crate::popup_frames::capture(&self.dcomp, rctx);
         let _ = self.dcomp.present_immediate();
     }
 
@@ -465,3 +467,6 @@ fn settle(spring: &mut Spring, dt: f32, tuning: SpringParams, reduced: bool) -> 
         spring.step(dt, tuning)
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod frames;

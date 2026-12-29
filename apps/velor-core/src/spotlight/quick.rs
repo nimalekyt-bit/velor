@@ -51,6 +51,13 @@ fn caption(text: &str) -> String {
 }
 
 impl QuickLook {
+    #[cfg(all(test, debug_assertions))]
+    pub(super) fn loaded(&self) -> bool {
+        matches!(
+            self.preview.as_ref().map(|v| &v.body),
+            Some(Body::Text(_) | Body::Picture(_))
+        )
+    }
     pub(super) fn active(&self) -> bool {
         self.title.is_some()
     }

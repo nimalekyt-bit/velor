@@ -73,6 +73,16 @@ impl Worker {
     pub fn start() -> Self {
         let (tx, jobs) = mpsc::sync_channel(12);
         let (reply, rx) = mpsc::channel();
+        #[cfg(all(test, debug_assertions))]
+        if crate::popup_frames::enabled() {
+            return Self {
+                tx,
+                rx,
+                pending: false,
+                last: Instant::now(),
+                last_network: Instant::now(),
+            };
+        }
         let _ = std::thread::Builder::new()
             .name("velor-control-center".into())
             .spawn(move || {
@@ -135,6 +145,10 @@ fn network() -> Reply {
 
 impl ControlCenterPopup {
     pub(super) fn queue(&mut self, job: Job) {
+        #[cfg(all(test, debug_assertions))]
+        if crate::popup_frames::enabled() {
+            return;
+        }
         if self.worker.tx.try_send(job).is_err() {
             self.failed = true;
         }

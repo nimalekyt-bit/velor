@@ -34,6 +34,15 @@ impl PopupHost {
             bounds.height().max(1) as u32,
         )
         .ok();
+        #[cfg(all(test, debug_assertions))]
+        if crate::popup_frames::enabled() {
+            return Ok(Self {
+                host,
+                ev_rx,
+                dcomp,
+                capture,
+            });
+        }
         if !rctx.use_capture
             && let Some(cap) = &mut capture
         {

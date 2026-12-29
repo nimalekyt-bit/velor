@@ -173,8 +173,40 @@ fn export_native_live_pill_frames_when_requested() {
         assert!(bar.island.rect().unwrap()[2] > w * 2.);
         bar.render(3.44, &theme, &g, &mut ctx, &locale);
         save(dir, &format!("{kind}-expanded"));
+        g.privacy = win_platform::privacy::Usage {
+            microphone: true,
+            camera: true,
+        };
+        bar.needs_redraw = false;
+        bar.step_island(now + Duration::from_millis(1456), 0.016, &g);
+        assert!(bar.needs_redraw);
+        bar.render(3.44, &theme, &g, &mut ctx, &locale);
+        check_indicators(&bar);
+        save(dir, &format!("{kind}-privacy"));
+        g.privacy = Default::default();
     }
     extra_frames(dir, &mut g, &mut bar, &theme, &mut ctx, &locale, now);
+}
+fn check_indicators(bar: &TopBarController) {
+    let &(_, left, right) = bar
+        .zones
+        .iter()
+        .find(|z| z.0 == TopZone::ControlCenter)
+        .unwrap();
+    FRAME.with(|cell| {
+        let frame = cell.borrow();
+        let bytes = frame.as_ref().unwrap();
+        for (offset, mic) in [(-5., true), (5., false)] {
+            let x = (((left + right) * 0.5 + offset) * bar.scale) as usize;
+            let y = (H as f32 * 0.5 - 7. * bar.scale) as usize;
+            let pos = (y * W + x) * 4;
+            let [b, g, r, a] = bytes[pos..pos + 4] else {
+                unreachable!()
+            };
+            assert!(a > 230 && g > b);
+            assert!(if mic { r > g } else { g > r });
+        }
+    });
 }
 fn set_levels(g: &mut VelorAppState) {
     g.audio_bands = [

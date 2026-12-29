@@ -39,6 +39,8 @@ mod onboarding_ui;
 mod onboarding_window;
 mod osd_popup;
 mod popup_dismiss;
+#[cfg(all(test, debug_assertions))]
+mod popup_frames;
 mod popup_host;
 mod preview_manager;
 mod preview_popup;

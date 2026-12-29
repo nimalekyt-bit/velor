@@ -93,9 +93,13 @@ impl ControlCenterPopup {
             capture,
         } = crate::popup_host::PopupHost::open(mon, bounds, guard, rctx)?;
         let open_spring = new_bloom_spring();
-        let desktop_hidden = !win_platform::desktop_icons::are_desktop_icons_visible();
-        let now_playing = read_now_playing();
-        let brightness = read_primary_brightness();
+        #[cfg(all(test, debug_assertions))]
+        let fixture = crate::popup_frames::enabled();
+        #[cfg(not(all(test, debug_assertions)))]
+        let fixture = false;
+        let desktop_hidden = !fixture && !win_platform::desktop_icons::are_desktop_icons_visible();
+        let now_playing = (!fixture).then(read_now_playing).flatten();
+        let brightness = (!fixture).then(read_primary_brightness).flatten();
         Ok(Self {
             host,
             ev_rx,
@@ -320,6 +324,8 @@ impl ControlCenterPopup {
             },
         );
         self.draw_overlay(alpha, dark, i18n, guard, theme, rctx);
+        #[cfg(all(test, debug_assertions))]
+        crate::popup_frames::capture(&self.dcomp, rctx);
         let _ = self.dcomp.present_immediate();
     }
 }
@@ -327,6 +333,8 @@ impl ControlCenterPopup {
 mod overlay;
 use overlay::art_icon_items;
 
+#[cfg(all(test, debug_assertions))]
+mod frames;
 
 fn popup_tint(dark: bool) -> [f32; 4] {
     if dark {
