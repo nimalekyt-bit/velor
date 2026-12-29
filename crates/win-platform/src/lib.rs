@@ -25,6 +25,7 @@ pub mod thumbnail;
 pub mod touch_input;
 pub mod uipi_access;
 pub mod virtual_desktop;
+pub mod volume_watch;
 pub mod wake;
 pub mod wallpaper;
 pub mod watchdog;

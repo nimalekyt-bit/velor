@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
+mod events;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionMediaProperties,
@@ -18,7 +20,7 @@ type CachedArt = (String, String, ArtResult);
 
 static ART_CACHE: OnceLock<Mutex<Option<CachedArt>>> = OnceLock::new();
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MediaNowPlaying {
     pub title: String,
     pub artist: String,
@@ -28,6 +30,7 @@ pub struct MediaNowPlaying {
 }
 
 enum MediaCmd {
+    Metadata,
     Refresh,
     Prev,
     PlayPause,
@@ -36,6 +39,7 @@ enum MediaCmd {
 
 struct MediaWorker {
     cached: Mutex<Option<MediaNowPlaying>>,
+    revision: AtomicU64,
     last_refresh: Mutex<Option<Instant>>,
     queue: Mutex<VecDeque<MediaCmd>>,
     cv: Condvar,
@@ -46,6 +50,7 @@ fn worker() -> &'static Arc<MediaWorker> {
     WORKER.get_or_init(|| {
         let w = Arc::new(MediaWorker {
             cached: Mutex::new(None),
+            revision: AtomicU64::new(0),
             last_refresh: Mutex::new(None),
             queue: Mutex::new(VecDeque::from([MediaCmd::Refresh])),
             cv: Condvar::new(),
@@ -61,7 +66,14 @@ fn worker() -> &'static Arc<MediaWorker> {
 fn enqueue(cmd: MediaCmd) {
     let w = worker();
     if let Ok(mut q) = w.queue.lock() {
-        if matches!(cmd, MediaCmd::Refresh) && q.iter().any(|c| matches!(c, MediaCmd::Refresh)) {
+        if matches!(cmd, MediaCmd::Refresh | MediaCmd::Metadata)
+            && let Some(pending) = q
+                .iter_mut()
+                .find(|c| matches!(c, MediaCmd::Refresh | MediaCmd::Metadata))
+        {
+            if matches!(cmd, MediaCmd::Metadata) {
+                *pending = cmd;
+            }
             return;
         }
         q.push_back(cmd);
@@ -74,6 +86,7 @@ fn run_mta_loop(w: &MediaWorker) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
+    let mut events = events::Subscriptions::default();
     loop {
         let next = w.queue.lock().ok().and_then(|mut q| {
             while q.is_empty() {
@@ -85,13 +98,24 @@ fn run_mta_loop(w: &MediaWorker) {
             q.pop_front()
         });
         let Some(cmd) = next else {
-            continue;
+            return;
         };
         match cmd {
-            MediaCmd::Refresh => {
-                let np = read_now_playing_blocking();
-                if let Ok(mut g) = w.cached.lock() {
+            MediaCmd::Refresh | MediaCmd::Metadata => {
+                if matches!(cmd, MediaCmd::Metadata)
+                    && let Some(cache) = ART_CACHE.get()
+                    && let Ok(mut last) = cache.lock()
+                {
+                    *last = None;
+                }
+                let np = events.current().and_then(read_now_playing_blocking);
+                if let Ok(mut g) = w.cached.lock()
+                    && *g != np
+                {
                     *g = np;
+                    w.revision.fetch_add(1, Ordering::Release);
+                    drop(g);
+                    win_platform::wake::signal();
                 }
             }
             MediaCmd::Prev => {
@@ -136,6 +160,19 @@ pub fn read_now_playing() -> Option<MediaNowPlaying> {
     w.cached.lock().ok().and_then(|g| g.clone())
 }
 
+/// Each monitor has its own cursor. An unchanged snapshot takes one atomic
+/// load and never queues a WinRT call or clones an album image.
+pub fn media_change(cursor: &mut u64) -> Option<Option<MediaNowPlaying>> {
+    let w = worker();
+    let rev = w.revision.load(Ordering::Acquire);
+    if *cursor == rev {
+        return None;
+    }
+    let current = w.cached.lock().ok()?.clone();
+    *cursor = rev;
+    Some(current)
+}
+
 pub fn send_media_prev() {
     enqueue(MediaCmd::Prev);
 }
@@ -148,10 +185,9 @@ pub fn send_media_next() {
     enqueue(MediaCmd::Next);
 }
 
-fn read_now_playing_blocking() -> Option<MediaNowPlaying> {
-    let op = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?;
-    let mgr = op.get().ok()?;
-    let session = mgr.GetCurrentSession().ok()?;
+fn read_now_playing_blocking(
+    session: windows::Media::Control::GlobalSystemMediaTransportControlsSession,
+) -> Option<MediaNowPlaying> {
     let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
     let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
     let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();

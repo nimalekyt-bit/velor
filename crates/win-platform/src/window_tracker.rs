@@ -177,6 +177,23 @@ fn send_key_combo(keys: &[VIRTUAL_KEY]) {
     }
 }
 
+/// Use the documented Windows switch gesture. Never release a modifier held
+/// by the user, or combine the gesture with Shift (which would move a window).
+pub fn switch_desktop(previous: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LEFT, VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT,
+    };
+    // SAFETY: querying only physical modifier state on this desktop.
+    if [VK_CONTROL, VK_LWIN, VK_RWIN, VK_SHIFT, VK_MENU]
+        .into_iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
+    {
+        return;
+    }
+    let arrow = if previous { VK_LEFT } else { VK_RIGHT };
+    send_key_combo(&[VK_LWIN, VK_CONTROL, arrow]);
+}
+
 pub fn open_start_menu() {
     send_key_combo(&[VK_LWIN]);
 }

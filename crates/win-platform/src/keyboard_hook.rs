@@ -275,9 +275,20 @@ fn start_mouse_watch() {
     }
 }
 
+/// The hook already runs on this desktop. Only releasing Caps Lock needs an
+/// immediate UI sample. Other keys do not add wakeups or enter an input log.
+pub fn caps_lock() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
+    // SAFETY: the UI thread has drained its message queue.
+    unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) & 1 != 0 }
+}
+
 fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let shared = hook_state();
     let vk = kb.vkCode as u16;
+    if !down && vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_CAPITAL.0 {
+        crate::wake::signal();
+    }
     let mut g = GESTURE.get();
     if crate::watchdog::revoked()
         || pump_millis().saturating_sub(shared.last_pump.load(Ordering::Acquire)) >= VALID_MS

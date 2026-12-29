@@ -83,6 +83,7 @@ pub fn request_brightness_refresh() {
 
 pub fn set_primary_brightness(ratio: f32) -> Option<f32> {
     let clamped = ratio.clamp(0.0, 1.0);
+    win_platform::power_monitor::publish_brightness((clamped * 100.).round() as u8);
     let w = worker();
     if let Ok(mut g) = w.cached.lock() {
         *g = Some(clamped);
