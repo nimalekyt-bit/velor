@@ -129,6 +129,7 @@ fn export_native_live_pill_frames_when_requested() {
         return;
     };
     let dir = Path::new(&target);
+    let privacy_only = std::env::var_os("VELOR_PRIVACY_ONLY").is_some();
     let locale = I18nService::new("ru", None);
     for key in ["island-min", "island-focus", "island-on"] {
         assert_ne!(locale.text(key), key);
@@ -158,7 +159,9 @@ fn export_native_live_pill_frames_when_requested() {
         ));
         bar.step_island(now, 0.016, &g);
         bar.render(2.0, &theme, &g, &mut ctx, &locale);
-        save(dir, &format!("{kind}-compact"));
+        if !privacy_only {
+            save(dir, &format!("{kind}-compact"));
+        }
         let [x, y, w, h] = bar.island.rect().unwrap();
         bar.handle_event(
             HostWindowEvent::LeftClick((x + w * 0.5) as i32, (y + h * 0.5) as i32),
@@ -172,7 +175,9 @@ fn export_native_live_pill_frames_when_requested() {
         assert_eq!(bar.island.deadline(), None);
         assert!(bar.island.rect().unwrap()[2] > w * 2.);
         bar.render(3.44, &theme, &g, &mut ctx, &locale);
-        save(dir, &format!("{kind}-expanded"));
+        if !privacy_only {
+            save(dir, &format!("{kind}-expanded"));
+        }
         g.privacy = win_platform::privacy::Usage {
             microphone: true,
             camera: true,
@@ -185,7 +190,9 @@ fn export_native_live_pill_frames_when_requested() {
         save(dir, &format!("{kind}-privacy"));
         g.privacy = Default::default();
     }
-    extra_frames(dir, &mut g, &mut bar, &theme, &mut ctx, &locale, now);
+    if !privacy_only {
+        extra_frames(dir, &mut g, &mut bar, &theme, &mut ctx, &locale, now);
+    }
 }
 fn check_indicators(bar: &TopBarController) {
     let &(_, left, right) = bar
@@ -196,9 +203,14 @@ fn check_indicators(bar: &TopBarController) {
     FRAME.with(|cell| {
         let frame = cell.borrow();
         let bytes = frame.as_ref().unwrap();
-        for (offset, mic) in [(-5., true), (5., false)] {
-            let x = (((left + right) * 0.5 + offset) * bar.scale) as usize;
-            let y = (H as f32 * 0.5 - 7. * bar.scale) as usize;
+        let ([mic_x, camera_x], _, _) = privacy::placement(
+            [left * bar.scale, 0., (right - left) * bar.scale, H as f32],
+            bar.scale,
+            true,
+        );
+        for (center, mic) in [(mic_x, true), (camera_x, false)] {
+            let x = center.round() as usize;
+            let y = H / 2;
             let pos = (y * W + x) * 4;
             let [b, g, r, a] = bytes[pos..pos + 4] else {
                 unreachable!()

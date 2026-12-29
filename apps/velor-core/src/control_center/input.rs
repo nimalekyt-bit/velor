@@ -17,7 +17,7 @@ fn hit(panel: &Panel, devices: &Devices, bubble: usize, x: f32, y: f32) -> Optio
         if hit_circle(x, y, 319., 275., 17.) {
             return Some(Press::Back);
         }
-        if y >= 538. && (26.0..=332.).contains(&x) {
+        if panel.footer_contains(devices.rows(panel.page), x, y) {
             return Some(Press::Footer(panel.page));
         }
         let idx = panel.row(x, y, devices.rows(panel.page))?;
@@ -47,7 +47,7 @@ impl ControlCenterPopup {
         match ev {
             HostWindowEvent::LeftDown(px, py) => {
                 let (x, y) = (dip(px), dip(py));
-                self.pressed_bubble = hit_cc_bubble(x, y, self.panel.expanded());
+                self.pressed_bubble = hit_cc_bubble(x, y, self.card_bottom());
                 self.pressed_target = self
                     .pressed_bubble
                     .and_then(|b| hit(&self.panel, &self.devices, b, x, y));
@@ -59,7 +59,7 @@ impl ControlCenterPopup {
             HostWindowEvent::CursorMoved(px, py) => {
                 let (x, y) = (dip(px), dip(py));
                 self.cursor_local = Some((x, y));
-                self.hover_bubble = hit_cc_bubble(x, y, self.panel.expanded());
+                self.hover_bubble = hit_cc_bubble(x, y, self.card_bottom());
                 self.panel.focus = if self.panel.expanded() {
                     self.panel
                         .row(x, y, self.devices.rows(self.panel.page))
@@ -94,7 +94,7 @@ impl ControlCenterPopup {
                     }
                     return;
                 }
-                if let Some(bubble) = hit_cc_bubble(x, y, self.panel.expanded())
+                if let Some(bubble) = hit_cc_bubble(x, y, self.card_bottom())
                     && pressed.is_some()
                     && pressed == hit(&self.panel, &self.devices, bubble, x, y)
                 {
@@ -107,7 +107,7 @@ impl ControlCenterPopup {
             }
             HostWindowEvent::RightClick {
                 local_x, local_y, ..
-            } => match hit_cc_bubble(dip(local_x), dip(local_y), self.panel.expanded()) {
+            } => match hit_cc_bubble(dip(local_x), dip(local_y), self.card_bottom()) {
                 Some(8) => self.apply_audio(toggle_master_mute()),
                 Some(9) => self.settings("ms-settings:network-proxy"),
                 _ => {

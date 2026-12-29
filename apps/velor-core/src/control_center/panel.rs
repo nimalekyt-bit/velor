@@ -4,8 +4,11 @@ use tray_widgets::audio_mixer::Flow;
 pub(super) const ROWS: usize = 6;
 pub(super) const LIST_Y: f32 = 298.;
 pub(super) const ROW_H: f32 = 40.;
+pub(super) const FOOTER_H: f32 = 38.;
 pub(super) const MIX_X: f32 = 66.;
 pub(super) const MIX_W: f32 = 250.;
+pub(super) const PROXY_LEFT: f32 = 151.;
+pub(super) const VPN_LEFT: f32 = 260.;
 pub(super) const SOUND_X: f32 = 54.;
 pub(super) const SOUND_W: f32 = 244.;
 
@@ -31,6 +34,19 @@ impl Panel {
     pub fn expanded(&self) -> bool {
         self.page != Page::Main
     }
+    pub fn footer_top(&self, total: usize) -> f32 {
+        LIST_Y + ROW_H * total.clamp(1, ROWS) as f32
+    }
+
+    pub fn footer_contains(&self, total: usize, x: f32, y: f32) -> bool {
+        let top = self.footer_top(total);
+        (26.0..=332.).contains(&x) && (top..top + FOOTER_H).contains(&y)
+    }
+
+    pub fn bottom(&self, total: usize) -> Option<f32> {
+        self.expanded().then(|| self.footer_top(total) + FOOTER_H)
+    }
+
     pub fn clamp(&mut self, total: usize) {
         self.offset = self.offset.min(total.saturating_sub(ROWS));
         if self.expanded() {
@@ -76,8 +92,8 @@ pub(super) fn main_action(bubble: usize, x: f32, y: f32) -> usize {
     match bubble {
         8 if x >= 249. && y >= 381. => 10,
         8 if y >= 381. => 9,
-        9 if x >= 256. => 13,
-        9 if x >= 172. => 12,
+        9 if x >= VPN_LEFT => 13,
+        9 if x >= PROXY_LEFT => 12,
         9 => 11,
         10..=13 => bubble + 4,
         _ => bubble,
@@ -94,6 +110,10 @@ pub(super) fn main_bubble(action: usize) -> usize {
 }
 
 impl ControlCenterPopup {
+    pub(super) fn card_bottom(&self) -> Option<f32> {
+        self.panel.bottom(self.devices.rows(self.panel.page))
+    }
+
     pub fn show_outputs(&mut self) {
         self.show(Page::Outputs);
     }
@@ -153,7 +173,10 @@ impl ControlCenterPopup {
     pub(super) fn detail_click(&mut self, x: f32, y: f32) {
         if hit_circle(x, y, 319., 275., 17.) {
             self.show(Page::Main);
-        } else if y >= 538. && (26.0..=332.).contains(&x) {
+        } else if self
+            .panel
+            .footer_contains(self.devices.rows(self.panel.page), x, y)
+        {
             self.footer();
         } else if let Some(idx) = self.panel.row(x, y, self.devices.rows(self.panel.page)) {
             self.choose(idx);
@@ -240,6 +263,33 @@ impl ControlCenterPopup {
 mod tests {
     use super::*;
     #[test]
+    fn card_and_footer_follow_the_visible_rows_at_every_scale() {
+        let mut panel = Panel::default();
+        assert_eq!(panel.bottom(3), None);
+        for page in [Page::Outputs, Page::Inputs, Page::Bluetooth, Page::Mixer] {
+            panel.page = page;
+            for (count, visible) in [(0, 1_usize), (1, 1), (2, 2), (3, 3), (6, 6), (24, 6)] {
+                let top = panel.footer_top(count);
+                let edge = panel.bottom(count).unwrap();
+                assert_eq!(edge, LIST_Y + visible as f32 * ROW_H + FOOTER_H);
+                assert!(edge <= CC_H_DIP);
+                assert_eq!(
+                    panel.row(130., top - 1., count),
+                    visible.checked_sub(1).filter(|_| count > 0)
+                );
+                assert_eq!(panel.row(130., top, count), None);
+                for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                    let cy = ((top + FOOTER_H / 2.) * scale).round() / scale;
+                    assert!(panel.footer_contains(count, 150., cy));
+                    assert!(!panel.footer_contains(count, 150., edge + 1.));
+                    assert_eq!(hit_cc_bubble(150., cy, Some(edge)), Some(7));
+                    assert_eq!(hit_cc_bubble(150., edge + 2., Some(edge)), None);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn panel_scroll_handles_partial_ticks_shrink_and_keyboard() {
         let mut p = Panel {
             page: Page::Mixer,
@@ -273,7 +323,7 @@ mod tests {
                     ((v + FLOATING_SHADOW_PAD) * scale).round() / scale - FLOATING_SHADOW_PAD
                 };
                 let (x, y) = (local(x), local(y));
-                let bubble = hit_cc_bubble(x, y, false).unwrap();
+                let bubble = hit_cc_bubble(x, y, None).unwrap();
                 assert_eq!(main_action(bubble, x, y), expected);
                 assert_eq!(main_bubble(expected), bubble);
             }

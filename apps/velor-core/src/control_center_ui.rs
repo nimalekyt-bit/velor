@@ -15,7 +15,7 @@ use crate::macos_icons::{
 use crate::state::VelorAppState;
 
 pub const CC_W_DIP: f32 = 358.0;
-pub const CC_H_DIP: f32 = 580.0;
+pub const CC_H_DIP: f32 = 588.0;
 
 pub struct CcDrawCtx<'a> {
     pub s: f32,
@@ -43,17 +43,19 @@ pub(super) const BASE_SPECS: [(f32, f32, f32, f32, f32); 14] = [
     (274.0, 170.0, 72.0, 72.0, 36.0),  // 6: Window Previews circle
     (12.0, 252.0, 334.0, 64.0, 32.0),  // 7: Glow / Sound top slider
     (12.0, 326.0, 334.0, 96.0, 28.0),  // 8: Output, volume, input, mixer
-    (12.0, 432.0, 334.0, 60.0, 28.0),  // 9: Bluetooth, proxy, VPN
-    (16.0, 502.0, 66.0, 66.0, 33.0),   // 10: Settings
-    (101.0, 502.0, 66.0, 66.0, 33.0),  // 11: System tray
-    (191.0, 502.0, 66.0, 66.0, 33.0),  // 12: Terminal
-    (276.0, 502.0, 66.0, 66.0, 33.0),  // 13: Show desktop
+    (12.0, 432.0, 334.0, 68.0, 26.0),  // 9: Bluetooth, proxy, VPN
+    (16.0, 510.0, 66.0, 66.0, 33.0),   // 10: Settings
+    (101.0, 510.0, 66.0, 66.0, 33.0),  // 11: System tray
+    (191.0, 510.0, 66.0, 66.0, 33.0),  // 12: Terminal
+    (276.0, 510.0, 66.0, 66.0, 33.0),  // 13: Show desktop
 ];
 
 #[must_use]
-pub fn hit_cc_bubble(lx: f32, ly: f32, mixer_open: bool) -> Option<usize> {
-    if mixer_open && (12.0..=346.0).contains(&lx) && (252.0..=568.0).contains(&ly) {
-        return Some(7);
+pub fn hit_cc_bubble(lx: f32, ly: f32, detail_bottom: Option<f32>) -> Option<usize> {
+    if let Some(bottom) = detail_bottom
+        && ly >= 252.0
+    {
+        return ((12.0..=346.0).contains(&lx) && ly < bottom).then_some(7);
     }
     BASE_SPECS.iter().position(|&(x, y, w, h, r)| {
         let dx = lx - lx.clamp(x + r, x + w - r);
@@ -74,7 +76,8 @@ pub fn build_cc_bubble_layout(
     pv_on: bool,
     hover_vals: &[f32; 14],
     press_vals: &[f32; 14],
-    mixer_t: f32,
+    detail_bottom: Option<f32>,
+    dark: bool,
 ) -> (
     [[f32; 4]; MAX_GLASS_BUBBLES],
     [[f32; 4]; MAX_GLASS_BUBBLES],
@@ -82,18 +85,17 @@ pub fn build_cc_bubble_layout(
 ) {
     let mut rects = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
     let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
-    let count = if mixer_t > 0.35 { 8 } else { BASE_SPECS.len() };
+    let count = if detail_bottom.is_some() {
+        8
+    } else {
+        BASE_SPECS.len()
+    };
     let bloom_k = 0.89 + 0.11 * open_ease;
     for i in 0..count {
-        let (x, y, w, h, r, white) = if i == 7 && mixer_t > 0.01 {
-            (
-                12.0,
-                252.0,
-                334.0,
-                64.0 + 252.0 * mixer_t,
-                32.0 - 6.0 * mixer_t,
-                false,
-            )
+        let (x, y, w, h, r, active) = if let Some(bottom) = detail_bottom
+            && i == 7
+        {
+            (12.0, 252.0, 334.0, bottom - 252.0, 26.0, false)
         } else {
             let (bx, by, bw, bh, br) = BASE_SPECS[i];
             let aw = matches!(i, 1 | 2 | 5 | 6)
@@ -116,7 +118,7 @@ pub fn build_cc_bubble_layout(
             w * 0.5 * scale * k,
             h * 0.5 * scale * k,
         ];
-        flags[i] = [r * scale * k, if white { 1.0 } else { 0.0 }, hov, 0.0];
+        flags[i] = [r * scale * k, f32::from(active && !dark), hov, 0.0];
     }
     (rects, flags, count)
 }
@@ -133,10 +135,45 @@ pub fn build_control_center_cmds(ctx: &CcDrawCtx<'_>, expanded: bool) -> Vec<Ove
     cmds
 }
 
+fn accent(ctx: &CcDrawCtx<'_>) -> [f32; 4] {
+    if ctx.fg[0] > 0.5 {
+        [0.42, 0.80, 1., ctx.alpha]
+    } else {
+        [0.04, 0.46, 0.98, ctx.alpha]
+    }
+}
+
+// Leave the refracted glass visible under the selected control in dark themes.
+fn toggle_ink(
+    ctx: &CcDrawCtx<'_>,
+    index: usize,
+    enabled: bool,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) -> [f32; 4] {
+    if !enabled {
+        return ctx.fg;
+    }
+    if ctx.fg[0] > 0.5 {
+        let (x, y, w, h, _) = BASE_SPECS[index];
+        let s = ctx.s;
+        cmds.push(OverlayDrawCmd::RadialGlow {
+            cx: (x + w * 0.5) * s,
+            cy: (y + h * 0.5) * s,
+            r: w * 0.47 * s,
+            color: [0.04, 0.50, 1., 0.32 * ctx.alpha],
+        });
+    }
+    accent(ctx)
+}
+
 fn push_top_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let s = ctx.s;
-    let blue = [0.04, 0.46, 0.98, ctx.alpha];
-    let white_badge = [0.98, 0.99, 1.0, 0.96 * ctx.alpha];
+    let blue = accent(ctx);
+    let active_badge = if ctx.fg[0] > 0.5 {
+        [0.11, 0.48, 0.93, 0.24 * ctx.alpha]
+    } else {
+        [0.98, 0.99, 1.0, 0.96 * ctx.alpha]
+    };
     let dim_badge = [1.0, 1.0, 1.0, 0.18 * ctx.alpha];
     cmds.extend([
         OverlayDrawCmd::Circle {
@@ -144,7 +181,7 @@ fn push_top_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             cy: 44.0 * s,
             r: 22.0 * s,
             fill: if ctx.wifi == Some(true) {
-                white_badge
+                active_badge
             } else {
                 dim_badge
             },
@@ -187,24 +224,23 @@ fn push_top_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
         cmds,
     );
 
-    let gg_col = if ctx.guard.config.game_guard.enabled {
-        blue
-    } else {
-        ctx.fg
-    };
-    let rep_col = if ctx.guard.config.taskbar_mode == TaskbarMode::ReplaceWindows {
-        blue
-    } else {
-        ctx.fg
-    };
+    let gg_col = toggle_ink(ctx, 1, ctx.guard.config.game_guard.enabled, cmds);
+    let rep_col = toggle_ink(
+        ctx,
+        2,
+        ctx.guard.config.taskbar_mode == TaskbarMode::ReplaceWindows,
+        cmds,
+    );
     push_shield_icon(49.0 * s, 125.0 * s, s * 1.55, gg_col, cmds);
     push_dock_bar_icon(139.0 * s, 125.0 * s, s * 1.55, rep_col, cmds);
 }
 
 fn push_middle_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let s = ctx.s;
-    let blue = [0.04, 0.46, 0.98, ctx.alpha];
-    let desk_badge = if ctx.desktop_hidden {
+    let blue = accent(ctx);
+    let desk_badge = if ctx.desktop_hidden && ctx.fg[0] > 0.5 {
+        [0.11, 0.48, 0.93, 0.24 * ctx.alpha]
+    } else if ctx.desktop_hidden {
         [0.98, 0.99, 1.0, 0.96 * ctx.alpha]
     } else {
         [1.0, 1.0, 1.0, 0.18 * ctx.alpha]
@@ -231,16 +267,8 @@ fn push_middle_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     ]);
     push_desktop_clean_icon(44.0 * s, 206.0 * s, s * 1.05, desk_icon_col, cmds);
 
-    let ah_col = if ctx.guard.config.smart_autohide {
-        blue
-    } else {
-        ctx.fg
-    };
-    let pv_col = if ctx.guard.config.window_previews_enabled {
-        blue
-    } else {
-        ctx.fg
-    };
+    let ah_col = toggle_ink(ctx, 5, ctx.guard.config.smart_autohide, cmds);
+    let pv_col = toggle_ink(ctx, 6, ctx.guard.config.window_previews_enabled, cmds);
     push_autohide_icon(224.0 * s, 206.0 * s, s * 1.50, ah_col, cmds);
     push_windows_preview_icon(310.0 * s, 206.0 * s, s * 1.50, pv_col, cmds);
 }
@@ -313,8 +341,27 @@ fn push_glow_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
 fn push_bottom_circles(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let s = ctx.s;
     let centers = [49.0_f32, 134.0, 224.0, 309.0];
-    push_gear_icon(centers[0] * s, 535.0 * s, s * 1.45, ctx.fg, cmds);
-    push_tray_chevron_icon(centers[1] * s, 535.0 * s, s * 1.65, ctx.fg, cmds);
-    push_terminal_icon(centers[2] * s, 535.0 * s, s * 1.50, ctx.fg, cmds);
-    push_desktop_clean_icon(centers[3] * s, 535.0 * s, s * 1.45, ctx.fg, cmds);
+    push_gear_icon(centers[0] * s, 543.0 * s, s * 1.45, ctx.fg, cmds);
+    push_tray_chevron_icon(centers[1] * s, 543.0 * s, s * 1.65, ctx.fg, cmds);
+    push_terminal_icon(centers[2] * s, 543.0 * s, s * 1.50, ctx.fg, cmds);
+    push_desktop_clean_icon(centers[3] * s, 543.0 * s, s * 1.45, ctx.fg, cmds);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_active_buttons_keep_the_glass_material() {
+        let hover = [0.; 14];
+        for dark in [true, false] {
+            let (_, flags, count) = build_cc_bubble_layout(
+                2., 48., 1., true, true, true, true, &hover, &hover, None, dark,
+            );
+            assert_eq!(count, 14);
+            for (i, flag) in flags.iter().enumerate().take(count) {
+                assert_eq!(flag[1], f32::from(!dark && matches!(i, 1 | 2 | 5 | 6)));
+            }
+        }
+    }
 }

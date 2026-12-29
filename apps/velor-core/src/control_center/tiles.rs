@@ -1,6 +1,6 @@
 use super::*;
 use crate::macos_icons::{push_battery_icon, push_cc_icon, push_speaker_icon};
-use panel::{LIST_Y, MIX_W, MIX_X, ROW_H, ROWS, SOUND_W, SOUND_X};
+use panel::{FOOTER_H, LIST_Y, MIX_W, MIX_X, PROXY_LEFT, ROW_H, ROWS, SOUND_W, SOUND_X, VPN_LEFT};
 use render_engine::{OverlayDrawCmd as Cmd, OverlayTextAlign as Align};
 
 struct Paint<'a> {
@@ -107,9 +107,9 @@ impl ControlCenterPopup {
                 Some(8) => Some([26., 332., 304., 24.]),
                 Some(9) => Some([26., 382., 218., 30.]),
                 Some(10) => Some([249., 382., 83., 30.]),
-                Some(11) => Some([24., 439., 144., 46.]),
-                Some(12) => Some([173., 439., 82., 46.]),
-                Some(13) => Some([259., 439., 70., 46.]),
+                Some(11) => Some([22., 440., PROXY_LEFT - 26., 52.]),
+                Some(12) => Some([PROXY_LEFT + 4., 440., VPN_LEFT - PROXY_LEFT - 8., 52.]),
+                Some(13) => Some([VPN_LEFT + 4., 440., 72., 52.]),
                 _ => None,
             } {
                 p.mark(rect);
@@ -158,11 +158,17 @@ impl ControlCenterPopup {
     }
 
     fn connection_tile(&self, loc: &I18nService, p: &mut Paint<'_>) {
-        p.text("Bluetooth   ›", [32., 451., 130.], 12., true, Align::Left);
+        p.text("Bluetooth  ›", [30., 453., 110.], 12., true, Align::Left);
         let s = p.s;
         if let Some(bt) = self.devices.accessories.first() {
-            p.text(&bt.name, [32., 472., 77.], 11.5, false, Align::Left);
-            push_battery_icon(109. * s, 472. * s, s, bt.percent, p.fg, p.cmds);
+            p.text(&bt.name, [30., 477., 78.], 11.4, false, Align::Left);
+            p.text(
+                &format!("{}%", bt.percent),
+                [108., 477., 34.],
+                11.4,
+                true,
+                Align::Right,
+            );
         } else {
             p.text(
                 &loc.text(if self.devices.network_ready {
@@ -170,44 +176,57 @@ impl ControlCenterPopup {
                 } else {
                     "cc-loading"
                 }),
-                [32., 472., 136.],
-                11.2,
+                [30., 477., 116.],
+                11.,
                 false,
                 Align::Left,
             );
         }
-        for x in [171., 256.] {
+        for x in [PROXY_LEFT, VPN_LEFT] {
             p.pill(
-                [x, 445., 1., 34.],
+                [x - 0.5, 447., 1., 38.],
                 0.5,
-                [p.fg[0], p.fg[1], p.fg[2], 0.15 * p.fg[3]],
+                [p.fg[0], p.fg[1], p.fg[2], 0.14 * p.fg[3]],
             );
         }
+        let mid = (PROXY_LEFT + VPN_LEFT) * 0.5;
         p.text(
             &loc.text("cc-proxy-manual"),
-            [174., 451., 80.],
-            10.4,
+            [mid - 49., 453., 98.],
+            11.4,
             true,
             Align::Center,
         );
         if let Some(proxy) = self.devices.proxy.filter(|v| v.configured) {
             let color = if proxy.enabled {
-                [0.03, 0.71, 0.40, p.fg[3]]
+                [0.08, 0.69, 0.40, p.fg[3]]
             } else {
                 [0.42, 0.46, 0.53, p.fg[3]]
             };
-            p.pill([197., 463., 34., 18.], 9., color);
+            p.pill([mid - 17., 468., 34., 18.], 9., color);
             p.cmds.push(Cmd::Circle {
-                cx: if proxy.enabled { 222. * s } else { 206. * s },
-                cy: 472. * s,
+                cx: (mid + if proxy.enabled { 8. } else { -8. }) * s,
+                cy: 477. * s,
                 r: 7. * s,
                 fill: [1., 1., 1., p.fg[3]],
             });
         } else {
-            p.text("Windows  ↗", [175., 472., 78.], 11.1, false, Align::Center);
+            p.text(
+                "Windows  ↗",
+                [mid - 43., 477., 86.],
+                11.,
+                false,
+                Align::Center,
+            );
         }
-        p.text("VPN", [260., 451., 68.], 12., true, Align::Center);
-        p.text("Windows  ↗", [260., 472., 68.], 11., false, Align::Center);
+        p.text("VPN", [VPN_LEFT + 5., 453., 66.], 12., true, Align::Center);
+        p.text(
+            "Windows ↗",
+            [VPN_LEFT + 5., 477., 66.],
+            11.,
+            false,
+            Align::Center,
+        );
     }
 
     fn list_tiles(&self, loc: &I18nService, cache: &IconGpuCache, p: &mut Paint<'_>) {
@@ -240,15 +259,22 @@ impl ControlCenterPopup {
         if n == 0 {
             p.text(
                 &loc.text(if ready { empty } else { "cc-loading" }),
-                [24., 402., 310.],
+                [24., LIST_Y + 17., 310.],
                 13.,
                 false,
                 Align::Center,
             );
         }
         self.list_rows(cache, p);
+        let top = self.panel.footer_top(n);
+        let cy = top + FOOTER_H * 0.5 - 1.5;
+        p.pill(
+            [32., top - 1., 294., 0.7],
+            0.35,
+            [p.fg[0], p.fg[1], p.fg[2], 0.13 * p.fg[3]],
+        );
         if self.panel.focus == Some(n + 1) {
-            p.mark([53., 536., 252., 24.]);
+            p.mark([53., cy - 12., 252., 24.]);
         }
         let key = if self.failed {
             "cc-action-failed"
@@ -259,7 +285,7 @@ impl ControlCenterPopup {
         };
         p.text(
             &format!("{}  ↗", loc.text(key)),
-            [30., 547., 298.],
+            [30., cy, 298.],
             12.2,
             true,
             Align::Center,

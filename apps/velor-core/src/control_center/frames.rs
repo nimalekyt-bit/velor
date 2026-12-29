@@ -107,7 +107,14 @@ fn export_native_control_center_frames_when_requested() {
             assert!(!p.failed);
             p.anim.step(0.016, None, None, p.panel.expanded(), true);
             p.render(2., &s.locale, &s.guard, &t, &mut s.ctx);
-            s.save(size, kind, name);
+            let visible = p.dismiss_rect().1;
+            assert_eq!(visible.width(), size.0 as i32);
+            assert_eq!(
+                visible.height(),
+                ((p.card_bottom().unwrap_or(CC_H_DIP) + 2. * FLOATING_SHADOW_PAD) * p.scale).round()
+                    as i32
+            );
+            s.save_crop(size, visible.height() as u32, kind, name);
         }
     }
 }

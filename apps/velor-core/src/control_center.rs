@@ -47,6 +47,7 @@ pub struct ControlCenterPopup {
     dcomp: DCompSurface,
     capture: Option<DesktopCaptureRoi>,
     bounds: PhysicalRect,
+    visible_bounds: PhysicalRect,
     scale: f32,
     open_spring: Spring,
     anim: CcAnimState,
@@ -106,6 +107,7 @@ impl ControlCenterPopup {
             dcomp,
             capture,
             bounds,
+            visible_bounds: bounds,
             scale,
             open_spring,
             anim: CcAnimState::new(),
@@ -138,7 +140,7 @@ impl ControlCenterPopup {
     }
 
     pub fn dismiss_rect(&self) -> (isize, PhysicalRect) {
-        (self.host.hwnd().0 as isize, self.bounds)
+        (self.host.hwnd().0 as isize, self.visible_bounds)
     }
 
     pub fn request_close(&mut self) {
@@ -241,6 +243,16 @@ impl ControlCenterPopup {
         }
     }
 
+    fn sync_card_bounds(&mut self) {
+        let bottom = self.card_bottom().unwrap_or(CC_H_DIP);
+        let mut next = self.bounds;
+        next.bottom = next.top + ((bottom + 2. * FLOATING_SHADOW_PAD) * self.scale).round() as i32;
+        if self.visible_bounds != next {
+            self.host.set_bounds(next);
+            self.visible_bounds = next;
+        }
+    }
+
     fn render(
         &mut self,
         time_sec: f32,
@@ -249,13 +261,14 @@ impl ControlCenterPopup {
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) {
+        self.sync_card_bounds();
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
         let dark = is_dark_tint(theme.tint_color);
         let tint = popup_tint(dark);
         let (sw, sh) = self.dcomp.size();
         let has_bg = self.capture.as_ref().is_some_and(|c| c.has_valid_frame);
         let pad_px = FLOATING_SHADOW_PAD * self.scale;
-        let mixer_t = f32::from(self.panel.expanded());
+        let detail_bottom = self.card_bottom();
         let (rects, radii_flags, count) = build_cc_bubble_layout(
             self.scale,
             pad_px,
@@ -266,7 +279,8 @@ impl ControlCenterPopup {
             guard.config.window_previews_enabled,
             &self.anim.hover_vals(),
             &self.anim.press_vals(),
-            mixer_t,
+            detail_bottom,
+            dark,
         );
         crate::control_center_media::sync_album_art_cache(
             self.now_playing.as_ref(),

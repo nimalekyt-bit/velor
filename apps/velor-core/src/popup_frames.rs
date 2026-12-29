@@ -144,6 +144,17 @@ impl Studio {
         )
         .unwrap();
     }
+    pub fn save_crop(&self, size: (u32, u32), visible_height: u32, kind: &str, name: &str) {
+        assert!(visible_height > 0 && visible_height <= size.1);
+        FRAME.with(|frame| {
+            let mut borrowed = frame.borrow_mut();
+            let pixels = borrowed.as_mut().unwrap();
+            assert_eq!(pixels.len(), (size.0 * size.1 * 4) as usize);
+            pixels.truncate((size.0 * visible_height * 4) as usize);
+        });
+        self.save((size.0, visible_height), kind, name);
+    }
+
     pub fn save(&self, (w, h): (u32, u32), kind: &str, name: &str) {
         let bytes = FRAME.with(|v| v.borrow_mut().take().unwrap());
         assert_eq!(bytes.len(), (w * h * 4) as usize);

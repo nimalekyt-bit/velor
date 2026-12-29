@@ -17,36 +17,43 @@ pub(super) fn decorate(
     if zone != TopZone::ControlCenter || !(usage.microphone || usage.camera) {
         return;
     }
-    let [x, _, width, height] = rect;
-    let cx = x + width * 0.5;
-    let cy = height * 0.5 - 7. * scale;
-    crate::glass_panel::offset_overlay_cmds(&mut cmds[first..], 0., 4. * scale);
-    let spread = if usage.microphone && usage.camera {
-        5. * scale
-    } else {
-        0.
-    };
-    for (on, dx, fill) in [
-        (usage.microphone, -spread, MIC),
-        (usage.camera, spread, CAMERA),
+    let [_, top, _, height] = rect;
+    let both = usage.microphone && usage.camera;
+    let ([mic_x, camera_x], radius, shift) = placement(rect, scale, both);
+    crate::glass_panel::offset_overlay_cmds(&mut cmds[first..], shift, 0.);
+    for (on, cx, fill) in [
+        (usage.microphone, mic_x, MIC),
+        (usage.camera, camera_x, CAMERA),
     ] {
         if on {
-            // Dark separation ring keeps the signal legible over bright
-            // wallpaper, transparent glass, white scrims and busy content.
             cmds.push(OverlayDrawCmd::Circle {
-                cx: cx + dx,
-                cy,
-                r: 4.1 * scale,
-                fill: [0.035, 0.045, 0.07, 0.90],
-            });
-            cmds.push(OverlayDrawCmd::Circle {
-                cx: cx + dx,
-                cy,
-                r: 3.1 * scale,
+                cx,
+                cy: top + height * 0.5,
+                r: radius,
                 fill,
             });
         }
     }
+}
+
+// 5–6 physical pixels remain discreet at 100–200% DPI. Reserve a small
+// optical gap and center the complete group inside the original hit target.
+pub(super) fn placement(rect: [f32; 4], scale: f32, both: bool) -> ([f32; 2], f32, f32) {
+    let [x, _, width, _] = rect;
+    let radius = (2.5 * scale).min(3.);
+    let gap = scale;
+    let dots_width = if both { 4. * radius + gap } else { 2. * radius };
+    let icon_width = 13.6 * scale;
+    let left = x + (width - dots_width - gap - icon_width) * 0.5;
+    let first = left + radius;
+    let second = if both {
+        first + 2. * radius + gap
+    } else {
+        first
+    };
+    let desired_icon_left = left + dots_width + gap;
+    let shift = desired_icon_left - (x + width * 0.5 - 6.8 * scale);
+    ([first, second], radius, shift)
 }
 
 #[cfg(test)]
@@ -74,25 +81,24 @@ mod tests {
                     &mut cmds,
                 );
                 let count = usize::from(microphone) + usize::from(camera);
-                assert_eq!(cmds.len(), n + count * 2);
-                let mut top = h;
+                assert_eq!(cmds.len(), n + count);
+                let mut icon_left = x + w;
                 for cmd in &cmds[..n] {
-                    if let OverlayDrawCmd::RoundedPill { y, h: height, .. } = cmd {
-                        top = top.min(*y);
-                        assert!(y + height < h);
+                    if let OverlayDrawCmd::RoundedPill { x: lx, w: ww, .. } = cmd {
+                        icon_left = icon_left.min(*lx);
+                        assert!(*lx + *ww <= x + w);
                     }
                 }
                 let mut right = x;
-                for pair in cmds[n..].as_chunks::<2>().0 {
-                    let OverlayDrawCmd::Circle { cx, cy, r, .. } = pair[0] else {
+                for dot in &cmds[n..] {
+                    let OverlayDrawCmd::Circle { cx, cy, r, fill } = *dot else {
                         panic!()
                     };
-                    assert!(cx - r >= right && cx + r < x + w);
-                    assert!(cy - r > 0. && cy + r < top);
+                    assert!(cx - r >= right - 0.001 && cx + r < icon_left);
+                    assert_eq!(cy, h * 0.5);
+                    assert!((5.0..=6.0).contains(&(r * 2.)));
+                    assert!(fill == MIC || fill == CAMERA);
                     right = cx + r;
-                }
-                if let Some(OverlayDrawCmd::Circle { fill, .. }) = cmds.get(n + 1) {
-                    assert_eq!(*fill, if microphone { MIC } else { CAMERA });
                 }
             }
         }

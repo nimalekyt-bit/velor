@@ -2,7 +2,7 @@ use config::schema::GlowEffect;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 use crate::control_center_ui::CcDrawCtx;
-use crate::macos_icons::{push_media_arrows, push_sparkle_icon};
+use crate::macos_icons::push_media_arrows;
 
 pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let s = ctx.s;
@@ -53,8 +53,22 @@ pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDraw
     };
     push_studio_header(&title, &subtitle, orb_top, orb_bot, ctx, cmds);
     push_media_arrows(220.0 * s, 134.0 * s, s * 1.10, false, ctx.fg, cmds);
-    if let Some(np) = ctx.now_playing {
-        push_play_pause_glyph(267.0 * s, 134.0 * s, s, np.is_playing, ctx.fg, cmds);
+    if ctx.now_playing.is_some_and(|track| track.is_playing) {
+        push_play_pause_glyph(267.0 * s, 134.0 * s, s, true, ctx.fg, cmds);
+    } else {
+        cmds.push(OverlayDrawCmd::Text {
+            text: "▶".into(),
+            x: 256.0 * s,
+            y: 121.5 * s,
+            w: 24.0 * s,
+            h: 24.0 * s,
+            color: ctx.fg,
+            size_px: 16.0 * s,
+            bold: false,
+            align: OverlayTextAlign::Center,
+        });
+    }
+    if ctx.now_playing.is_some() {
         push_eq_bars(
             316.0 * s,
             32.0 * s,
@@ -66,8 +80,6 @@ pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDraw
             ctx.fg,
             cmds,
         );
-    } else {
-        push_sparkle_icon(267.0 * s, 134.0 * s, s * 1.25, ctx.fg, cmds);
     }
     push_media_arrows(314.0 * s, 134.0 * s, s * 1.10, true, ctx.fg, cmds);
 }
