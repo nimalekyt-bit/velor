@@ -26,11 +26,15 @@ use crate::d2d_helpers::{create_cached_text_format, d2d_color, detect_ui_font, p
 
 mod bell;
 mod commands;
+mod glyphs;
+mod speaker;
 mod tabular;
-pub use commands::{OverlayDrawCmd, OverlayTextAlign};
+pub use commands::{OverlayDrawCmd, OverlayGlyph, OverlayTextAlign};
 
 pub struct D2DOverlayRenderer {
+    glyphs: glyphs::Glyphs,
     tabular: windows::Win32::Graphics::DirectWrite::IDWriteTypography,
+    speaker: speaker::Geometry,
     bell: windows::Win32::Graphics::Direct2D::ID2D1PathGeometry,
     factory: ID2D1Factory1,
     _d2d_device: ID2D1Device,
@@ -57,6 +61,7 @@ impl D2DOverlayRenderer {
             let dwrite: IDWriteFactory =
                 DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).map_err(|e| e.to_string())?;
             let font_family = detect_ui_font(&dwrite);
+            let glyphs = glyphs::Glyphs::create(&factory).map_err(|e| e.to_string())?;
             let tabular = tabular::create(&dwrite).map_err(|e| e.to_string())?;
             let solid_brush = ctx
                 .CreateSolidColorBrush(&d2d_color([1.0, 1.0, 1.0, 1.0]), None)
@@ -68,8 +73,11 @@ impl D2DOverlayRenderer {
             };
             let round_stroke = ID2D1Factory::CreateStrokeStyle(&factory, &stroke_props, None).ok();
             let bell = bell::create(&factory).map_err(|e| e.to_string())?;
+            let speaker = speaker::Geometry::create(&factory).map_err(|e| e.to_string())?;
             Ok(Self {
+                glyphs,
                 tabular,
+                speaker,
                 bell,
                 factory,
                 _d2d_device: d2d_device,
@@ -131,8 +139,31 @@ impl D2DOverlayRenderer {
     }
 
     unsafe fn execute_cmd(&self, cmd: &OverlayDrawCmd) {
+        if let OverlayDrawCmd::Glyph {
+            kind,
+            cx,
+            cy,
+            scale,
+            color,
+        } = cmd
+        {
+            glyphs::draw(self, *kind, (*cx, *cy, *scale), *color);
+            return;
+        }
         if let OverlayDrawCmd::TabularText { .. } = cmd {
             tabular::draw(self, cmd);
+            return;
+        }
+        if let OverlayDrawCmd::Speaker {
+            cx,
+            cy,
+            scale,
+            volume,
+            muted,
+            color,
+        } = cmd
+        {
+            speaker::draw(self, (*cx, *cy, *scale), *volume, *muted, *color);
             return;
         }
         if let OverlayDrawCmd::Bell {
@@ -192,7 +223,10 @@ impl D2DOverlayRenderer {
             OverlayDrawCmd::RadialGlow { cx, cy, r, color } => unsafe {
                 crate::d2d_gradients::draw_radial_glow(&self.ctx, *cx, *cy, *r, *color);
             },
-            OverlayDrawCmd::Bell { .. } | OverlayDrawCmd::TabularText { .. } => {}
+            OverlayDrawCmd::Glyph { .. }
+            | OverlayDrawCmd::Bell { .. }
+            | OverlayDrawCmd::Speaker { .. }
+            | OverlayDrawCmd::TabularText { .. } => {}
             OverlayDrawCmd::StrokeCircle {
                 cx,
                 cy,

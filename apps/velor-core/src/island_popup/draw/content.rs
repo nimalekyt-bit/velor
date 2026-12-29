@@ -201,15 +201,14 @@ impl Painter<'_> {
                     1.2,
                 );
             }
-            4 if !timer => crate::macos_icons::push_speaker_icon(
+            4 if !timer => self.out.push(Cmd::Speaker {
                 cx,
                 cy,
-                self.s * 0.85,
-                0.5,
-                false,
+                scale: self.s * 0.85,
+                volume: 0.5,
+                muted: false,
                 color,
-                &mut self.out,
-            ),
+            }),
             _ => {}
         }
     }

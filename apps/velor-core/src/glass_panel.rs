@@ -498,6 +498,8 @@ pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
             | OverlayDrawCmd::RadialGlow { cx, cy, .. }
             | OverlayDrawCmd::StrokeCircle { cx, cy, .. }
             | OverlayDrawCmd::Bell { cx, cy, .. }
+            | OverlayDrawCmd::Speaker { cx, cy, .. }
+            | OverlayDrawCmd::Glyph { cx, cy, .. }
             | OverlayDrawCmd::Arc { cx, cy, .. } => {
                 *cx += dx;
                 *cy += dy;

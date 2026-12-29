@@ -27,6 +27,8 @@ mod glass_panel;
 mod glass_popup;
 mod glow_picker;
 mod glow_style;
+#[cfg(all(test, debug_assertions))]
+mod icon_frames;
 mod intellihide;
 mod ipc_handler;
 mod island_popup;

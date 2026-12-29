@@ -106,39 +106,13 @@ pub fn push_sidebar_badge(
 }
 
 pub fn push_shield_icon(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
-    let w = 1.65 * s;
-    let pts = [
-        (cx, cy - 6.2 * s),
-        (cx + 5.0 * s, cy - 4.1 * s),
-        (cx + 4.5 * s, cy + 0.8 * s),
-        (cx + 2.4 * s, cy + 4.2 * s),
-        (cx, cy + 6.0 * s),
-        (cx - 2.4 * s, cy + 4.2 * s),
-        (cx - 4.5 * s, cy + 0.8 * s),
-        (cx - 5.0 * s, cy - 4.1 * s),
-        (cx, cy - 6.2 * s),
-    ];
-    for seg in pts.windows(2) {
-        cmds.push(ln(seg[0].0, seg[0].1, seg[1].0, seg[1].1, w, fg));
-    }
-    cmds.extend([
-        ln(
-            cx - 2.2 * s,
-            cy + 0.2 * s,
-            cx - 0.5 * s,
-            cy + 2.0 * s,
-            1.55 * s,
-            fg,
-        ),
-        ln(
-            cx - 0.5 * s,
-            cy + 2.0 * s,
-            cx + 2.6 * s,
-            cy - 1.8 * s,
-            1.55 * s,
-            fg,
-        ),
-    ]);
+    cmds.push(OverlayDrawCmd::Glyph {
+        kind: render_engine::OverlayGlyph::Shield,
+        cx,
+        cy,
+        scale: s,
+        color: fg,
+    });
 }
 
 pub fn push_dock_bar_icon(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
@@ -231,33 +205,13 @@ pub fn push_desktop_clean_icon(
 }
 
 pub fn push_gear_icon(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
-    cmds.extend([
-        OverlayDrawCmd::StrokeCircle {
-            cx,
-            cy,
-            r: 3.7 * s,
-            width: 2.05 * s,
-            color: fg,
-        },
-        OverlayDrawCmd::StrokeCircle {
-            cx,
-            cy,
-            r: 1.9 * s,
-            width: 0.9 * s,
-            color: [fg[0], fg[1], fg[2], fg[3] * 0.55],
-        },
-    ]);
-    for k in 0..8 {
-        let (sa, ca) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-        cmds.push(ln(
-            cx + ca * 4.15 * s,
-            cy + sa * 4.15 * s,
-            cx + ca * 5.95 * s,
-            cy + sa * 5.95 * s,
-            2.1 * s,
-            fg,
-        ));
-    }
+    cmds.push(OverlayDrawCmd::Glyph {
+        kind: render_engine::OverlayGlyph::Gear,
+        cx,
+        cy,
+        scale: s,
+        color: fg,
+    });
 }
 
 pub fn push_traffic_lights(s: f32, alpha: f32, hovered: bool, cmds: &mut Vec<OverlayDrawCmd>) {
@@ -449,23 +403,13 @@ pub fn push_terminal_icon(cx: f32, cy: f32, s: f32, col: [f32; 4], cmds: &mut Ve
 }
 
 pub fn push_sun_icon(cx: f32, cy: f32, s: f32, col: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
-    cmds.push(OverlayDrawCmd::Circle {
+    cmds.push(OverlayDrawCmd::Glyph {
+        kind: render_engine::OverlayGlyph::Sun,
         cx,
         cy,
-        r: 3.1 * s,
-        fill: col,
+        scale: s,
+        color: col,
     });
-    for k in 0..8 {
-        let (sa, ca) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-        cmds.push(ln(
-            cx + ca * 4.5 * s,
-            cy + sa * 4.5 * s,
-            cx + ca * 6.5 * s,
-            cy + sa * 6.5 * s,
-            1.45 * s,
-            col,
-        ));
-    }
 }
 
 pub fn push_media_arrows(
@@ -476,14 +420,15 @@ pub fn push_media_arrows(
     col: [f32; 4],
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
-    let dir = if right { 1.0 } else { -1.0 };
-    for off in [-3.2_f32, 2.2] {
-        let x0 = cx + off * dir * s;
-        let tip = x0 + 4.4 * dir * s;
-        cmds.extend([
-            ln(x0, cy - 4.2 * s, tip, cy, 2.0 * s, col),
-            ln(x0, cy + 4.2 * s, tip, cy, 2.0 * s, col),
-            ln(x0, cy - 4.2 * s, x0, cy + 4.2 * s, 2.0 * s, col),
-        ]);
-    }
+    cmds.push(OverlayDrawCmd::Glyph {
+        kind: if right {
+            render_engine::OverlayGlyph::MediaNext
+        } else {
+            render_engine::OverlayGlyph::MediaPrevious
+        },
+        cx,
+        cy,
+        scale: s,
+        color: col,
+    });
 }

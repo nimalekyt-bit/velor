@@ -85,71 +85,14 @@ pub fn push_speaker_icon(
     fg: [f32; 4],
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
-    cmds.extend([
-        OverlayDrawCmd::RoundedPill {
-            x: cx - 6.0 * s,
-            y: cy - 2.2 * s,
-            w: 3.4 * s,
-            h: 4.4 * s,
-            radius: 1.0 * s,
-            fill: fg,
-            border: [0.0; 4],
-        },
-        OverlayDrawCmd::Line {
-            x1: cx - 3.0 * s,
-            y1: cy - 1.8 * s,
-            x2: cx - 0.5 * s,
-            y2: cy - 4.2 * s,
-            width: 1.8 * s,
-            color: fg,
-        },
-        OverlayDrawCmd::Line {
-            x1: cx - 3.0 * s,
-            y1: cy + 1.8 * s,
-            x2: cx - 0.5 * s,
-            y2: cy + 4.2 * s,
-            width: 1.8 * s,
-            color: fg,
-        },
-        OverlayDrawCmd::Line {
-            x1: cx - 0.5 * s,
-            y1: cy - 4.2 * s,
-            x2: cx - 0.5 * s,
-            y2: cy + 4.2 * s,
-            width: 1.8 * s,
-            color: fg,
-        },
-    ]);
-    if muted || volume < 0.02 {
-        cmds.push(OverlayDrawCmd::Line {
-            x1: cx + 2.2 * s,
-            y1: cy - 3.2 * s,
-            x2: cx + 6.8 * s,
-            y2: cy + 3.2 * s,
-            width: 1.5 * s,
-            color: [0.96, 0.36, 0.36, fg[3]],
-        });
-    } else {
-        let waves = if volume > 0.65 {
-            3
-        } else if volume > 0.25 {
-            2
-        } else {
-            1
-        };
-        for i in 0..waves {
-            let r = (3.0 + i as f32 * 2.2) * s;
-            cmds.push(OverlayDrawCmd::Arc {
-                cx: cx - 0.4 * s,
-                cy,
-                r,
-                start_deg: -42.0,
-                sweep_deg: 84.0,
-                width: 1.35 * s,
-                color: fg,
-            });
-        }
-    }
+    cmds.push(OverlayDrawCmd::Speaker {
+        cx,
+        cy,
+        scale: s,
+        volume,
+        muted,
+        color: fg,
+    });
 }
 
 pub fn push_search_icon(cx: f32, cy: f32, s: f32, fg: [f32; 4], cmds: &mut Vec<OverlayDrawCmd>) {
@@ -226,7 +169,13 @@ pub fn push_battery_icon(
     } else {
         [0.24, 0.84, 0.44, fg[3]]
     };
-    let fill_w = ((bw - 3.5 * s) * (pct as f32 / 100.0).clamp(0.12, 1.0)).max(2.5 * s);
+    let fill_w = if pct == 0 {
+        0.
+    } else {
+        ((bw - 3.5 * s) * (f32::from(pct.min(100)) / 100.))
+            .max(1.)
+            .min(bw - 3.5 * s)
+    };
     cmds.extend([
         OverlayDrawCmd::Text {
             text: format!("{pct}%"),
@@ -267,4 +216,32 @@ pub fn push_battery_icon(
             border: [0.0; 4],
         },
     ]);
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+    #[test]
+    fn low_battery_fill_does_not_claim_twelve_percent() {
+        let mut widths = Vec::new();
+        for pct in [0, 5, 50, 100] {
+            let mut commands = vec![];
+            push_battery_icon(0., 12., 1., pct, [1.; 4], &mut commands);
+            let widths_in_order: Vec<_> = commands
+                .iter()
+                .filter_map(|c| {
+                    if let OverlayDrawCmd::RoundedPill { w, .. } = c {
+                        Some(*w)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            widths.push(widths_in_order[1]);
+        }
+        assert_eq!(widths[0], 0.);
+        assert!(widths[1] <= 1.1);
+        assert_eq!(widths[2], 8.25);
+        assert_eq!(widths[3], 16.5);
+    }
 }

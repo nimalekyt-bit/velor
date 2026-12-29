@@ -15,7 +15,7 @@ pub mod preview;
 pub mod scheduler;
 pub mod shader_compiler;
 
-pub use d2d_overlay::{D2DOverlayRenderer, OverlayDrawCmd, OverlayTextAlign};
+pub use d2d_overlay::{D2DOverlayRenderer, OverlayDrawCmd, OverlayGlyph, OverlayTextAlign};
 pub use dcomp_surface::DCompSurface;
 pub use device::{GpuDevice, HardwareProbe};
 pub use materials::{

@@ -7,6 +7,13 @@ pub enum OverlayTextAlign {
 
 #[derive(Debug, Clone)]
 pub enum OverlayDrawCmd {
+    Glyph {
+        kind: OverlayGlyph,
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        color: [f32; 4],
+    },
     TabularText {
         text: String,
         x: f32,
@@ -90,6 +97,14 @@ pub enum OverlayDrawCmd {
         scale: f32,
         color: [f32; 4],
     },
+    Speaker {
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        volume: f32,
+        muted: bool,
+        color: [f32; 4],
+    },
     PushClipRounded {
         x: f32,
         y: f32,
@@ -98,4 +113,13 @@ pub enum OverlayDrawCmd {
         radius: f32,
     },
     PopClip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayGlyph {
+    MediaPrevious,
+    MediaNext,
+    Shield,
+    Gear,
+    Sun,
 }
