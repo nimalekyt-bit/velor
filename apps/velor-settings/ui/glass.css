@@ -1,0 +1,78 @@
+/* Only DWM supplies the window backdrop. Wallpaper stays inside the preview. */
+html .shell{isolation:isolate;background:#192433}
+html.dwm .shell{background:linear-gradient(140deg,rgba(16,27,44,.38),rgba(9,18,31,.42))}
+html.dwm .content{color:white;text-shadow:0 1px 4px #0006}
+html.dwm .sidebar{color:white}
+.window-lens{
+  position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:inherit;
+  box-shadow:inset 0 1px #ffffff42,inset 1px 0 #ffffff18,inset -1px -1px #ffffff1a;
+  opacity:var(--specular,1);
+  background:radial-gradient(190px circle at var(--lx,20%) var(--ly,0%),#eaf8ff0d,transparent);
+}
+html.dwm .shell:before{background:none}
+html.dwm .sidebar{background:linear-gradient(148deg,#f5faff10,transparent 50%),#101e3652}
+html.dwm :is(.quick-glass,.glass-card,.soundscape){background-color:#08111e52}
+.shell .nav-group,.shell .row-hint,.shell .sec-meta{color:#dfeafaDB}
+.shell .row-label,.shell .sec-title{color:var(--velor-contrast,#f5f9ff)}
+@media(prefers-reduced-transparency:reduce){html.dwm .shell{background:#192433!important}}
+@media(forced-colors:active){html .shell,html.dwm .shell{background:Canvas!important;color:CanvasText}.window-lens{display:none}}
+
+/* Clip the composited preview, including scaled images and optical layers. */
+.shell :is(.style-option,.theme-card,.active-profile,.glass-card,.quick-glass,.soundscape,.stage){
+ position:relative;isolation:isolate;overflow:hidden;
+ clip-path:inset(0 round var(--edge-radius,20px));border-radius:var(--edge-radius,20px);
+}
+.shell :is(.style-option,.theme-card){--edge-radius:18px}
+.shell .stage{--edge-radius:26px}
+.shell .content[data-tab=appearance] .style-option .swatch,
+.shell .theme-card .tc-scene{border-radius:17px 17px 0 0;overflow:hidden;backdrop-filter:none;clip-path:inset(0 round 17px 17px 0 0)}
+.shell .style-option .swatch > img{border-radius:inherit}
+.shell .style-option .style-card-copy,.shell .theme-card .tc-foot{border-radius:0 0 17px 17px}
+.shell .glass-edge{
+ display:block;position:absolute;inset:0;z-index:5;pointer-events:none;border-radius:inherit;
+ background:linear-gradient(90deg,#d2f5ff33,transparent 8px,transparent calc(100% - 8px),#a5dcff35),
+ linear-gradient(177deg,#e3f8ff14,transparent 26%,transparent 78%,#aadaff0c);
+ box-shadow:inset 1px 1px 1px #f2fcff70,inset -1px -1px 1px #c4ecff4a,inset 0 0 6px #b4e4ff28;
+ mask:linear-gradient(to right,#000,transparent 13px,transparent calc(100% - 13px),#000),linear-gradient(to bottom,#000,transparent 11px,transparent calc(100% - 11px),#000);
+}
+.shell .glass-edge:before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;
+ background:linear-gradient(134deg,#fcffffde,transparent 27%,#ecfcff3b 62%,#d8f4ffac);
+ mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+.shell :is(.style-option,.theme-card):is(:hover,:focus-visible,[aria-pressed=true])>.glass-edge{
+ box-shadow:inset 0 0 0 1.5px var(--sample,#bcf0ff),inset 0 0 10px #baeaff48}
+.shell .style-option[aria-pressed=true]>.glass-edge{
+ box-shadow:inset 0 0 0 2px var(--sample),inset 0 0 12px var(--plate)
+}
+.shell :is(.style-option,.theme-card):focus-visible{outline:2px solid white;outline-offset:-4px}
+@media(forced-colors:active),(prefers-reduced-transparency:reduce){.shell .glass-edge{display:none}}
+
+.shell .glass-edge.picture-lens{z-index:1;background:none;box-shadow:none;
+ mask:linear-gradient(90deg,#000,transparent 12px,transparent calc(100% - 12px),#000),linear-gradient(#000,transparent 10px)}
+.shell .picture-lens:before{display:none}
+html.dwm .shell .page-head,html.dwm .shell .sec-title,html.dwm .shell .brand{ text-shadow:0 1px 4px #0008 }
+html.dwm .shell :is(.glass-card,.quick-glass,.soundscape){background-color:#0b1a3264}
+
+/* DWM already blurs the window. Avoid repeated full-surface blur passes. */
+.shell :is(.sidebar,.glass-card,.quick-glass,.soundscape,.active-profile,.quiet,.theme-card,.scene-actions button,.mini-dock,.sample-dock,.style-option,.stage,.row,.seg,.seg-thumb){backdrop-filter:none!important}
+html.dwm .shell{background:linear-gradient(141deg,#d4f6ff2e,transparent 28%,transparent 69%,#b1ccff18),rgba(10,24,42,.25);box-shadow:inset 0 1px 1px #ffffff70,inset 1px 0 #ebfaff42,inset -1px -1px 1px #c0e6ff40,inset 0 0 14px #c8edff1a}
+.shell .window-lens{inset:0 auto auto 0;width:360px;height:360px;background:radial-gradient(closest-side,#dbf7ff29,transparent);box-shadow:none;will-change:transform}
+@media not (forced-colors:active) {
+  /* DWM shows the desktop. Two narrow directional highlights define the
+     curved outer edge without duplicating the desktop or filtering content. */
+  html.dwm:not(.maximized) .shell::after{
+    content:"";display:block;position:absolute;inset:0;z-index:20;pointer-events:none;
+    width:auto;height:auto;filter:none;mask-image:none;
+    border-radius:inherit;box-shadow:inset 1px 1px 1px #f5fdff91,inset -1px -1px 1px #bedff961;
+    opacity:var(--specular,1);
+    background:linear-gradient(90deg,#dcf8ff32,transparent 8px,transparent calc(100% - 8px),#afe2ff2a),
+      linear-gradient(180deg,#eafaff1f,transparent 9px,transparent calc(100% - 9px),#b5ddff17);
+  }
+  html.dwm .shell .page-title,html.dwm .shell .sec-title{color:#fff;text-shadow:0 1px 4px #0009}
+  html.dwm .shell .nav-group,html.dwm .shell .sec-meta{color:#eff6ffed}
+}
+@media(prefers-reduced-motion:reduce){.shell .window-lens{display:none}}
+.shell .content{overscroll-behavior:contain;scroll-behavior:auto}
+.shell .nav-pill{will-change:transform}
+html body #searchBox #searchInput:is(:focus,:focus-visible){outline:none!important;box-shadow:none!important;border:0!important}
+.sidebar #searchBox:has(input:focus-visible){border-color:#d5f2ff8a}
+@media(forced-colors:active){.sidebar #searchBox:focus-within{outline:2px solid Highlight}}

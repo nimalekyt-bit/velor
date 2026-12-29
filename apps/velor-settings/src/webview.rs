@@ -147,12 +147,16 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
             return;
         }
         let wake=if shown{next_probe}else{reveal_deadline};
-        *control_flow=ControlFlow::WaitUntil(pending_close.map_or(wake,|deadline|deadline.min(wake)));
+        *control_flow=if parked && pending_close.is_none(){
+            ControlFlow::Wait
+        }else{
+            ControlFlow::WaitUntil(pending_close.map_or(wake,|deadline|deadline.min(wake)))
+        };
         match event {
             Event::NewEvents(StartCause::Init) => {}
-            Event::NewEvents(StartCause::ResumeTimeReached {..}) if shown=>{
+            Event::NewEvents(StartCause::ResumeTimeReached {..}) if shown && !parked=>{
                 next_probe=now+Duration::from_secs(3);
-                if parked || window.is_minimized() || busy || !window.is_focused() || pending_close.is_some(){
+                if window.is_minimized() || busy || !window.is_focused() || pending_close.is_some(){
                     last_response=now;
                 }else if retries<2 {
                     if now.duration_since(last_response)>Duration::from_secs(12){
@@ -178,6 +182,8 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                 last_response=Instant::now();
                 if parked{
                     parked=false;
+                    next_probe=now+Duration::from_secs(3);
+                    *control_flow=ControlFlow::WaitUntil(next_probe);
                     let _=webview.evaluate_script("window.__parked=false;window.dispatchEvent(new Event('velor-reopen'))");
                     let script=backend.reload_if_changed();
                     if pins!=backend.pins(){
@@ -200,6 +206,8 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) if !shown => {
                 shown = true;
+                next_probe=now+Duration::from_secs(3);
+                *control_flow=ControlFlow::WaitUntil(next_probe);
                 window.set_visible(true);
                 window.set_focus();
             }
@@ -265,6 +273,8 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                             let _ = ipc.send(IpcCommand::GetStats);
                             if !shown {
                                 shown = true;
+                                next_probe=now+Duration::from_secs(3);
+                                *control_flow=ControlFlow::WaitUntil(next_probe);
                                 window.set_visible(true);
                                 window.set_focus();
                             }
@@ -284,7 +294,8 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                         "close" if managed && ready && !busy=>{
                             parked=true;
                             window.set_visible(false);
-                            let _=webview.evaluate_script("window.__parked=true");
+                            *control_flow=ControlFlow::Wait;
+                            let _=webview.evaluate_script("window.__parked=true;window.dispatchEvent(new Event('velor-park'))");
                         }
                         "close" => *control_flow = ControlFlow::Exit,
                         _ => {

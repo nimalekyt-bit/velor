@@ -1,0 +1,34 @@
+/* Warm desktop colours remain visible between panes. Restrict contrast
+   treatment to the text and the controls that sit on top of the glass. */
+@media not (forced-colors:active){
+ html.dwm .shell .sidebar{
+    background:linear-gradient(133deg,#edfaff28,transparent 37%,#b3dfff0d),#0b19375e;
+    box-shadow:inset 1px 1px 1px #ffffff62,inset -1px -1px 1px #bfe7ff40,inset 0 0 10px #bedcff1a,0 8px 22px #06112820;
+ }
+ html.dwm .shell :is(.nav-item,.nav-group,.sec-title,.page-title,.sec-meta,.brand,.row-label,.row-hint){
+   text-shadow:0 1px 3px #03102caa,0 0 9px #06102659;
+ }
+ html.dwm:not(.maximized) .shell::after{
+    background:linear-gradient(90deg,#ebfcff54,#d4f3ff0d 5px,transparent 12px,transparent calc(100% - 12px),#b9dfff12 calc(100% - 4px),#e0fdff42),
+      linear-gradient(180deg,#f3fcff5c,transparent 7px,transparent calc(100% - 8px),#b3e4ff40);
+ }
+ html.dwm .shell .titlebar{background:linear-gradient(#e8f8ff15,transparent)}
+ html.dwm .shell .nav-pill{background:linear-gradient(117deg,#d6f5ff38,#c9ecff0a),rgba(var(--accent-rgb),.27)}
+}
+
+/* DWM supplies pixels outside WebView's compositing tree. Dark ink under
+   the small labels keeps them legible on bright desktops without tinting
+   the window or requiring a screen capture. */
+@media not (forced-colors:active) {
+  html.dwm .shell .page-tools :is(#compare, #undo):disabled {
+    color:var(--velor-contrast,#f5f9ff);
+    opacity:.83;
+    background-color:#08193252;
+    text-shadow:0 1px 3px #021232b0;
+  }
+  html.dwm .shell .status-pill {
+    background-color:#08172e55;
+    text-shadow:0 1px 3px #02123299;
+  }
+  html.dwm .shell .status-pill:not(.live) { color:#ecf5ffe0 }
+}

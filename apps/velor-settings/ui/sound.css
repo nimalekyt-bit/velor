@@ -1,0 +1,184 @@
+.audio-reflection{position:absolute;pointer-events:none;opacity:0;z-index:19;will-change:transform,opacity;contain:strict}
+.audio-edge-0,.audio-edge-2{left:8%;width:84%;height:53px}
+.audio-edge-0{bottom:0;transform-origin:bottom;background:radial-gradient(ellipse 50% 100% at 50% 100%,rgba(var(--reflection,var(--glow-rgb)),.52),transparent),radial-gradient(ellipse 39% 5px at 50% 100%,#b2faff,transparent)}
+.audio-edge-1{left:0;top:8%;width:54px;height:84%;transform-origin:left;background:radial-gradient(ellipse 100% 50% at 0 50%,rgba(var(--reflection,79,250,229),.32),transparent),radial-gradient(ellipse 5px 35% at 0 50%,#96fff5,transparent)}
+.audio-edge-2{top:0;transform-origin:top;background:radial-gradient(ellipse 50% 100% at 50% 0,rgba(var(--reflection,172,146,255),.4),transparent),radial-gradient(ellipse 39% 5px at 50% 0,#d2bcff,transparent)}
+.shell .soundscape{padding:17px}
+.soundscape .sound-live{font-size:11px;letter-spacing:.01em;min-width:87px}
+.input-level,.freq-track>div{height:4px;border-radius:5px;background:#d7efff1c;overflow:hidden;flex:1}
+.input-level i,.freq-track i{display:block;height:100%;transform-origin:left;transform:scaleX(0);background:linear-gradient(90deg,rgb(var(--glow-rgb)),#78fbe4);transition:transform .07s linear}
+.soundscape .scope-shell{border-radius:var(--velor-pill,16px);overflow:hidden;display:flex;flex-direction:column;margin:10px 0 12px;padding:9px 13px 11px;background:radial-gradient(ellipse at 32% 20%,rgba(var(--glow-rgb),.13),transparent 70%),#030b1c80;border:1px solid #d3eeff24;box-shadow:inset 0 1px #fff1}
+.scope-tags{order:-1;display:flex;gap:15px;align-items:center;color:#fff;font-size:12px}
+.scope-style{font-weight:550;font-size:13px}
+.try-audio{margin-left:auto;border:1px solid #e2f5ff30;border-radius:12px;padding:5px 11px;color:#dfedff;background:#cce8ff10;font:inherit;cursor:pointer}
+.try-audio:is(:hover,[aria-pressed=true]){background:rgba(var(--glow-rgb),.35)}
+.demo-label{display:none;color:#ffcc8a}
+.demoing .demo-label{display:block}
+.signal-view{width:100%;height:80px;display:block;pointer-events:none}
+.freq-bank{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:19px}
+.freq-track{display:flex;align-items:center;gap:7px;font-size:11px;color:#d9eaff;min-width:0}
+.freq-track output{color:#f0f7ff;width:33px;text-align:right;font-variant-numeric:tabular-nums}
+.freq-track:nth-child(1) i{background:rgb(var(--glow-rgb))}
+.freq-track:nth-child(2) i{background:#65ede5}
+.freq-track:nth-child(3) i{background:#bbabff}
+.shell .soundscape .sound-channel-text b{font-size:12px}
+.shell .soundscape .soundscape-summary p,.shell .soundscape .sound-source{font-size:11.5px;color:#dfefffcb}
+.shell .soundscape .soundscape-summary{flex-direction:row;align-items:center;gap:9px}
+.shell .soundscape .soundscape-foot{display:flex;flex-wrap:wrap;row-gap:3px}
+@media(max-width:935px){.freq-bank{gap:10px}.freq-track{gap:4px}.shell .soundscape{padding:13px}}
+@media(prefers-reduced-motion:reduce){.audio-reflection{transition:none}.freq-track i{transition:none}}
+@media(forced-colors:active){.audio-reflection{display:none}.freq-track i{background:Highlight}}
+
+.style-signal{width:100%;max-width:108px;height:24px;display:block}
+.sound-modes button:not([aria-pressed=true]) .style-signal{opacity:.78}
+.shell .sound-channel-text small{color:#c5daedca}
+.shell .soundscape .sound-master{font-size:12px}
+.stage[data-edge=left] .dock-capsule .dock-audio,.stage[data-edge=right] .dock-capsule .dock-audio{display:block;width:calc(var(--vertical-length,180px));transform-origin:0 0;top:12px;bottom:auto}
+.stage[data-edge=left] .dock-capsule .dock-audio{left:24px;transform:rotate(90deg)}
+.stage[data-edge=right] .dock-capsule .dock-audio{left:100%;transform:rotate(90deg) scaleY(-1)}
+.stage[data-edge=top] .dock-audio{top:0;bottom:auto;transform:scaleY(-1)}
+
+/* Sound studio. Put light on the glass edges, leaving the spectrum uncluttered. */
+.shell .soundscape .soundscape-brand small{display:none}
+.shell .soundscape .soundscape-brand strong{font-size:18px;letter-spacing:-.35px;font-weight:600}
+.shell .soundscape .soundscape-brand{min-width:0;gap:9px}
+.shell .soundscape :is(.soundscape-icon,.sound-channel-icon){
+  background:none;box-shadow:none;border:0;flex:none;width:34px;height:34px;
+}
+.shell .soundscape svg.optic{width:31px;height:31px;flex:none;filter:drop-shadow(0 3px 3px #010a204d)}
+.shell .soundscape .soundscape-icon svg.optic{width:35px;height:35px}
+.shell .soundscape .sound-master{padding:5px 10px;border-radius:var(--velor-pill,16px)}
+.shell .soundscape .sound-master>span:after{background:var(--pearl);box-shadow:var(--lip)}
+.shell .soundscape .soundscape-summary{margin-top:2px}
+.shell .soundscape .input-level{height:3px}
+.shell .soundscape .scope-shell{
+  border-radius:var(--velor-radius,20px);isolation:isolate;position:relative;margin:10px 0 13px;padding:10px 14px 12px;
+  background:radial-gradient(ellipse at 0 20%,#4caeff24,transparent 52%),radial-gradient(ellipse at 105% 108%,#8063fd30,transparent 58%),#050f20a8;
+  border:1px solid #cdf3ff38;box-shadow:inset 0 1px #d2ebff38,inset 0 -1px #cbefff0f;
+}
+.shell .soundscape .scope-shell:before{
+  content:"";position:absolute;pointer-events:none;z-index:-1;inset:0;border-radius:inherit;
+  background:linear-gradient(100deg,#d7fbff1c,transparent 3% 97%,#b4cfff12),
+    radial-gradient(ellipse 45% 1px at 29% 0%,#efffff98,transparent);
+}
+.shell .soundscape .scope-style{font-size:14px;font-weight:550}
+.shell .soundscape .try-audio{border-radius:var(--velor-pill,16px);border-top-color:#e7fbff54;box-shadow:inset 0 1px #fff1}
+.shell .soundscape .signal-view{height:clamp(70px,11vh,110px)}
+.shell .soundscape .freq-track{font-size:11.5px;font-weight:500}
+.sound-presets{display:grid;gap:8px}
+.preset-actions{display:flex;align-items:center;gap:10px;min-height:25px}
+.preset-actions b{font-weight:550;font-size:13.5px;letter-spacing:0;color:#f2faff;margin-right:auto}
+.preset-actions button{font:500 12px "Segoe UI",sans-serif;color:#bce9ff;cursor:pointer;border:0;background:none;padding:5px 7px;border-radius:11px}
+.preset-actions .sound-store{border:1px solid #d5f4ff38;background:linear-gradient(135deg,#8cdcff20,#a6d9ff0a);padding-inline:10px;border-radius:15px}
+.preset-actions button:hover:enabled{background:#b7eaff20;color:#fff}
+.preset-actions button:disabled{opacity:.5;cursor:default}
+.preset-options{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.preset-options button{--tint:174,150,255;position:relative;display:flex;align-items:center;justify-content:center;
+  gap:6px;min-width:0;height:48px;border:1px solid #d7f4ff24;border-radius:var(--velor-pill,16px);cursor:pointer;
+  background:radial-gradient(ellipse at 13% 100%,rgba(var(--tint),.16),transparent 82%),linear-gradient(156deg,#d5efff0d,#d9f6ff03);
+  box-shadow:inset 0 1px #ffffff18,0 4px 8px #06102019;
+  font:500 12.5px "Segoe UI",sans-serif;color:#f5faff;transition:transform .22s var(--spring),border-color .18s,box-shadow .22s;
+}
+.preset-options button:nth-child(2){--tint:93,239,218}
+.preset-options button:nth-child(3){--tint:255,144,92}
+.preset-options button:nth-child(4){--tint:240,156,255}
+.preset-options button:last-child{--tint:113,187,255}
+.shell .soundscape .preset-options svg.optic{width:26px;height:26px;transition:transform .24s var(--spring)}
+.preset-options button:disabled{opacity:.56;cursor:default}
+.preset-options button[aria-pressed=true]{border-color:rgba(var(--tint),.9);background:linear-gradient(138deg,rgba(var(--tint),.36),rgba(var(--tint),.12));box-shadow:inset 0 1px #fff5,0 4px 15px rgba(var(--tint),.14);color:#fff}
+.preset-options button:enabled:hover{border-color:rgba(var(--tint),.7);transform:translateY(-1px)}
+.preset-options button:enabled:hover svg{transform:scale(1.12)}
+.preset-options button:active{transform:scale(.97)}
+.sound-presets .preset-info{margin:0;padding-inline:2px;color:#e5f1ffce;font-size:12px;line-height:17px}
+.shell .soundscape .sound-channels{margin-top:13px;gap:9px}
+.shell .soundscape .sound-channel{padding:10px 12px;border-radius:17px;gap:10px;
+  background:#08213533;border:1px solid #dbf0ff1f;box-shadow:inset 0 1px #ffffff0d}
+.shell .soundscape .sound-channel[aria-pressed=true]{
+  background:linear-gradient(148deg,#def9ff12,transparent 70%),#b8e9ff08;
+  border-color:#d8f2ff30;box-shadow:inset 0 1px #dcefff21,inset 0 0 13px #91dfff08
+}
+.shell .soundscape .sound-channel[aria-pressed=false] svg{opacity:.64;filter:saturate(.3)}
+.shell .soundscape .sound-channel:hover{border-color:#bcf0ff75}
+.shell .soundscape .sound-channel-text b{font-size:13px;font-weight:550;line-height:17px;letter-spacing:0}
+.shell .soundscape .sound-channel-text small{font-size:11.5px;line-height:15px;color:#dfedffd6}
+.shell .soundscape .sound-channel-state{display:block;flex:none;position:relative;width:32px;height:19px;
+  border:1px solid #d3eaff46;background:#07162d66;box-shadow:inset 0 1px 2px #06112766;border-radius:var(--velor-pill,16px)}
+.shell .soundscape .sound-channel-state:after{content:"";position:absolute;left:2px;top:2px;width:13px;height:13px;
+  background:var(--pearl);box-shadow:var(--lip);border-radius:50%;transition:transform .24s var(--spring)}
+.shell .soundscape .sound-channel[aria-pressed=true] .sound-channel-state{background:linear-gradient(120deg,#1986de,#44c9fa);box-shadow:inset 0 1px #dcffff33,0 2px 10px #4faaff33}
+.shell .soundscape .sound-channel[aria-pressed=true] .sound-channel-state:after{transform:translateX(13px)}
+.shell .soundscape .soundscape-foot{margin-top:16px;padding-top:13px}
+.shell .soundscape .soundscape-foot>span:first-child{font-size:11px;letter-spacing:.045em;color:#e6f5ffcf;font-weight:550}
+.shell .soundscape .sound-modes{gap:7px;padding:0;border:0;background:none}
+.shell .soundscape .sound-modes button{border-radius:14px;box-shadow:inset 0 1px #ffffff10;border-color:#d9f2ff20;color:#dbedff;background:#05152a40}
+.shell .soundscape .sound-modes button[aria-pressed=true]{border-color:#b5eeffb3;color:#fff;background:rgba(var(--accent-rgb),.24)}
+.shell .soundscape .sound-modes button>b{font-size:12px;font-weight:500}
+.shell .soundscape button:focus-visible{outline:2px solid #ddf8ff;outline-offset:2px}
+@media(max-width:940px){
+  .shell .soundscape .sound-channel{padding:9px;gap:7px}
+  .shell .soundscape .sound-channel-text b{font-size:12.5px}
+  .preset-options{gap:6px}.preset-options button{gap:4px;font-size:12px;padding-inline:4px}
+  .shell .soundscape .preset-options svg.optic{width:23px;height:23px}
+}
+@media(forced-colors:active){.shell .soundscape [aria-pressed=true]{outline:2px solid Highlight;outline-offset:-3px}}
+
+.shell .soundscape :is(.sound-modes,.soundscape-foot)[hidden]{display:none}
+.shell .soundscape .motion-control{padding-inline:3px}
+@media(forced-colors:active){.surface-bank button[aria-pressed=true]{outline:2px solid Highlight}}
+
+.shell .soundscape .range-row[hidden]{display:none}
+
+/* The studio uses an independent miniature desktop, clipped inside its lens. */
+.shell .soundscape .resonance-mini{height:clamp(130px,20vh,188px);position:relative;isolation:isolate;
+  border:1px solid #d2eaff36;overflow:hidden;border-radius:15px;margin:9px 0 11px;background:#0b1932}
+.resonance-mini .mini-wall{position:absolute;inset:0;background:center 54%/cover;opacity:.74}
+.resonance-mini .mini-menu{position:absolute;inset:0 0 auto;height:19%;padding:0 3%;font-size:11px;
+  display:flex;align-items:center;justify-content:space-between;background:#09182c91;border-bottom:1px solid #e1f5ff42;color:white}
+.resonance-mini .mini-menu>*{position:relative;z-index:3;text-shadow:0 1px 3px #0009}
+.resonance-mini .mini-base,.resonance-mini .mini-apps{position:absolute;top:49.9%;left:50%;transform:translateX(-50%);
+  width:60%;height:40%;border-radius:clamp(17px,2.7vh,26px);display:flex;align-items:center;justify-content:space-evenly}
+.resonance-mini .mini-base{background:linear-gradient(170deg,#d6f2ff4f,#19263d62),#10234574;
+  border:1px solid #def7ff99;box-shadow:inset 1px 1px 2px #ffffff7a,inset -2px -3px 5px #ceecff3d,0 6px 13px #01091455}
+.resonance-mini .mini-apps{z-index:2;pointer-events:none}
+.resonance-mini .mini-apps span{height:auto;width:11%;max-width:49px;aspect-ratio:1;display:grid;place-items:center;position:relative}
+.resonance-mini .mini-apps span:nth-child(3):after,.resonance-mini .mini-apps span:nth-child(5):after{
+  content:"";position:absolute;bottom:-3px;left:50%;width:4px;height:4px;border-radius:99px;background:#fff;box-shadow:0 0 5px #c6efff}
+.shell .soundscape .mini-apps :is(svg.optic,img){width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 2px 2px #03142d91)}
+.shell .soundscape .resonance-mini .signal-view{position:absolute;inset:0;width:100%;height:100%;z-index:1}
+.shell .soundscape .preset-options{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.shell .soundscape .preset-options button{height:44px;justify-content:flex-start;padding-left:10%;font-size:13px}
+.shell .soundscape .preset-options button[data-scene=mercury]{--tint:162,200,255}
+.shell .soundscape .preset-options button[data-scene=aurora]{--tint:145,133,246}
+.shell .soundscape .preset-options button[data-scene=echo]{--tint:109,232,228}
+.shell .soundscape .preset-options button[data-scene=stardust]{--tint:255,191,129}
+.shell .soundscape .preset-options button[aria-pressed=true]{border-color:rgb(var(--res-palette,158,217,255));box-shadow:inset 0 1px #ffffff52,0 0 12px rgba(var(--res-palette,158,217,255),.16)}
+.shell .soundscape .preset-info{min-height:18px;color:#deedffdf}
+.tuning-title{display:grid;gap:3px;padding:16px 2px 8px;margin-top:14px;border-top:1px solid #cde6ff26}
+.tuning-title b,.sound-share summary{font-size:14px;font-weight:560;color:white}
+.tuning-title small,.sound-share p,#paletteSource{font-size:12px;line-height:17px;color:#d4e7f8bf}
+.tuning-selects{display:flex;align-items:center;gap:14px;padding:8px 0;min-height:48px}
+.tuning-pick{display:flex;align-items:center;gap:10px;font-size:13px;color:#eef9ff;flex:1}
+.tuning-pick select{flex:1;min-width:0;font:500 13px "Segoe UI",sans-serif;cursor:pointer;color:#f4faff;
+  border-radius:12px;border:1px solid #e9faff38;background:#9dcbff0d;box-shadow:inset 0 1px #ffffff20;padding:8px}
+.tuning-pick option{background:#16263a;color:#ebf7ff}
+.shell .tuning-selects input[hidden]{display:none}
+.sound-tuning .range-row .row-hint{display:block;margin-top:3px;font-size:11.5px;line-height:15px}
+.shell .soundscape .sound-tuning .range-row{padding:9px 3px;min-height:48px}
+.sound-tuning .material-symbol{display:none}
+.sound-share{padding:13px 0 2px;border-top:1px solid #ceddf529}
+.sound-share summary{cursor:pointer}
+.sound-share textarea{border:1px solid #f4faff3d;box-sizing:border-box;display:block;border-radius:12px;
+  background:#020e2157;color:#cdecff;width:100%;user-select:text;padding:9px;resize:vertical;font:12px Consolas,monospace}
+.sound-share>div{display:flex;align-items:center;gap:10px;margin-top:10px}
+.sound-share button{padding:7px 13px;border-radius:13px;border:1px solid #e1efff33;color:#effaff;background:#85baff1e}
+.sound-share button:hover{background:#89bdf640}
+.sound-share span{font-size:12px;color:#bcefff}
+@media(max-width:940px){
+  .shell .soundscape .preset-options button{padding-left:6%;font-size:12px}
+  .tuning-pick{font-size:12px;gap:6px}
+}
+@media(forced-colors:active){.sound-tuning select{border-color:ButtonText}}
+
+.stage .dock-capsule #dockAudio{height:var(--panel-depth,100%);border-radius:inherit;pointer-events:none;z-index:1}
+.stage[data-edge=left] .dock-capsule #dockAudio{left:var(--panel-depth,100%)}
+.stage[data-edge=right] .dock-capsule #dockAudio{left:0}

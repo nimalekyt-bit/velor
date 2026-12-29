@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 use win_platform::wallpaper::{
     WALLPAPER_PRESETS, apply_wallpaper_path, generate_and_apply_preset, pick_custom_wallpaper_file,
-    query_current_wallpaper, resolve_bundled_wallpaper,
+    query_current_wallpaper,
 };
 
 const I18N_KEYS: &[&str] = &[
@@ -382,81 +382,10 @@ fn merge_settings(latest: VelorConfig, msg: &Value) -> Option<VelorConfig> {
     serde_json::from_value(merged).ok()
 }
 
-pub fn serve_asset(path: &str) -> (Vec<u8>, &'static str) {
-    match path {
-        "index.html" | "" => (
-            include_bytes!("../ui/index.html").to_vec(),
-            "text/html; charset=utf-8",
-        ),
-        "signature.css" => (
-            include_bytes!("../ui/signature.css").to_vec(),
-            "text/css; charset=utf-8",
-        ),
-        "prism.css" => (
-            include_bytes!("../ui/prism.css").to_vec(),
-            "text/css; charset=utf-8",
-        ),
-        "prism.js" => (
-            include_bytes!("../ui/prism.js").to_vec(),
-            "application/javascript; charset=utf-8",
-        ),
-        "style.css" => (
-            include_bytes!("../ui/style.css").to_vec(),
-            "text/css; charset=utf-8",
-        ),
-        "app.js" => (
-            include_bytes!("../ui/app.js").to_vec(),
-            "application/javascript; charset=utf-8",
-        ),
-        "live-stage.js" => (
-            include_bytes!("../ui/live-stage.js").to_vec(),
-            "application/javascript; charset=utf-8",
-        ),
-        "icons.js" => (
-            include_bytes!("../ui/icons.js").to_vec(),
-            "application/javascript; charset=utf-8",
-        ),
-        "assets/sonoma.jpg" => (
-            include_bytes!("../../../assets/wallpapers/sonoma_horizon.jpg").to_vec(),
-            "image/jpeg",
-        ),
-        "assets/logo.png" => (
-            include_bytes!("../../../assets/branding/velor-icon.png").to_vec(),
-            "image/png",
-        ),
-        "assets/branding/wizard_banner.bmp" => (
-            include_bytes!("../../../assets/branding/wizard_banner.bmp").to_vec(),
-            "image/bmp",
-        ),
-        "assets/previews/live_mesh.png" => (
-            include_bytes!("../../../assets/previews/live_mesh.png").to_vec(),
-            "image/png",
-        ),
-        "assets/previews/live_aurora.png" => (
-            include_bytes!("../../../assets/previews/live_aurora.png").to_vec(),
-            "image/png",
-        ),
-        "assets/previews/live_rain.png" => (
-            include_bytes!("../../../assets/previews/live_rain.png").to_vec(),
-            "image/png",
-        ),
-        "assets/previews/live_stars.png" => (
-            include_bytes!("../../../assets/previews/live_stars.png").to_vec(),
-            "image/png",
-        ),
-        other => {
-            if let Some(id) = other
-                .strip_prefix("assets/wallpapers/")
-                .and_then(|s| s.strip_suffix(".jpg"))
-                && let Some(p) = resolve_bundled_wallpaper(id)
-                && let Ok(bytes) = std::fs::read(p)
-            {
-                return (bytes, "image/jpeg");
-            }
-            (Vec::new(), "application/octet-stream")
-        }
-    }
-}
+pub use assets::serve_asset;
+
+#[path = "assets.rs"]
+mod assets;
 
 #[cfg(test)]
 mod tests {
