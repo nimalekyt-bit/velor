@@ -389,7 +389,7 @@ html.dwm .sidebar{color:white}
   background:radial-gradient(190px circle at var(--lx,20%) var(--ly,0%),#eaf8ff0d,transparent);
 }
 html.dwm .shell:before{background:none}
-html.dwm .sidebar{background:linear-gradient(148deg,#f5faff10,transparent 50%),#0c152159}
+html.dwm .sidebar{background:linear-gradient(148deg,#f5faff10,transparent 50%),#101e3652}
 html.dwm :is(.quick-glass,.glass-card,.soundscape){background-color:#08111e52}
 .shell .nav-group,.shell .row-hint,.shell .sec-meta{color:#dfeafaDB}
 .shell .row-label,.shell .sec-title{color:#f5f9ff}
@@ -426,12 +426,12 @@ html.dwm :is(.quick-glass,.glass-card,.soundscape){background-color:#08111e52}
  mask:linear-gradient(90deg,#000,transparent 12px,transparent calc(100% - 12px),#000),linear-gradient(#000,transparent 10px)}
 .shell .picture-lens:before{display:none}
 html.dwm .shell .page-head,html.dwm .shell .sec-title,html.dwm .shell .brand{ text-shadow:0 1px 4px #0008 }
-html.dwm .shell :is(.glass-card,.quick-glass,.soundscape){background-color:#06112471}
+html.dwm .shell :is(.glass-card,.quick-glass,.soundscape){background-color:#0b1a3264}
 
 /* DWM already blurs the window. Avoid repeated full-surface blur passes. */
 .shell :is(.sidebar,.glass-card,.quick-glass,.soundscape,.active-profile,.quiet,.theme-card,.scene-actions button,.mini-dock,.sample-dock,.style-option,.stage,.row,.seg,.seg-thumb){backdrop-filter:none!important}
-html.dwm .shell{background:linear-gradient(142deg,#b4dfff18,transparent 36%,#080e1b17),rgba(7,14,25,.19);box-shadow:inset 0 1px 1px #ffffff70,inset 1px 0 #ebfaff42,inset -1px -1px 1px #c0e6ff40,inset 0 0 14px #c8edff1a}
-.shell .window-lens{inset:0 auto auto 0;width:360px;height:360px;background:radial-gradient(closest-side,#dbf7ff1b,transparent);box-shadow:none;will-change:transform}
+html.dwm .shell{background:linear-gradient(141deg,#d4f6ff2e,transparent 28%,transparent 69%,#b1ccff18),rgba(10,24,42,.25);box-shadow:inset 0 1px 1px #ffffff70,inset 1px 0 #ebfaff42,inset -1px -1px 1px #c0e6ff40,inset 0 0 14px #c8edff1a}
+.shell .window-lens{inset:0 auto auto 0;width:360px;height:360px;background:radial-gradient(closest-side,#dbf7ff29,transparent);box-shadow:none;will-change:transform}
 @media not (forced-colors:active) {
   /* DWM shows the desktop. Two narrow directional highlights define the
      curved outer edge without duplicating the desktop or filtering content. */
@@ -455,9 +455,9 @@ html body #searchBox #searchInput:is(:focus,:focus-visible){outline:none!importa
 
 .audio-reflection{position:absolute;pointer-events:none;opacity:0;z-index:19;will-change:transform,opacity;contain:strict}
 .audio-edge-0,.audio-edge-2{left:8%;width:84%;height:53px}
-.audio-edge-0{bottom:0;transform-origin:bottom;background:radial-gradient(ellipse 50% 100% at 50% 100%,rgba(var(--glow-rgb),.52),transparent),radial-gradient(ellipse 39% 5px at 50% 100%,#b2faff,transparent)}
-.audio-edge-1{left:0;top:8%;width:54px;height:84%;transform-origin:left;background:radial-gradient(ellipse 100% 50% at 0 50%,#4ffae547,transparent),radial-gradient(ellipse 5px 35% at 0 50%,#96fff5,transparent)}
-.audio-edge-2{top:0;transform-origin:top;background:radial-gradient(ellipse 50% 100% at 50% 0,#ac92ff59,transparent),radial-gradient(ellipse 39% 5px at 50% 0,#d2bcff,transparent)}
+.audio-edge-0{bottom:0;transform-origin:bottom;background:radial-gradient(ellipse 50% 100% at 50% 100%,rgba(var(--reflection,var(--glow-rgb)),.52),transparent),radial-gradient(ellipse 39% 5px at 50% 100%,#b2faff,transparent)}
+.audio-edge-1{left:0;top:8%;width:54px;height:84%;transform-origin:left;background:radial-gradient(ellipse 100% 50% at 0 50%,rgba(var(--reflection,79,250,229),.32),transparent),radial-gradient(ellipse 5px 35% at 0 50%,#96fff5,transparent)}
+.audio-edge-2{top:0;transform-origin:top;background:radial-gradient(ellipse 50% 100% at 50% 0,rgba(var(--reflection,172,146,255),.4),transparent),radial-gradient(ellipse 39% 5px at 50% 0,#d2bcff,transparent)}
 .shell .soundscape{padding:17px}
 .soundscape .sound-live{font-size:11px;letter-spacing:.01em;min-width:87px}
 .input-level,.freq-track>div{height:4px;border-radius:5px;background:#d7efff1c;overflow:hidden;flex:1}
@@ -578,13 +578,80 @@ html body #searchBox #searchInput:is(:focus,:focus-visible){outline:none!importa
 @media(forced-colors:active){.shell .soundscape [aria-pressed=true]{outline:2px solid Highlight;outline-offset:-3px}}
 
 .shell .soundscape :is(.sound-modes,.soundscape-foot)[hidden]{display:none}
-.surface-bank{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
-.surface-bank button{display:grid;grid-template-rows:34px auto;gap:4px;padding:5px 5px 8px;min-width:0;align-items:center;background:linear-gradient(155deg,#d5eeff12,#5081bc05),#040f2366;border:1px solid #dbf6ff28;color:#cce0f5;box-shadow:inset 0 1px #e9faff0f;border-radius:15px;font:500 12.5px "Segoe UI",sans-serif;transition:background-color .2s,border-color .2s}
-.surface-bank button:hover{border-color:#e6f6ff75;background-color:#bae0ff1c}
-.surface-bank button[aria-pressed=true]{background-color:rgba(var(--accent-rgb),.25);border-color:#aee9ffcb;box-shadow:inset 0 1px 2px #edfbff3d,0 4px 12px rgba(var(--accent-rgb),.12);color:white}
-.surface-bank canvas{width:100%;height:34px;display:block;border-radius:10px}
-.surface-note{font-size:12px;line-height:18px;color:#d6e8fa;margin:6px 2px 13px}
 .shell .soundscape .motion-control{padding-inline:3px}
 @media(forced-colors:active){.surface-bank button[aria-pressed=true]{outline:2px solid Highlight}}
 
 .shell .soundscape .range-row[hidden]{display:none}
+
+/* The studio uses an independent miniature desktop, clipped inside its lens. */
+.shell .soundscape .resonance-mini{height:clamp(130px,20vh,188px);position:relative;isolation:isolate;
+  border:1px solid #d2eaff36;overflow:hidden;border-radius:15px;margin:9px 0 11px;background:#0b1932}
+.resonance-mini .mini-wall{position:absolute;inset:0;background:center 54%/cover;opacity:.74}
+.resonance-mini .mini-menu{position:absolute;inset:0 0 auto;height:19%;padding:0 3%;font-size:11px;
+  display:flex;align-items:center;justify-content:space-between;background:#09182c91;border-bottom:1px solid #e1f5ff42;color:white}
+.resonance-mini .mini-menu>*{position:relative;z-index:3;text-shadow:0 1px 3px #0009}
+.resonance-mini .mini-base,.resonance-mini .mini-apps{position:absolute;top:49.9%;left:50%;transform:translateX(-50%);
+  width:60%;height:40%;border-radius:clamp(17px,2.7vh,26px);display:flex;align-items:center;justify-content:space-evenly}
+.resonance-mini .mini-base{background:linear-gradient(170deg,#d6f2ff4f,#19263d62),#10234574;
+  border:1px solid #def7ff99;box-shadow:inset 1px 1px 2px #ffffff7a,inset -2px -3px 5px #ceecff3d,0 6px 13px #01091455}
+.resonance-mini .mini-apps{z-index:2;pointer-events:none}
+.resonance-mini .mini-apps span{height:auto;width:11%;max-width:49px;aspect-ratio:1;display:grid;place-items:center;position:relative}
+.resonance-mini .mini-apps span:nth-child(3):after,.resonance-mini .mini-apps span:nth-child(5):after{
+  content:"";position:absolute;bottom:-3px;left:50%;width:4px;height:4px;border-radius:99px;background:#fff;box-shadow:0 0 5px #c6efff}
+.shell .soundscape .mini-apps :is(svg.optic,img){width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 2px 2px #03142d91)}
+.shell .soundscape .resonance-mini .signal-view{position:absolute;inset:0;width:100%;height:100%;z-index:1}
+.shell .soundscape .preset-options{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.shell .soundscape .preset-options button{height:44px;justify-content:flex-start;padding-left:10%;font-size:13px}
+.shell .soundscape .preset-options button[data-scene=mercury]{--tint:162,200,255}
+.shell .soundscape .preset-options button[data-scene=aurora]{--tint:145,133,246}
+.shell .soundscape .preset-options button[data-scene=echo]{--tint:109,232,228}
+.shell .soundscape .preset-options button[data-scene=stardust]{--tint:255,191,129}
+.shell .soundscape .preset-options button[aria-pressed=true]{border-color:rgb(var(--res-palette,158,217,255));box-shadow:inset 0 1px #ffffff52,0 0 12px rgba(var(--res-palette,158,217,255),.16)}
+.shell .soundscape .preset-info{min-height:18px;color:#deedffdf}
+.tuning-title{display:grid;gap:3px;padding:16px 2px 8px;margin-top:14px;border-top:1px solid #cde6ff26}
+.tuning-title b,.sound-share summary{font-size:14px;font-weight:560;color:white}
+.tuning-title small,.sound-share p,#paletteSource{font-size:12px;line-height:17px;color:#d4e7f8bf}
+.tuning-selects{display:flex;align-items:center;gap:14px;padding:8px 0;min-height:48px}
+.tuning-pick{display:flex;align-items:center;gap:10px;font-size:13px;color:#eef9ff;flex:1}
+.tuning-pick select{flex:1;min-width:0;font:500 13px "Segoe UI",sans-serif;cursor:pointer;color:#f4faff;
+  border-radius:12px;border:1px solid #e9faff38;background:#9dcbff0d;box-shadow:inset 0 1px #ffffff20;padding:8px}
+.tuning-pick option{background:#16263a;color:#ebf7ff}
+.shell .tuning-selects input[hidden]{display:none}
+.sound-tuning .range-row .row-hint{display:block;margin-top:3px;font-size:11.5px;line-height:15px}
+.shell .soundscape .sound-tuning .range-row{padding:9px 3px;min-height:48px}
+.sound-tuning .material-symbol{display:none}
+.sound-share{padding:13px 0 2px;border-top:1px solid #ceddf529}
+.sound-share summary{cursor:pointer}
+.sound-share textarea{border:1px solid #f4faff3d;box-sizing:border-box;display:block;border-radius:12px;
+  background:#020e2157;color:#cdecff;width:100%;user-select:text;padding:9px;resize:vertical;font:12px Consolas,monospace}
+.sound-share>div{display:flex;align-items:center;gap:10px;margin-top:10px}
+.sound-share button{padding:7px 13px;border-radius:13px;border:1px solid #e1efff33;color:#effaff;background:#85baff1e}
+.sound-share button:hover{background:#89bdf640}
+.sound-share span{font-size:12px;color:#bcefff}
+@media(max-width:940px){
+  .shell .soundscape .preset-options button{padding-left:6%;font-size:12px}
+  .tuning-pick{font-size:12px;gap:6px}
+}
+@media(forced-colors:active){.sound-tuning select{border-color:ButtonText}}
+
+.stage .dock-capsule #dockAudio{height:var(--panel-depth,100%);border-radius:inherit;pointer-events:none;z-index:1}
+.stage[data-edge=left] .dock-capsule #dockAudio{left:var(--panel-depth,100%)}
+.stage[data-edge=right] .dock-capsule #dockAudio{left:0}
+
+/* Warm desktop colours remain visible between panes. Restrict contrast
+   treatment to the text and the controls that sit on top of the glass. */
+@media not (forced-colors:active){
+ html.dwm .shell .sidebar{
+    background:linear-gradient(133deg,#edfaff28,transparent 37%,#b3dfff0d),#0b19375e;
+    box-shadow:inset 1px 1px 1px #ffffff62,inset -1px -1px 1px #bfe7ff40,inset 0 0 10px #bedcff1a,0 8px 22px #06112820;
+ }
+ html.dwm .shell :is(.nav-item,.nav-group,.sec-title,.page-title,.sec-meta,.brand,.row-label,.row-hint){
+   text-shadow:0 1px 3px #03102caa,0 0 9px #06102659;
+ }
+ html.dwm:not(.maximized) .shell::after{
+    background:linear-gradient(90deg,#ebfcff54,#d4f3ff0d 5px,transparent 12px,transparent calc(100% - 12px),#b9dfff12 calc(100% - 4px),#e0fdff42),
+      linear-gradient(180deg,#f3fcff5c,transparent 7px,transparent calc(100% - 8px),#b3e4ff40);
+ }
+ html.dwm .shell .titlebar{background:linear-gradient(#e8f8ff15,transparent)}
+ html.dwm .shell .nav-pill{background:linear-gradient(117deg,#d6f5ff38,#c9ecff0a),rgba(var(--accent-rgb),.27)}
+}

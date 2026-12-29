@@ -163,6 +163,7 @@ html, body {
 
 .page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
 .page-head-row { display: flex; align-items: center; gap: 12px; }
+html.starting .shell *,html.starting .shell *::before,html.starting .shell *::after {transition:none!important;animation:none!important}
 .tab-body { animation: pageEnter 0.32s var(--spring); }
 @keyframes pageEnter {
   from { opacity: 0; transform: translateY(10px);  }
