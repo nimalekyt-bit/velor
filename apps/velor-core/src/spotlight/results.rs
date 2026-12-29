@@ -77,12 +77,12 @@ impl SpotlightPopup {
             color: [fg[0], fg[1], fg[2], 0.14 * alpha],
         });
         cmds.push(OverlayDrawCmd::RoundedPill {
-            x: 12.0 * s,
+            x: if self.in_history() { 57. * s } else { 12. * s },
             y: self.sel_y.value * s,
-            w: (SPOT_W_DIP - 24.0) * s,
+            w: (SPOT_W_DIP - if self.in_history() { 69. } else { 24.0 }) * s,
             h: (SPOT_ROW_H_DIP - 4.0) * s,
             radius: 10.0 * s,
-            fill: [0.04, 0.52, 1.00, 0.88 * alpha],
+            fill: [0.01, 0.36, 0.83, 0.96 * alpha],
             border: [1.0, 1.0, 1.0, 0.18 * alpha],
         });
         if self.total() > SPOT_MAX_ROWS {

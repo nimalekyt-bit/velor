@@ -7,6 +7,7 @@ mod auto_profiles;
 mod autostart;
 mod calendar_popover;
 mod cli;
+mod clip_history;
 mod context_menus;
 mod control_center;
 mod control_center_anim;

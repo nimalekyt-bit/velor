@@ -45,24 +45,35 @@ pub(super) fn handle_open_requests(
         .popup_monitor
         .clone()
         .unwrap_or_else(|| mon.clone());
-    if guard.toggle_control_center_requested {
+    let outputs = std::mem::take(&mut guard.show_outputs_requested);
+    if guard.toggle_control_center_requested || outputs {
         guard.toggle_control_center_requested = false;
         let was = surfaces
             .control_center
             .as_ref()
             .is_some_and(|p| !p.is_closing());
         dismiss_all_popups(surfaces);
-        if !was {
+        if outputs || !was {
             surfaces.control_center =
                 ControlCenterPopup::open(&target_mon, theme, guard, rctx).ok();
+            if outputs && let Some(cc) = &mut surfaces.control_center {
+                cc.show_outputs();
+            }
         }
     }
-    if guard.toggle_spotlight_requested {
+    let history = std::mem::take(&mut guard.show_history_requested);
+    if (guard.toggle_spotlight_requested || history) && !guard.session_locked {
         guard.toggle_spotlight_requested = false;
-        let was = surfaces.spotlight.as_ref().is_some_and(|p| !p.is_closing());
+        let was = surfaces
+            .spotlight
+            .as_ref()
+            .is_some_and(|p| !p.is_closing() && p.in_history() == history);
         dismiss_all_popups(surfaces);
         if !was {
             surfaces.spotlight = SpotlightPopup::open(&target_mon, guard, rctx, i18n).ok();
+            if history && let Some(sp) = &mut surfaces.spotlight {
+                sp.show_history(guard, i18n);
+            }
         }
     }
     if guard.toggle_calendar_requested {

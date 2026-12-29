@@ -1,5 +1,7 @@
+pub(crate) mod history;
 pub(crate) mod icons;
 mod navigation;
+mod quick;
 mod results;
 use config::ThemeConfig;
 use core_types::{MonitorInfo, PhysicalRect};
@@ -22,6 +24,7 @@ use crate::spotlight_catalog::{
 use crate::spotlight_rows::{SpotKeyOutcome, apply_spot_keydown, push_spot_caret, spot_insert_str};
 use crate::state::VelorAppState;
 
+type GlassLayout = [[f32; 4]; MAX_GLASS_BUBBLES];
 const SPOT_W_DIP: f32 = 560.0;
 const SPOT_EMPTY_H_DIP: f32 = 66.0;
 const SPOT_ROW_H_DIP: f32 = 46.0;
@@ -55,6 +58,9 @@ pub struct SpotlightPopup {
     last_caret_phase: i32,
     needs_redraw: bool,
     icons: icons::SearchIcons,
+    quick: quick::QuickLook,
+    clips: history::PageState,
+    explicit_selection: bool,
 }
 
 impl SpotlightPopup {
@@ -118,6 +124,9 @@ impl SpotlightPopup {
             last_caret_phase: 0,
             needs_redraw: true,
             icons: icons::SearchIcons::default(),
+            quick: Default::default(),
+            clips: Default::default(),
+            explicit_selection: false,
         };
         pop.recompute_matches(i18n);
         Ok(pop)
@@ -148,7 +157,8 @@ impl SpotlightPopup {
         rctx: &mut RenderContext,
     ) -> bool {
         let mut dirty = self.icons.collect(guard.config.uniform_macos_icons, rctx);
-        if !self.closing && guard.program_index.poll() {
+        dirty |= self.quick.collect();
+        if !self.closing && !self.in_history() && guard.program_index.poll() {
             self.refresh_catalog(guard, i18n);
             dirty = true;
         }
@@ -158,8 +168,13 @@ impl SpotlightPopup {
                 self.handle_event(ev, i18n, guard, theme);
             }
         }
+        // Events in the queue target the frame the user actually saw. Apply
+        // them to the old IDs before publishing a newer clipboard revision.
+        dirty |= self.sync_history(guard, i18n);
         let vis_n = self.visible_count();
-        let target_h = if vis_n == 0 {
+        let target_h = if self.quick.active() {
+            354.
+        } else if vis_n == 0 {
             SPOT_EMPTY_H_DIP + SPOT_ROW_H_DIP + 12.
         } else {
             SPOT_EMPTY_H_DIP + 12.0 + vis_n as f32 * SPOT_ROW_H_DIP
@@ -172,20 +187,28 @@ impl SpotlightPopup {
             guard.config.animation_preset,
         );
         self.height_spring.set_target(target_h);
-        dirty |= self.height_spring.step(dt, tuning);
+        let reduced =
+            guard.config.animation_preset == config::schema::AnimationPreset::ReduceMotion;
+        dirty |= settle(&mut self.height_spring, dt, tuning, reduced);
         self.sel_y.set_target(
             SPOT_EMPTY_H_DIP
                 + 6.0
                 + self.selected.saturating_sub(self.offset) as f32 * SPOT_ROW_H_DIP,
         );
-        dirty |= self.sel_y.step(
+        dirty |= settle(
+            &mut self.sel_y,
             dt,
             SpringParams {
                 stiffness: crate::tokens::SPRING_K,
                 damping: crate::tokens::SPRING_D,
             },
+            reduced,
         );
-        let phase = (time_sec * 2.0) as i32 % 2;
+        let phase = if self.quick.active() {
+            0
+        } else {
+            (time_sec * 2.0) as i32 % 2
+        };
         if phase != self.last_caret_phase {
             self.last_caret_phase = phase;
             dirty = true;
@@ -204,34 +227,14 @@ impl SpotlightPopup {
         false
     }
 
-    fn render(
-        &mut self,
-        time_sec: f32,
-        i18n: &I18nService,
-        guard: &VelorAppState,
-        theme: &ThemeConfig,
-        rctx: &mut RenderContext,
-    ) {
-        let alpha = self.open_spring.value.clamp(0.0, 1.0);
-        let cur_h = self
-            .height_spring
-            .value
-            .clamp(SPOT_EMPTY_H_DIP, SPOT_MAX_H_DIP);
-        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
-        let tint = if dark {
-            [0.09, 0.11, 0.16, 0.24]
-        } else {
-            [0.94, 0.96, 1.00, 0.34]
-        };
-        let (sw, sh) = self.dcomp.size();
-        let pad_px = FLOATING_SHADOW_PAD * self.scale;
-        let slide_y = -(1.0 - alpha) * 10.0 * self.scale;
-        let scale_k = 0.92 + 0.08 * alpha;
-        let has_bg = self.capture.as_ref().is_some_and(|c| c.has_valid_frame);
-        let row_icon_paths = self.collect_row_icons(guard, rctx);
-        let bg_srv = has_bg
-            .then(|| self.capture.as_ref().map(|c| c.srv()))
-            .flatten();
+    fn glass_layout(
+        &self,
+        cur_h: f32,
+        pad_px: f32,
+        slide_y: f32,
+        scale_k: f32,
+        sw: u32,
+    ) -> (GlassLayout, GlassLayout, [f32; 2]) {
         let mut rects = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
         let mut flags = [[0.0_f32; 4]; MAX_GLASS_BUBBLES];
         rects[0] = [
@@ -251,9 +254,48 @@ impl SpotlightPopup {
             .map_or([sw as f32 * 0.5, pad_px + 33.0 * self.scale], |(cx, cy)| {
                 [pad_px + cx * self.scale, pad_px + cy * self.scale]
             });
-        let (icon_draws, icon_rows) = crate::control_center_anim::build_spot_icon_draws(
+        (rects, flags, cursor_px)
+    }
+    fn render(
+        &mut self,
+        time_sec: f32,
+        i18n: &I18nService,
+        guard: &VelorAppState,
+        theme: &ThemeConfig,
+        rctx: &mut RenderContext,
+    ) {
+        let alpha = self.open_spring.value.clamp(0.0, 1.0);
+        let cur_h = self
+            .height_spring
+            .value
+            .clamp(SPOT_EMPTY_H_DIP, SPOT_MAX_H_DIP);
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
+        let tint = if dark {
+            [0.038, 0.061, 0.108, 0.80]
+        } else {
+            [0.94, 0.96, 1.00, 0.76]
+        };
+        let (sw, sh) = self.dcomp.size();
+        let pad_px = FLOATING_SHADOW_PAD * self.scale;
+        let slide_y = -(1.0 - alpha) * 10.0 * self.scale;
+        let scale_k = 0.92 + 0.08 * alpha;
+        let has_bg = self.capture.as_ref().is_some_and(|c| c.has_valid_frame);
+        let row_icon_paths = if self.quick.active() {
+            Vec::new()
+        } else {
+            self.collect_row_icons(guard, rctx)
+        };
+        let bg_srv = has_bg
+            .then(|| self.capture.as_ref().map(|c| c.srv()))
+            .flatten();
+        let (rects, flags, cursor_px) = self.glass_layout(cur_h, pad_px, slide_y, scale_k, sw);
+        let (mut icon_draws, icon_rows) = crate::control_center_anim::build_spot_icon_draws(
             &row_icon_paths,
-            &rctx.icon_cache,
+            if self.in_history() {
+                &self.clips.atlas
+            } else {
+                &rctx.icon_cache
+            },
             pad_px,
             self.scale,
             SPOT_EMPTY_H_DIP + 6.0,
@@ -261,6 +303,14 @@ impl SpotlightPopup {
             slide_y,
             alpha,
         );
+        if self.quick.active()
+            && cur_h >= 345.
+            && let Some(draw) = self
+                .quick
+                .icon(&rctx.gpu, self.scale, pad_px, slide_y, alpha)
+        {
+            icon_draws.push(draw);
+        }
         rctx.render_engine.render_liquid_bubbles(
             &rctx.gpu.device,
             &rctx.gpu.context,
@@ -296,6 +346,9 @@ impl SpotlightPopup {
         guard: &VelorAppState,
         rctx: &mut RenderContext,
     ) -> Vec<(usize, String)> {
+        if self.in_history() {
+            return self.clip_icons(guard, rctx);
+        }
         let mut out = Vec::new();
         for row_idx in 0..self.visible_count() {
             if SPOT_EMPTY_H_DIP + 6.0 + row_idx as f32 * SPOT_ROW_H_DIP + 35.0
@@ -340,7 +393,7 @@ impl SpotlightPopup {
         } else {
             [0.09, 0.11, 0.16, 0.96 * alpha]
         };
-        let sub = [fg[0], fg[1], fg[2], 0.65 * alpha];
+        let sub = [fg[0], fg[1], fg[2], 0.80 * alpha];
         let mut cmds = Vec::with_capacity(64);
         push_search_icon(32.0 * s, 33.0 * s, s * 1.35, fg, &mut cmds);
         let caret_on = (time_sec * 2.0) as i32 % 2 == 0;
@@ -349,12 +402,14 @@ impl SpotlightPopup {
         } else {
             SPOT_W_DIP - 82.
         };
-        let (disp, qcol) = if self.query.is_empty() {
+        let (disp, qcol) = if self.quick.active() {
+            (i18n.text("spot-preview"), fg)
+        } else if self.query.is_empty() {
             (self.page.prompt(i18n), sub)
         } else {
             (self.query.clone(), fg)
         };
-        if caret_on {
+        if caret_on && !self.quick.active() {
             push_spot_caret(
                 &self.query,
                 self.caret,
@@ -376,9 +431,37 @@ impl SpotlightPopup {
             bold: false,
             align: OverlayTextAlign::Left,
         });
-        self.draw_search_body(i18n, alpha, fg, sub, icon_rows, &mut cmds);
+        if self.quick.active() {
+            self.quick
+                .draw(i18n, s, self.height_spring.value, fg, sub, &mut cmds);
+        } else {
+            self.draw_search_body(i18n, alpha, fg, sub, icon_rows, &mut cmds);
+            if self.in_history() && self.notice.is_none() && self.query.is_empty() {
+                cmds.push(OverlayDrawCmd::Text {
+                    text: "Win + V".into(),
+                    x: 430. * s,
+                    y: 15. * s,
+                    w: 102. * s,
+                    h: 36. * s,
+                    color: sub,
+                    size_px: 13. * s,
+                    bold: true,
+                    align: OverlayTextAlign::Right,
+                });
+            }
+        }
         let pad_px = FLOATING_SHADOW_PAD * s;
         offset_overlay_cmds(&mut cmds, pad_px, pad_px + slide_y);
         overlay.draw_on_surface(&surface, &cmds);
+    }
+}
+
+fn settle(spring: &mut Spring, dt: f32, tuning: SpringParams, reduced: bool) -> bool {
+    if reduced {
+        let dirty = spring.value != spring.target || spring.velocity != 0.;
+        *spring = Spring::new(spring.target);
+        dirty
+    } else {
+        spring.step(dt, tuning)
     }
 }

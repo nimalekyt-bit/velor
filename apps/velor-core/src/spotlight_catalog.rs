@@ -2,9 +2,11 @@ use config::ThemeConfig;
 use core_types::{TaskbarMode, WindowId};
 use i18n::I18nService;
 use win_platform::window_tracker::{activate_if_current, launch_path};
+pub mod commands;
 mod documents;
 pub mod home;
 mod program_index;
+mod units;
 pub use program_index::ProgramIndex;
 
 use crate::ipc_handler::load_active_theme;
@@ -16,6 +18,11 @@ pub use crate::spotlight_rows::push_spot_row;
 #[derive(Clone, PartialEq, Eq)]
 pub enum EntryTarget {
     Page(home::Page),
+    Command(commands::Command),
+    History(u64),
+    ClearHistory,
+    DisableHistory,
+    EmptyHistory,
     NativeStart,
     Notifications,
     QuickSettings,
@@ -51,7 +58,12 @@ pub fn execute_entry(
     theme: &mut ThemeConfig,
 ) -> bool {
     match target {
-        EntryTarget::Page(_) => return false,
+        EntryTarget::Command(cmd) => return commands::run(cmd, guard),
+        EntryTarget::Page(_)
+        | EntryTarget::History(_)
+        | EntryTarget::ClearHistory
+        | EntryTarget::DisableHistory
+        | EntryTarget::EmptyHistory => return false,
         EntryTarget::PowerDialog => return win_platform::window_tracker::power_dialog(),
         EntryTarget::Lock => return win_platform::window_tracker::lock_session(),
         EntryTarget::Notifications => win_platform::window_tracker::open_notification_center(),
@@ -156,6 +168,19 @@ pub fn build_catalog(guard: &VelorAppState, i18n: &I18nService) -> Vec<SpotEntry
     let mut items =
         Vec::with_capacity(guard.windows.len() + guard.program_index.programs.len() + 7);
     append_actions(&mut items, i18n);
+    commands::append(&mut items, guard, i18n);
+    items.push(SpotEntry {
+        title: i18n.text("clip-title"),
+        subtitle: if guard.config.clipboard_history {
+            "Win+V".into()
+        } else {
+            i18n.text("clip-disabled")
+        },
+        kind_tag: i18n.text("spotlight-cmd"),
+        icon_path: None,
+        badge_color: [0.04, 0.53, 0.66],
+        target: EntryTarget::Page(home::Page::Clipboard),
+    });
     home::append_shortcuts(&mut items, i18n.active_locale().starts_with("ru"));
     let open = i18n.text("spotlight-open");
     let app = i18n.text("spotlight-app");
@@ -285,6 +310,9 @@ pub fn make_calc_entry(expr: &str, result: &str, i18n: &I18nService) -> SpotEntr
 
 #[must_use]
 pub fn eval_math_expr(input: &str) -> Option<String> {
+    if let Some(value) = units::convert(input) {
+        return Some(value);
+    }
     let trimmed = input.trim();
     if trimmed.is_empty() || trimmed.len() > 256 {
         return None;

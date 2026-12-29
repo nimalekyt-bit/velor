@@ -74,7 +74,7 @@ impl SpotlightPopup {
             score_catalog(&self.catalog, &self.query)
         }
     }
-    fn entry(&self, row: usize) -> Option<&SpotEntry> {
+    pub(super) fn entry(&self, row: usize) -> Option<&SpotEntry> {
         if row == 0 && self.calc_entry.is_some() {
             return self.calc_entry.as_ref();
         }
@@ -107,6 +107,37 @@ impl SpotlightPopup {
             );
         }
     }
+    fn handle_preview_event(&mut self, ev: HostWindowEvent) {
+        match ev {
+            HostWindowEvent::KeyChar(' ')
+            | HostWindowEvent::KeyDown(8 | 27)
+            | HostWindowEvent::Closed
+            | HostWindowEvent::LeftClick(..) => self.quick.close(),
+            HostWindowEvent::FocusLost | HostWindowEvent::DpiChanged(_) => self.request_close(),
+            _ => {}
+        }
+    }
+    fn click_row(
+        &mut self,
+        x: i32,
+        y: i32,
+        g: &mut VelorAppState,
+        theme: &mut ThemeConfig,
+        i: &I18nService,
+    ) {
+        let local = |n: i32| n as f32 / self.scale - FLOATING_SHADOW_PAD;
+        if let Some(row) = spot_row_at_y(
+            local(x),
+            local(y),
+            SPOT_W_DIP,
+            SPOT_EMPTY_H_DIP,
+            SPOT_ROW_H_DIP,
+            self.visible_count(),
+        ) {
+            self.activate_index(self.offset + row, g, theme, i);
+        }
+    }
+
     pub(super) fn handle_event(
         &mut self,
         ev: HostWindowEvent,
@@ -114,7 +145,24 @@ impl SpotlightPopup {
         guard: &mut VelorAppState,
         theme: &mut ThemeConfig,
     ) {
+        if self.quick.active() {
+            self.handle_preview_event(ev);
+            return;
+        }
+        if self.in_history() && self.history_pointer(&ev, guard, i18n) {
+            return;
+        }
+        if !matches!(
+            ev,
+            HostWindowEvent::KeyDown(13)
+                | HostWindowEvent::LeftClick(..)
+                | HostWindowEvent::LeftDown(..)
+        ) && self.clips.confirm.take().is_some()
+        {
+            self.notice = None;
+        }
         match ev {
+            HostWindowEvent::KeyChar(' ') if self.preview(guard, i18n) => {}
             HostWindowEvent::KeyChar(ch) => {
                 let mut tmp = [0_u8; 4];
                 spot_insert_str(&mut self.query, &mut self.caret, ch.encode_utf8(&mut tmp));
@@ -134,6 +182,7 @@ impl SpotlightPopup {
                     self.visible_count(),
                 );
                 if let Some(idx) = self.hovered {
+                    self.explicit_selection = true;
                     self.selected = self.offset + idx;
                 }
             }
@@ -149,6 +198,7 @@ impl SpotlightPopup {
                         .min(max_offset);
                     self.selected = next + self.selected.saturating_sub(self.offset);
                     self.offset = next;
+                    self.explicit_selection = true;
                 }
             }
             HostWindowEvent::CursorLeft => {
@@ -156,21 +206,8 @@ impl SpotlightPopup {
                 self.hovered = None;
             }
             HostWindowEvent::MiddleClick(px, py) => self.edit_pin(px, py, guard, i18n),
-            HostWindowEvent::LeftClick(px, py) => {
-                let lx = px as f32 / self.scale - FLOATING_SHADOW_PAD;
-                let ly = py as f32 / self.scale - FLOATING_SHADOW_PAD;
-                if let Some(idx) = spot_row_at_y(
-                    lx,
-                    ly,
-                    SPOT_W_DIP,
-                    SPOT_EMPTY_H_DIP,
-                    SPOT_ROW_H_DIP,
-                    self.visible_count(),
-                ) {
-                    self.activate_index(self.offset + idx, guard, theme, i18n);
-                }
-            }
-            HostWindowEvent::FocusLost | HostWindowEvent::Closed => self.closing = true,
+            HostWindowEvent::LeftClick(px, py) => self.click_row(px, py, guard, theme, i18n),
+            ref event if crate::popup_host::dismiss(event) => self.request_close(),
             _ => {}
         }
     }
@@ -230,6 +267,9 @@ impl SpotlightPopup {
             self.navigate(home::Page::Home, guard, i18n);
             return;
         }
+        if matches!(vk, 0x21..=0x24 | 0x26 | 0x28 | 9) {
+            self.explicit_selection = true;
+        }
         let vis = self.total();
         if let Some(next) = page_selection(vk, self.selected, vis) {
             self.selected = next;
@@ -256,11 +296,17 @@ impl SpotlightPopup {
 
     pub(super) fn recompute_matches(&mut self, i18n: &I18nService) {
         self.notice = None;
-        self.calc_entry =
-            eval_math_expr(&self.query).map(|ans| make_calc_entry(&self.query, &ans, i18n));
+        self.explicit_selection = false;
+        self.clips.confirm = None;
+        self.calc_entry = if self.in_history() {
+            None
+        } else {
+            eval_math_expr(&self.query).map(|ans| make_calc_entry(&self.query, &ans, i18n))
+        };
         self.matches = self.filtered();
         let only_back = self.home.len() == 1;
-        if self.page != home::Page::Home
+        if !self.in_history()
+            && self.page != home::Page::Home
             && let Some(first) = self.home.first_mut()
         {
             let ru = i18n.active_locale().starts_with("ru");
@@ -298,7 +344,8 @@ impl SpotlightPopup {
         self.wheel = 0;
     }
 
-    fn navigate(&mut self, page: home::Page, g: &VelorAppState, i: &I18nService) {
+    pub(super) fn navigate(&mut self, page: home::Page, g: &VelorAppState, i: &I18nService) {
+        self.clips.reset(g);
         self.page = page;
         self.home = home::rows(page, g, i, &self.catalog);
         self.query.clear();
@@ -315,7 +362,18 @@ impl SpotlightPopup {
         let Some(entry) = self.entry(row) else {
             return;
         };
+        if self.in_history() {
+            let target = entry.target.clone();
+            self.history_action(target, guard, i18n);
+            return;
+        }
         if let EntryTarget::Page(page) = entry.target {
+            if page == home::Page::Clipboard && (!guard.config.clipboard_history || guard.safe_mode)
+            {
+                guard.open_settings_requested = true;
+                self.request_close();
+                return;
+            }
             if page == home::Page::Home && !self.query.trim().is_empty() {
                 self.page = page;
                 self.home = home::rows(page, guard, i18n, &self.catalog);
@@ -366,66 +424,4 @@ impl SpotlightPopup {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn entry(title: &str, target: EntryTarget) -> SpotEntry {
-        SpotEntry {
-            title: title.into(),
-            subtitle: String::new(),
-            kind_tag: String::new(),
-            badge_color: [0.; 3],
-            icon_path: None,
-            target,
-        }
-    }
-    #[test]
-    fn scoped_search_uses_real_back_row_only_once() {
-        let data = [
-            entry("Search everywhere", EntryTarget::Page(home::Page::Home)),
-            entry("Search app", EntryTarget::Program("app".into())),
-        ];
-        assert_eq!(scoped_matches(&data, "Search"), [1, 0]);
-        assert_eq!(scoped_matches(&data, "missing"), [0]);
-        assert_eq!(scoped_matches(&data, " "), [0, 1]);
-        assert_eq!(scoped_matches(&data[1..], "Search"), [0]);
-        assert!(scoped_matches(&[], "x").is_empty());
-    }
-    #[test]
-    fn pins_keep_distinct_profiles_and_ignore_documents() {
-        let mut pins = vec![];
-        let app = |s: &str| entry("Editor", EntryTarget::Program(s.into()));
-        for path in ["Personal.lnk", "Work.lnk", r"shell:AppsFolder\Editor!App"] {
-            assert!(edit_pins(&mut pins, home::Page::Apps, &app(path)));
-        }
-        assert!(!edit_pins(
-            &mut pins,
-            home::Page::Apps,
-            &app("PERSONAL.LNK")
-        ));
-        assert!(!edit_pins(
-            &mut pins,
-            home::Page::Apps,
-            &entry("Doc", EntryTarget::Recent("notes.lnk".into()))
-        ));
-        let mut pin = app("Work.lnk");
-        pin.icon_path = Some("Work.lnk".into());
-        assert!(edit_pins(&mut pins, home::Page::Pins, &pin));
-        assert_eq!(pins, ["Personal.lnk", r"shell:AppsFolder\Editor!App"]);
-    }
-    #[test]
-    fn paging_reaches_the_last_window_and_stops_at_edges() {
-        assert_eq!(page_selection(0x22, 0, 10), Some(6));
-        assert_eq!(page_selection(0x22, 6, 10), Some(9));
-        assert_eq!(page_selection(0x21, 9, 10), Some(3));
-        assert_eq!(page_selection(0x21, 3, 10), Some(0));
-        assert_eq!(page_selection(0x22, 0, 0), None);
-    }
-    #[test]
-    fn arrows_scroll_only_when_selection_leaves_visible_rows() {
-        assert_eq!(scroll_to(5, 0), 0);
-        assert_eq!(scroll_to(6, 0), 1);
-        assert_eq!(scroll_to(10, 1), 5);
-        assert_eq!(scroll_to(6, 5), 5);
-        assert_eq!(scroll_to(4, 5), 4);
-    }
-}
+mod tests;

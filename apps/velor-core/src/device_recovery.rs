@@ -145,9 +145,25 @@ pub fn poll_dock_hotkeys(
         0
     };
     let fresh = hook.configure(slots, launcher);
+    let history = fresh
+        && rctx.overlay.is_some()
+        && guard.config.clipboard_history
+        && guard.history.available()
+        && !guard.session_locked
+        && !guard.game_guard_paused
+        && !guard.safe_mode
+        && guard.fullscreen_monitor.is_none();
+    win_platform::keyboard_hook::history::enable(history);
     let switching = fresh && rctx.overlay.is_some() && crate::switcher::available(guard);
     win_platform::keyboard_hook::switch::enable(switching);
     while let Ok(slot) = slot_rx.try_recv() {
+        if slot == win_platform::keyboard_hook::history::OPEN {
+            if history {
+                guard.show_history_requested = true;
+                rctx.scheduler.request_redraw();
+            }
+            continue;
+        }
         if slot >= win_platform::keyboard_hook::switch::NEXT {
             if switching {
                 guard.switch_commands.push(slot);

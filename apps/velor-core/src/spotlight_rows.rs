@@ -172,9 +172,9 @@ fn push_section_glyph(
     use crate::spotlight_catalog::home::Page;
     match page {
         Page::System => push_gear_icon(cx, cy, gs, fg, cmds),
-        Page::Windows => push_dock_bar_icon(cx, cy, gs, fg, cmds),
+        Page::Windows | Page::Processes => push_dock_bar_icon(cx, cy, gs, fg, cmds),
         Page::Pins => push_sparkle_icon(cx, cy, gs, fg, cmds),
-        Page::Recent => {
+        Page::Clipboard | Page::Recent => {
             cmds.push(OverlayDrawCmd::StrokeCircle {
                 cx,
                 cy,
@@ -234,7 +234,10 @@ fn push_cmd_glyph(
     match target {
         EntryTarget::Page(page) => push_section_glyph(page, cx, cy, gs, fg, cmds),
         EntryTarget::VelorSettings => push_gear_icon(cx, cy, gs, fg, cmds),
-        EntryTarget::ControlCenter => push_cc_icon(cx, cy, gs * 0.92, fg, cmds),
+        EntryTarget::ControlCenter
+        | EntryTarget::Command(crate::spotlight_catalog::commands::Command::Outputs) => {
+            push_cc_icon(cx, cy, gs * 0.92, fg, cmds)
+        }
         EntryTarget::NextTheme => push_sparkle_icon(cx, cy, gs * 0.9, fg, cmds),
         EntryTarget::Terminal => push_terminal_icon(cx, cy, gs * 0.92, fg, cmds),
         EntryTarget::TaskManager => {
@@ -259,8 +262,19 @@ fn push_cmd_glyph(
         }
         EntryTarget::ToggleDesktopIcons => push_desktop_clean_icon(cx, cy, gs * 0.86, fg, cmds),
         EntryTarget::RestoreTaskbar => push_dock_bar_icon(cx, cy, gs * 0.88, fg, cmds),
-        EntryTarget::CopyText(_) => cmds.push(OverlayDrawCmd::Text {
-            text: "=".to_owned(),
+        EntryTarget::CopyText(_)
+        | EntryTarget::History(_)
+        | EntryTarget::DisableHistory
+        | EntryTarget::ClearHistory
+        | EntryTarget::EmptyHistory => cmds.push(OverlayDrawCmd::Text {
+            text: match target {
+                EntryTarget::CopyText(_) => "=",
+                EntryTarget::ClearHistory => "×",
+                EntryTarget::DisableHistory => "−",
+                EntryTarget::EmptyHistory => "+",
+                _ => "T",
+            }
+            .to_owned(),
             x: cx - 12.0 * s,
             y: cy - 12.0 * s,
             w: 24.0 * s,
@@ -295,6 +309,7 @@ pub fn push_spot_row(
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let ry = empty_h + 6.0 + row_idx as f32 * row_h;
+    let text_x = 70.;
     let title_col = if active { [1.0, 1.0, 1.0, alpha] } else { fg };
     let sub_col = if active {
         [1.0, 1.0, 1.0, 0.78 * alpha]
@@ -337,9 +352,9 @@ pub fn push_spot_row(
     cmds.extend([
         OverlayDrawCmd::Text {
             text: entry.title.clone(),
-            x: 62.0 * s,
+            x: text_x * s,
             y: (ry + 5.0) * s,
-            w: 360.0 * s,
+            w: (422. - text_x) * s,
             h: 20.0 * s,
             color: title_col,
             size_px: 13.2 * s,
@@ -348,9 +363,9 @@ pub fn push_spot_row(
         },
         OverlayDrawCmd::Text {
             text: entry.subtitle.clone(),
-            x: 62.0 * s,
+            x: text_x * s,
             y: (ry + 23.0) * s,
-            w: 360.0 * s,
+            w: (422. - text_x) * s,
             h: 15.0 * s,
             color: sub_col,
             size_px: 10.6 * s,

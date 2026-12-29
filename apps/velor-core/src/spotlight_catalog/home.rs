@@ -9,6 +9,8 @@ pub enum Page {
     Places,
     System,
     Windows,
+    Processes,
+    Clipboard,
 }
 
 fn label(page: Page, ru: bool) -> &'static str {
@@ -19,12 +21,17 @@ fn label(page: Page, ru: bool) -> &'static str {
         Page::Recent => ("Недавние документы", "Recent documents"),
         Page::Places => ("Личные папки", "Personal folders"),
         Page::System => ("Система и питание", "System and power"),
+        Page::Clipboard => ("История буфера", "Clipboard history"),
+        Page::Processes => ("Завершить процесс", "End process"),
         Page::Windows => ("Открытые окна", "Open windows"),
     };
     if ru { pair.0 } else { pair.1 }
 }
 impl Page {
     pub fn prompt(self, i: &I18nService) -> String {
+        if self == Self::Clipboard {
+            return i.text("clip-search");
+        }
         if self == Self::Home {
             return i.text("spotlight-placeholder");
         }
@@ -129,7 +136,7 @@ pub fn rows(
     let ru = i.active_locale().starts_with("ru");
     let mut v = Vec::new();
     let link = |p, detail: &str| row(label(p, ru), detail, EntryTarget::Page(p));
-    if page != Page::Home {
+    if !matches!(page, Page::Home | Page::Clipboard) {
         v.push(link(Page::Home, "Backspace"));
     }
     match page {
@@ -184,6 +191,8 @@ pub fn rows(
                 "shell:Recent",
             ));
         }
+        Page::Clipboard => return crate::spotlight::history::rows(g, i),
+        Page::Processes => super::commands::append_processes(&mut v, g, i),
         Page::Places | Page::System => places(&mut v, page, ru, catalog),
     }
     pin_hints(page, &mut v, ru);
@@ -318,6 +327,17 @@ fn places(v: &mut Vec<SpotEntry>, page: Page, ru: bool, catalog: &[SpotEntry]) {
         v.push(path(if ru { r } else { en }, "Windows", file));
     }
     if page == Page::System {
+        v.extend(
+            catalog
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e.target,
+                        EntryTarget::Page(Page::Processes | Page::Clipboard)
+                    )
+                })
+                .cloned(),
+        );
         v.extend(
             catalog
                 .iter()

@@ -416,4 +416,18 @@ fn sync_sources(smoke_test: bool, guard: &mut VelorAppState, surfaces: &mut UiSu
         .as_ref()
         .map(|w| w.usage())
         .unwrap_or_default();
+    let capture =
+        guard.config.clipboard_history && !smoke_test && !guard.session_locked && !guard.safe_mode;
+    guard.history.sync(capture);
+    if !capture {
+        guard.show_history_requested = false;
+        if guard.session_locked
+            || surfaces
+                .spotlight
+                .as_ref()
+                .is_some_and(SpotlightPopup::in_history)
+        {
+            surfaces.spotlight = None;
+        }
+    }
 }

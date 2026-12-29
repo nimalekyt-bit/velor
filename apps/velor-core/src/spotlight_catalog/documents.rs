@@ -15,7 +15,12 @@ impl Document {
         SpotEntry {
             title: self.title.clone(),
             subtitle: self.folder.clone(),
-            kind_tag: if ru { "Файл" } else { "File" }.into(),
+            kind_tag: if ru {
+                "Пробел · Просмотр"
+            } else {
+                "Space · Preview"
+            }
+            .into(),
             badge_color: [0.15, 0.54, 0.76],
             icon_path: None,
             target: EntryTarget::Path(self.path.clone()),
