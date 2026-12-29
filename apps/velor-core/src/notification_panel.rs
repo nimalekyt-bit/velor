@@ -12,13 +12,18 @@ use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 use tray_widgets::notifications::{Access, Command, Listener, Snapshot};
 use win_platform::window_host::HostWindowEvent;
 mod draw;
+#[cfg(all(test, debug_assertions))]
+mod frames;
+mod layout;
+use layout::Layout;
 const W: f32 = 384.;
-const H: f32 = 588.;
 const ROWS: usize = 4;
 pub struct NotificationPanel {
     popup: PopupHost,
     bounds: PhysicalRect,
     scale: f32,
+    monitor: MonitorInfo,
+    layout: Layout,
     spring: Spring,
     closing: bool,
     dirty: bool,
@@ -34,9 +39,6 @@ impl NotificationPanel {
         g: &mut VelorAppState,
         rctx: &RenderContext,
     ) -> Result<Self, String> {
-        let (scale, bounds) =
-            crate::popup_host::top_right(mon.work_area, mon.scale_factor().factor(), W, H);
-        let popup = PopupHost::open(mon, bounds, g, rctx)?;
         let listener = open_listener();
         let snapshot = if listener.is_none() {
             Snapshot {
@@ -46,10 +48,20 @@ impl NotificationPanel {
         } else {
             Snapshot::default()
         };
+        let layout = Layout::new(&snapshot);
+        let (scale, bounds) = crate::popup_host::top_right(
+            mon.work_area,
+            mon.scale_factor().factor(),
+            W,
+            layout.height,
+        );
+        let popup = PopupHost::open(mon, bounds, g, rctx)?;
         Ok(Self {
             popup,
             bounds,
             scale,
+            monitor: mon.clone(),
+            layout,
             spring: crate::popup_host::new_bloom_spring(),
             closing: false,
             dirty: true,
@@ -85,7 +97,7 @@ impl NotificationPanel {
                 HostWindowEvent::LeftClick(x, y) => {
                     let x = x as f32 / self.scale - FLOATING_SHADOW_PAD;
                     let y = y as f32 / self.scale - FLOATING_SHADOW_PAD;
-                    if let Some(button) = hit(x, y) {
+                    if let Some(button) = self.layout.hit(x, y) {
                         self.activate(button);
                     }
                 }
@@ -109,6 +121,7 @@ impl NotificationPanel {
             && let Some(snapshot) = listener.snapshot_if_changed(&mut self.revision)
         {
             self.snapshot = snapshot;
+            self.sync_layout(g, rctx);
             self.offset = self
                 .offset
                 .min(self.snapshot.entries.len().saturating_sub(ROWS));
@@ -156,6 +169,47 @@ impl NotificationPanel {
         self.focus = button;
         self.dirty = true;
     }
+    fn sync_layout(&mut self, g: &VelorAppState, rctx: &mut RenderContext) {
+        let layout = Layout::new(&self.snapshot);
+        if layout == self.layout {
+            return;
+        }
+        let (scale, bounds) = crate::popup_host::top_right(
+            self.monitor.work_area,
+            self.monitor.scale_factor().factor(),
+            W,
+            layout.height,
+        );
+        if self
+            .popup
+            .dcomp
+            .resize(
+                &rctx.gpu.device,
+                bounds.width() as u32,
+                bounds.height() as u32,
+            )
+            .is_err()
+        {
+            return;
+        }
+        if let Some(capture) = &mut self.popup.capture
+            && capture
+                .resize(
+                    &rctx.gpu.device,
+                    bounds.width() as u32,
+                    bounds.height() as u32,
+                )
+                .is_err()
+        {
+            self.popup.capture = None;
+        }
+        self.popup.host.set_bounds(bounds);
+        self.bounds = bounds;
+        self.scale = scale;
+        self.layout = layout;
+        self.dirty = true;
+        rctx.refresh_backdrop(&self.popup.host, &mut self.popup.capture, self.bounds, g);
+    }
     fn render(
         &self,
         i18n: &I18nService,
@@ -196,6 +250,7 @@ impl NotificationPanel {
         {
             let mut commands = draw::commands(
                 &self.snapshot,
+                self.layout,
                 self.offset,
                 self.focus,
                 self.scale,
@@ -226,60 +281,4 @@ fn open_listener() -> Option<Listener> {
 }
 fn settings(uri: &str) {
     let _ = win_platform::jump_lists::open_target_default(std::path::Path::new(uri));
-}
-fn hit(x: f32, y: f32) -> Option<usize> {
-    if !(12.0..W - 12.).contains(&x) {
-        return None;
-    }
-    if (44.0..78.).contains(&y) {
-        Some(0)
-    } else if (82.0..116.).contains(&y) {
-        Some(1)
-    } else if (544.0..578.).contains(&y) {
-        Some(if x < W / 2. { 2 } else { 3 })
-    } else {
-        None
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn settings_and_focus_have_separate_accessible_targets() {
-        assert_eq!(hit(30., 50.), Some(0));
-        assert_eq!(hit(30., 90.), Some(1));
-        assert_eq!(hit(30., 560.), Some(2));
-        assert_eq!(hit(300., 560.), Some(3));
-        assert_eq!(hit(-1., 560.), None);
-    }
-    #[test]
-    fn export_notification_status_frames() {
-        let Some(mut studio) = crate::popup_frames::Studio::new() else {
-            return;
-        };
-        for kind in crate::popup_frames::KINDS {
-            let mut panel =
-                NotificationPanel::open(&studio.mon, &mut studio.guard, &studio.ctx).unwrap();
-            panel.listener = None;
-            panel.snapshot = Snapshot {
-                access: Access::NoIdentity,
-                ..Default::default()
-            };
-            let size = panel.popup.dcomp.size();
-            studio.background(
-                panel.popup.capture.as_mut().unwrap(),
-                size,
-                kind,
-                "notifications",
-            );
-            panel.spring = Spring::new(1.);
-            panel.render(
-                &studio.locale,
-                &studio.guard,
-                &crate::popup_frames::theme(kind),
-                &mut studio.ctx,
-            );
-            studio.save(size, kind, "notifications");
-        }
-    }
 }

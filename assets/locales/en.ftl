@@ -357,6 +357,9 @@ widget-note = Top bar note
 widget-note-detail = Static text. No timers or background polling. Hidden on narrow bars to preserve player space.
 widget-note-placeholder = What matters today?
 
+notifications-dnd-title = Do not disturb
+notifications-focus-title = Focus
+notifications-no-identity-short = Velor has no package identity. History is available in Windows notification center.
 island-running = Running
 island-paused = Paused
 island-pause = Pause

@@ -1,3 +1,4 @@
+mod icons;
 use super::*;
 struct Canvas<'a> {
     metrics: &'a render_engine::D2DOverlayRenderer,
@@ -6,11 +7,13 @@ struct Canvas<'a> {
     alpha: f32,
     fg: [f32; 4],
     focus: usize,
+    layout: Layout,
     i18n: &'a I18nService,
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn commands(
     snapshot: &Snapshot,
+    layout: Layout,
     offset: usize,
     focus: usize,
     s: f32,
@@ -30,13 +33,14 @@ pub(super) fn commands(
         alpha,
         fg,
         focus,
+        layout,
         i18n,
     };
     c.out.push(OverlayDrawCmd::RoundedPill {
         x: 0.,
         y: 0.,
         w: W * s,
-        h: H * s,
+        h: layout.height * s,
         radius: 22. * s,
         fill: [
             ink.scrim[0],
@@ -47,12 +51,26 @@ pub(super) fn commands(
         border: [0.; 4],
     });
     c.header(snapshot);
-    c.history(snapshot, offset);
+    if layout.rows == 0 {
+        c.empty(snapshot);
+    } else {
+        c.history(snapshot, offset);
+    }
     c.footer(snapshot.access);
     c.out
 }
 impl Canvas<'_> {
     fn text(&mut self, text: String, rect: [f32; 4], size: f32, bold: bool) {
+        self.text_aligned(text, rect, size, bold, OverlayTextAlign::Left);
+    }
+    fn text_aligned(
+        &mut self,
+        text: String,
+        rect: [f32; 4],
+        size: f32,
+        bold: bool,
+        align: OverlayTextAlign,
+    ) {
         let [x, y, w, h] = rect;
         let s = self.s;
         self.out.push(OverlayDrawCmd::Text {
@@ -64,7 +82,7 @@ impl Canvas<'_> {
             color: self.fg,
             size_px: size * s,
             bold,
-            align: OverlayTextAlign::Left,
+            align,
         });
     }
     fn button(&mut self, rect: [f32; 4], index: usize) {
@@ -98,41 +116,129 @@ impl Canvas<'_> {
             true,
         );
         for (i, (y, key, value)) in [
-            (44., "notifications-dnd", snapshot.dnd),
-            (82., "notifications-focus", snapshot.focus),
+            (50., "notifications-dnd-title", snapshot.dnd),
+            (96., "notifications-focus-title", snapshot.focus),
         ]
         .into_iter()
         .enumerate()
         {
-            let state = self.i18n.text(match value {
-                Some(true) => "notifications-on",
-                Some(false) => "notifications-off",
-                None => "notifications-managed",
-            });
-            self.button([12., y, W - 24., 34.], i);
-            self.text(
-                format!("{} · {} ›", self.i18n.text(key), state),
-                [24., y + 3., W - 48., 28.],
-                12.,
-                true,
-            );
+            self.tile(i, y, key, value);
         }
-        let status = self.i18n.text(if snapshot.action_failed {
+    }
+    fn tile(&mut self, index: usize, y: f32, key: &str, value: Option<bool>) {
+        let state = self.i18n.text(match value {
+            Some(true) => "notifications-on",
+            Some(false) => "notifications-off",
+            None => "notifications-managed",
+        });
+        self.button([12., y, W - 24., 40.], index);
+        if value == Some(true) {
+            self.out.push(OverlayDrawCmd::RoundedPill {
+                x: 22. * self.s,
+                y: (y + 9.) * self.s,
+                w: 22. * self.s,
+                h: 22. * self.s,
+                radius: 7. * self.s,
+                fill: [0.25, 0.60, 0.88, 0.24 * self.alpha],
+                border: [0.42, 0.74, 1., 0.22 * self.alpha],
+            });
+        }
+        icons::tile(
+            &mut self.out,
+            index,
+            [33. * self.s, (y + 20.) * self.s],
+            self.s,
+            self.fg,
+        );
+        let status_w = (self
+            .metrics
+            .measure_text_width(&state, 11. * self.s, false)
+            .unwrap_or(120. * self.s)
+            / self.s)
+            .min(136.);
+        let right = W - 43.;
+        self.text(
+            self.i18n.text(key),
+            [53., y + 6., right - status_w - 63., 28.],
+            12.,
+            true,
+        );
+        self.text_aligned(
+            state,
+            [right - status_w, y + 6., status_w, 28.],
+            11.,
+            false,
+            OverlayTextAlign::Right,
+        );
+        icons::chevron(
+            &mut self.out,
+            [(W - 27.) * self.s, (y + 20.) * self.s],
+            self.s,
+            self.fg,
+        );
+    }
+    fn empty(&mut self, snapshot: &Snapshot) {
+        let s = self.s;
+        let fg = self.fg;
+        self.out.push(OverlayDrawCmd::RoundedPill {
+            x: 12. * s,
+            y: 148. * s,
+            w: (W - 24.) * s,
+            h: 64. * s,
+            radius: 13. * s,
+            fill: [fg[0], fg[1], fg[2], 0.055 * self.alpha],
+            border: [fg[0], fg[1], fg[2], 0.09 * self.alpha],
+        });
+        self.out.push(OverlayDrawCmd::Bell {
+            cx: 34. * s,
+            cy: 180. * s,
+            scale: s * 1.05,
+            color: [fg[0], fg[1], fg[2], fg[3] * 0.7],
+        });
+        let key = if snapshot.action_failed {
             "notifications-action-failed"
+        } else if snapshot.access == Access::Allowed {
+            "notifications-empty"
+        } else if snapshot.access == Access::NoIdentity {
+            "notifications-no-identity-short"
         } else {
             snapshot.access.key()
-        });
-        let lines = wrap(&status, (W - 36.) * self.s, |text| {
+        };
+        let text = self.i18n.text(key);
+        let lines = wrap(&text, (W - 82.) * s, |t| {
             self.metrics
-                .measure_text_width(text, 12. * self.s, false)
-                .unwrap_or(text.chars().count() as f32 * 7. * self.s)
+                .measure_text_width(t, 12. * s, false)
+                .unwrap_or(0.)
         });
-        for (index, line) in lines.into_iter().take(4).enumerate() {
+        let count = lines.len().min(3);
+        for (i, line) in lines.into_iter().take(count).enumerate() {
             self.text(
                 line,
-                [18., 128. + index as f32 * 16., W - 36., 16.],
+                [
+                    56.,
+                    148. + (64. - count as f32 * 16.) * 0.5 + i as f32 * 16.,
+                    W - 82.,
+                    16.,
+                ],
                 12.,
                 false,
+            );
+        }
+    }
+    fn wrapped(&mut self, text: &str, rect: [f32; 4], size: f32, bold: bool) {
+        let [x, y, w, h] = rect;
+        let lines = wrap(text, w * self.s, |text| {
+            self.metrics
+                .measure_text_width(text, size * self.s, bold)
+                .unwrap_or(text.chars().count() as f32 * size * 0.55 * self.s)
+        });
+        let leading = size + 4.;
+        for (index, line) in lines.into_iter().take((h / leading) as usize).enumerate() {
+            self.text(
+                line,
+                [x, y + index as f32 * leading, w, leading],
+                size,
+                bold,
             );
         }
     }
@@ -146,24 +252,16 @@ impl Canvas<'_> {
         } else {
             self.i18n.text("notifications-history")
         };
-        self.text(heading, [18., 202., W - 36., 24.], 12., true);
-        if snapshot.access == Access::Allowed && snapshot.entries.is_empty() {
-            self.text(
-                self.i18n.text("notifications-empty"),
-                [18., 240., W - 36., 54.],
-                12.,
-                false,
-            );
-        }
+        self.text(heading, [18., 148., W - 36., 24.], 12., true);
         for (row, entry) in snapshot.entries.iter().skip(offset).take(ROWS).enumerate() {
-            let y = 234. + row as f32 * 74.;
+            let y = layout::LIST_Y + row as f32 * layout::ROW_H;
             let s = self.s;
             let fg = self.fg;
             self.out.push(OverlayDrawCmd::RoundedPill {
                 x: 12. * s,
                 y: y * s,
                 w: (W - 24.) * s,
-                h: 68. * s,
+                h: 80. * s,
                 radius: 10. * s,
                 fill: [fg[0], fg[1], fg[2], 0.06 * self.alpha],
                 border: [0.; 4],
@@ -174,7 +272,7 @@ impl Canvas<'_> {
                 12.,
                 true,
             );
-            self.text(entry.body.clone(), [22., y + 28., W - 44., 36.], 11., false);
+            self.wrapped(&entry.body, [22., y + 29., W - 44., 44.], 11., false);
         }
     }
     fn footer(&mut self, access: Access) {
@@ -192,10 +290,10 @@ impl Canvas<'_> {
         .into_iter()
         .enumerate()
         {
-            self.button([x, 544., W / 2. - 16., 34.], i + 2);
+            self.button([x, self.layout.footer(), W / 2. - 16., 34.], i + 2);
             self.text(
                 self.i18n.text(key),
-                [x + 12., 547., W / 2. - 40., 28.],
+                [x + 12., self.layout.footer() + 3., W / 2. - 40., 28.],
                 11.,
                 true,
             );

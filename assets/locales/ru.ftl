@@ -358,6 +358,9 @@ widget-note = Заметка в верхней панели
 widget-note-detail = Статический текст. Нет таймеров или фоновых опросов. На узкой панели скрывается, чтобы сохранить место для проигрывателя.
 widget-note-placeholder = Что важно сегодня?
 
+notifications-dnd-title = Не беспокоить
+notifications-focus-title = Фокусировка
+notifications-no-identity-short = У Velor нет package identity. История доступна в системном центре уведомлений Windows.
 island-running = Отсчёт идёт
 island-paused = На паузе
 island-pause = Пауза
