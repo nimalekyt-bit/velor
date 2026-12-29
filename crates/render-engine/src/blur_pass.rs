@@ -57,6 +57,8 @@ pub struct KawaseBlurPass {
     cb: ID3D11Buffer,
     pool: Vec<BlurPyramid>,
     tick: u64,
+    #[cfg(test)]
+    renders: u64,
 }
 
 impl KawaseBlurPass {
@@ -64,14 +66,14 @@ impl KawaseBlurPass {
         let down_bytes = compile_or_embedded(
             shader_dir,
             "kawase_down.hlsl",
-            include_str!("../../../assets/shaders/kawase_down.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/kawase_down.main.cso")),
             "main",
             "ps_5_0",
         )?;
         let up_bytes = compile_or_embedded(
             shader_dir,
             "kawase_up.hlsl",
-            include_str!("../../../assets/shaders/kawase_up.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/kawase_up.main.cso")),
             "main",
             "ps_5_0",
         )?;
@@ -103,6 +105,8 @@ impl KawaseBlurPass {
                 cb: cb.expect("blur cb"),
                 pool: Vec::with_capacity(MAX_BLUR_POOL),
                 tick: 0,
+                #[cfg(test)]
+                renders: 0,
             })
         }
     }
@@ -120,6 +124,13 @@ impl KawaseBlurPass {
             return Some(&entry.half.srv);
         }
 
+        // A failed upload must not poison the cache or expose an old
+        // generation after an incomplete render.
+        entry.last_generation = 0;
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let context = input.context;
         let _scope = GpuScope::begin(context, "Velor::KawaseBlurHalfRes");
         let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
@@ -177,7 +188,7 @@ impl KawaseBlurPass {
             ),
         ];
         for (ps, src, dst, tw, th, off) in steps {
-            run_blur_pass(context, ps, &self.cb, src, dst, tw, th, off);
+            run_blur_pass(context, ps, &self.cb, src, dst, tw, th, off)?;
         }
 
         entry.last_generation = input.generation;
@@ -245,7 +256,7 @@ fn run_blur_pass(
     w: u32,
     h: u32,
     offset: f32,
-) {
+) -> Option<()> {
     let vp = D3D11_VIEWPORT {
         TopLeftX: 0.0,
         TopLeftY: 0.0,
@@ -261,13 +272,11 @@ fn run_blur_pass(
     };
     unsafe {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        if context
+        context
             .Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
-            .is_ok()
-        {
-            std::ptr::copy_nonoverlapping(&u, mapped.pData.cast::<BlurUniforms>(), 1);
-            context.Unmap(cb, 0);
-        }
+            .ok()?;
+        std::ptr::copy_nonoverlapping(&u, mapped.pData.cast::<BlurUniforms>(), 1);
+        context.Unmap(cb, 0);
         context.OMSetRenderTargets(Some(&[Some(dst_rtv.clone())]), None);
         context.RSSetViewports(Some(&[vp]));
         context.PSSetShader(ps, None);
@@ -276,6 +285,7 @@ fn run_blur_pass(
         let null_srvs: [Option<ID3D11ShaderResourceView>; 1] = [None];
         context.PSSetShaderResources(0, Some(&null_srvs));
     }
+    Some(())
 }
 
 fn create_blur_target(
@@ -316,5 +326,52 @@ fn create_blur_target(
             rtv: rtv.expect("blur rtv"),
             srv: srv.expect("blur srv"),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::materials::d3d_helpers::{create_linear_sampler, create_vs};
+
+    #[test]
+    fn warp_blur_reuses_only_matching_nonzero_generation_region_and_source() {
+        let gpu = crate::GpuDevice::create_warp(false).expect("WARP");
+        let device = &gpu.device;
+        let mut pass = KawaseBlurPass::new(device, None).unwrap();
+        let a = create_blur_target(device, 64, 64).unwrap();
+        let b = create_blur_target(device, 64, 64).unwrap();
+        // SAFETY: the vertex object is built for the same device with validated DXBC.
+        let vs = unsafe {
+            create_vs(
+                device,
+                include_bytes!(concat!(env!("OUT_DIR"), "/fullscreen_vs.main.cso")),
+            )
+        }
+        .unwrap();
+        let sampler = unsafe { create_linear_sampler(device) }.unwrap();
+        let mut input = BlurInput {
+            device,
+            context: &gpu.context,
+            fullscreen_vs: &vs,
+            sampler: &sampler,
+            src_srv: &a.srv,
+            generation: 1,
+            width: 64,
+            height: 64,
+        };
+        assert!(pass.blur_to_srv(&input).is_some());
+        assert!(pass.blur_to_srv(&input).is_some());
+        assert_eq!(pass.renders, 1);
+        input.generation = 2;
+        assert!(pass.blur_to_srv(&input).is_some());
+        input.src_srv = &b.srv;
+        assert!(pass.blur_to_srv(&input).is_some());
+        input.width = 48;
+        assert!(pass.blur_to_srv(&input).is_some());
+        input.generation = 0;
+        assert!(pass.blur_to_srv(&input).is_some());
+        assert!(pass.blur_to_srv(&input).is_some());
+        assert_eq!(pass.renders, 6);
     }
 }

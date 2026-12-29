@@ -40,7 +40,7 @@ pub fn compile_ps(shader_dir: Option<&Path>) -> Result<Vec<u8>, String> {
     compile_or_embedded(
         shader_dir,
         "liquid_bubbles.hlsl",
-        include_str!("../../../../assets/shaders/liquid_bubbles.hlsl"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/liquid_bubbles.main.cso")),
         "main",
         "ps_5_0",
     )

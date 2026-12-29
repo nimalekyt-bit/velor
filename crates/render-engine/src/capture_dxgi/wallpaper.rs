@@ -6,6 +6,7 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::core::Interface;
 
 struct Snapshot {
+    cadence: super::cadence::Cadence,
     bounds: PhysicalRect,
     texture: ID3D11Texture2D,
     generation: u64,
@@ -43,12 +44,16 @@ impl WallpaperFrames {
                 return;
             };
             self.snapshots.push(Snapshot {
+                cadence: super::cadence::Cadence::default(),
                 bounds,
                 texture,
                 generation: 0,
             });
             self.snapshots.last_mut().expect("just created")
         };
+        if !snapshot.cadence.due(snapshot.generation != 0) {
+            return;
+        }
         // SAFETY: the source and the cache are same-device BGRA8 textures of equal dimensions.
         unsafe { gpu.context.CopyResource(&snapshot.texture, &src) };
         snapshot.generation = next_generation();

@@ -2,7 +2,10 @@ use core_types::PhysicalRect;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+mod cadence;
+mod damage;
 mod wallpaper;
+pub use cadence::begin_frame;
 pub use wallpaper::WallpaperFrames;
 
 // A shared sequence also prevents a newly allocated SRV at a recycled COM address
@@ -33,6 +36,8 @@ use windows::core::Interface;
 type OutputRect = (i32, i32, i32, i32);
 
 struct OutputCapture {
+    cadence: cadence::Cadence,
+    damage: damage::Damage,
     duplication: IDXGIOutputDuplication,
     frame_tex: ID3D11Texture2D,
     output_rect: OutputRect,
@@ -123,6 +128,7 @@ impl DesktopCaptureRoi {
     /// Drops the currently cached ROI so the next frame is treated as a fresh capture
     /// (used when switching between static-wallpaper fallback and live desktop capture).
     pub fn invalidate(&mut self) {
+        self.generation = 0;
         self.has_valid_frame = false;
         self.region = None;
         self.desktop_frame = false;
@@ -173,6 +179,13 @@ impl DesktopCaptureRoi {
                     self.last_dirty_rects = 0;
                     return false;
                 };
+                if reg
+                    .outputs
+                    .get(&idx)
+                    .is_some_and(|cap| cap.output_rect != rect)
+                {
+                    reg.outputs.remove(&idx);
+                }
                 if let std::collections::hash_map::Entry::Vacant(entry) = reg.outputs.entry(idx) {
                     let Some(cap) = create_output_capture(device, idx, rect) else {
                         self.last_dirty_rects = 0;
@@ -188,7 +201,7 @@ impl DesktopCaptureRoi {
             return false;
         };
 
-        if refresh_output(context, state).is_err() {
+        if state.cadence.due(state.frame != 0) && refresh_output(context, state).is_err() {
             // Desktop switches, display changes and sleep can invalidate a duplication.
             reg.outputs.remove(&output_index);
             self.invalidate();
@@ -199,6 +212,19 @@ impl DesktopCaptureRoi {
             return false;
         }
         self.desktop_frame = true;
+        if self.width == roi.width() as u32
+            && self.height == roi.height() as u32
+            && state.damage.unchanged(self.region, roi, state.output_rect)
+        {
+            // Keep the SRV generation stable for Kawase, but advance the
+            // frame cursor for checking damage on the next acquisition.
+            self.region = Some(FrameRegion {
+                frame: state.frame,
+                bounds: roi,
+            });
+            self.last_dirty_rects = 0;
+            return false;
+        }
         self.copy_frame(
             context,
             &state.frame_tex,
@@ -292,6 +318,11 @@ fn refresh_output(context: &ID3D11DeviceContext, state: &mut OutputCapture) -> R
         && let Some(res) = resource
         && let Ok(desktop_tex) = res.cast::<ID3D11Texture2D>()
     {
+        state.damage.update(
+            &state.duplication,
+            state.frame,
+            frame_info.TotalMetadataBufferSize,
+        );
         // SAFETY: Both textures share the same device and output dimensions.
         unsafe {
             context.CopyResource(&state.frame_tex, &desktop_tex);
@@ -319,6 +350,8 @@ fn create_output_capture(
     let height = (output_rect.3 - output_rect.1).max(1) as u32;
     let frame_tex = create_plain_texture(device, width, height)?;
     Some(OutputCapture {
+        cadence: cadence::Cadence::default(),
+        damage: damage::Damage::default(),
         duplication,
         frame_tex,
         output_rect,

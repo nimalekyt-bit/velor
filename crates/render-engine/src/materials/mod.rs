@@ -25,7 +25,8 @@ use self::d3d_helpers::{
     create_dynamic_cb, create_linear_sampler, create_premul_blend, create_ps, create_vs, update_cb,
 };
 use crate::blur_pass::{BlurInput, KawaseBlurPass};
-use crate::shader_compiler::compile_hlsl_source;
+mod bytecode;
+pub(crate) use bytecode::load as compile_or_embedded;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -168,35 +169,35 @@ impl PanelRenderEngine {
         let vs_bytes = compile_or_embedded(
             shader_dir,
             "fullscreen_vs.hlsl",
-            include_str!("../../../../assets/shaders/fullscreen_vs.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/fullscreen_vs.main.cso")),
             "main",
             "vs_5_0",
         )?;
         let icon_vs_bytes = compile_or_embedded(
             shader_dir,
             "icon_quad.hlsl",
-            include_str!("../../../../assets/shaders/icon_quad.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/icon_quad.vs_main.cso")),
             "vs_main",
             "vs_5_0",
         )?;
         let icon_ps_bytes = compile_or_embedded(
             shader_dir,
             "icon_quad.hlsl",
-            include_str!("../../../../assets/shaders/icon_quad.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/icon_quad.ps_main.cso")),
             "ps_main",
             "ps_5_0",
         )?;
         let ind_vs_bytes = compile_or_embedded(
             shader_dir,
             "indicator.hlsl",
-            include_str!("../../../../assets/shaders/indicator.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/indicator.vs_main.cso")),
             "vs_main",
             "vs_5_0",
         )?;
         let ind_ps_bytes = compile_or_embedded(
             shader_dir,
             "indicator.hlsl",
-            include_str!("../../../../assets/shaders/indicator.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/indicator.ps_main.cso")),
             "ps_main",
             "ps_5_0",
         )?;
@@ -237,7 +238,7 @@ impl PanelRenderEngine {
     }
 
     pub fn try_hot_reload_liquid(&mut self, device: &ID3D11Device, shader_dir: &Path) {
-        match liquid_glass::compile_ps(Some(shader_dir)) {
+        match custom_hlsl::compile_custom_shader(&shader_dir.join("liquid_glass.hlsl")) {
             Ok(bytes) => {
                 if let Ok(ps) = unsafe { create_ps(device, &bytes) } {
                     self.liquid_ps = ps;
@@ -270,7 +271,10 @@ impl PanelRenderEngine {
                 | MaterialKind::NativeBackdrop
                 | MaterialKind::AuraGlow
         );
-        let blurred_srv = if needs_blur && let Some(src) = req.bg_srv {
+        let blurred_srv = if needs_blur
+            && req.frame.uniforms.dim_factor > 0.001
+            && let Some(src) = req.bg_srv
+        {
             self.blur_pass
                 .blur_to_srv(&BlurInput {
                     device: req.device,
@@ -492,37 +496,6 @@ impl PanelRenderEngine {
             }
         }
     }
-}
-
-pub(crate) fn compile_or_embedded(
-    shader_dir: Option<&Path>,
-    filename: &str,
-    embedded_src: &str,
-    entry: &str,
-    profile: &str,
-) -> Result<Vec<u8>, String> {
-    if let Some(dir) = shader_dir {
-        let p = dir.join(filename);
-        if p.exists()
-            && let Ok(src) = std::fs::read_to_string(&p)
-        {
-            return compile_hlsl_source(&src, filename, Some(dir), entry, profile)
-                .map_err(|e| e.message);
-        }
-    }
-    let expanded = inline_embedded_commons(embedded_src);
-    compile_hlsl_source(&expanded, filename, None, entry, profile).map_err(|e| e.message)
-}
-
-fn inline_embedded_commons(src: &str) -> String {
-    let sdf = include_str!("../../../../assets/shaders/common/sdf.hlsl");
-    let color = include_str!("../../../../assets/shaders/common/color_space.hlsl");
-    src.replace("#include \"common/sdf.hlsl\"", sdf)
-        .replace(
-            "#include \"common/resonance.hlsl\"",
-            include_str!("../../../../assets/shaders/common/resonance.hlsl"),
-        )
-        .replace("#include \"common/color_space.hlsl\"", color)
 }
 
 mod composite;

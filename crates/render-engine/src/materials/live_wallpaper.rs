@@ -51,14 +51,14 @@ impl LiveWallpaperRenderer {
         let vs_bytes = compile_or_embedded(
             shader_dir,
             "fullscreen_vs.hlsl",
-            include_str!("../../../../assets/shaders/fullscreen_vs.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/fullscreen_vs.main.cso")),
             "main",
             "vs_5_0",
         )?;
         let ps_bytes = compile_or_embedded(
             shader_dir,
             "live_wallpaper.hlsl",
-            include_str!("../../../../assets/shaders/live_wallpaper.hlsl"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/live_wallpaper.main.cso")),
             "main",
             "ps_5_0",
         )?;
