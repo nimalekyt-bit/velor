@@ -117,6 +117,7 @@ fn serve(hwnd: HWND, wake: Arc<Owned>, rx: mpsc::Receiver<Request>) {
         if enabled && revocation.as_ref().is_some_and(|event| event.signaled()) {
             release();
             enabled = false;
+            crate::wake::signal();
         }
         if result == WAIT_OBJECT_0 {
             while let Ok(request) = rx.try_recv() {

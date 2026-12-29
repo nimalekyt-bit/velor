@@ -342,11 +342,13 @@ fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
                 if !mask_start(None) || tx.send(slot).is_err() {
                     return false;
                 }
+                crate::wake::signal();
                 g.consume(slot);
                 GESTURE.set(g);
                 true
             } else if mask_start(Some(vk)) {
                 let _ = tx.send(LAUNCHER);
+                crate::wake::signal();
                 true
             } else {
                 false

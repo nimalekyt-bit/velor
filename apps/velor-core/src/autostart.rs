@@ -101,41 +101,66 @@ impl WorkAreaSignature {
     }
 }
 
-// Explorer may briefly reveal its taskbar during Alt+Tab. Re-hide it immediately,
-// but let display and shell notifications settle before touching system geometry.
+// Taskbar visibility and foreground changes are not geometry changes.
+// Only a real display change or an incomplete reservation queues work.
 #[derive(Default)]
 pub struct WorkAreaSchedule {
-    pending: bool,
-    quiet_until: Option<Instant>,
+    topology_at: Option<Instant>,
+    retry: bool,
 }
 
 impl WorkAreaSchedule {
-    pub fn invalidate(&mut self, now: Instant) {
-        self.pending = true;
-        self.settle(now);
-    }
-
-    pub fn settle(&mut self, now: Instant) {
-        self.quiet_until = Some(now + Duration::from_millis(400));
+    pub fn observe(&mut self, now: Instant, topology_changed: bool) {
+        if topology_changed {
+            self.topology_at = Some(now + Duration::from_millis(400));
+        }
     }
 
     pub fn retry(&mut self) {
-        self.pending = true;
+        self.retry = true;
     }
 
-    pub fn due(&self, now: Instant, blocked: bool) -> bool {
-        self.pending && !blocked && self.quiet_until.is_none_or(|t| now >= t)
+    pub fn deadline(&self) -> Option<Instant> {
+        self.topology_at
+    }
+
+    pub fn reason(
+        &self,
+        now: Instant,
+        layout_changed: bool,
+        blocked: bool,
+    ) -> Option<&'static str> {
+        if blocked {
+            return None;
+        }
+        if layout_changed {
+            return Some("layout");
+        }
+        if let Some(at) = self.topology_at {
+            return (now >= at).then_some("topology");
+        }
+        self.retry.then_some("incomplete-reservation")
     }
 }
 
 pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut UiSurfaces) {
-    if smoke_test
+    let signature = WorkAreaSignature::new(guard);
+    let layout_changed = surfaces.prev_work_sig.as_ref() != Some(&signature);
+    let blocked = smoke_test
         || guard.session_locked
         || guard.game_guard_paused
-        || (guard.config.taskbar_mode == TaskbarMode::ReplaceWindows && !guard.replacement_ready)
-    {
+        || (guard.config.taskbar_mode == TaskbarMode::ReplaceWindows && !guard.replacement_ready);
+    let Some(reason) = surfaces
+        .work_schedule
+        .reason(Instant::now(), layout_changed, blocked)
+    else {
         return;
-    }
+    };
+    let reason = if surfaces.prev_work_sig.is_none() {
+        "initial-or-recovered"
+    } else {
+        reason
+    };
     let top_bar_enabled =
         guard.config.layout == core_types::LayoutMode::DualBar && !guard.hidden_by_user;
     let replace = guard.config.taskbar_mode == TaskbarMode::ReplaceWindows;
@@ -166,11 +191,12 @@ pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut Ui
     );
     // Remember attempts to avoid per-frame retries. Retry partial failures on the fallback tick.
     surfaces.retry_work_area = !complete;
-    let signature = WorkAreaSignature::new(guard);
-    let layout_changed = surfaces.prev_work_sig.as_ref() != Some(&signature);
+    tracing::info!(reason, changed, complete, layout=?signature.layout, taskbar=?signature.taskbar,
+        edge=?signature.edge, hidden=signature.hidden, smart_hide=signature.smart_hide,
+        monitors=guard.monitors.len(), "sync_work_area");
     surfaces.prev_work_sig = Some(signature);
     surfaces.work_schedule = WorkAreaSchedule::default();
-    // A shell restart, DPI change or retry may require repairing rcWork. In
+    // A topology change or retry may require repairing rcWork. In
     // those cases Windows already owns the placement transition for open apps.
     if changed && layout_changed {
         clamp_all_active_monitors(&surfaces.work_area, guard);
@@ -314,36 +340,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn switching_focus_or_fullscreen_alone_never_requests_a_work_area_write() {
-        let mut schedule = WorkAreaSchedule::default();
+    fn focus_overlay_and_taskbar_reveal_never_schedule_a_work_area_write() {
+        let mut s = WorkAreaSchedule::default();
         let now = Instant::now();
-        for i in 0..10 {
-            schedule.settle(now + Duration::from_millis(i * 100));
+        for i in 0..20 {
+            let t = now + Duration::from_millis(i * 100);
+            s.observe(t, false);
+            assert_eq!(s.reason(t, false, i % 2 == 0), None);
         }
-        assert!(!schedule.due(now + Duration::from_secs(2), false));
+        assert_eq!(s.reason(now + Duration::from_secs(10), false, false), None);
+        assert_eq!(s.reason(now, false, true), None);
+        assert_eq!(s.reason(now, true, false), Some("layout"));
     }
 
     #[test]
-    fn shell_bursts_wait_for_a_quiet_unlocked_desktop_after_fullscreen() {
-        let mut schedule = WorkAreaSchedule::default();
+    fn actual_topology_change_waits_for_quiet_and_a_free_display() {
+        let mut s = WorkAreaSchedule::default();
         let now = Instant::now();
-        schedule.invalidate(now);
-        schedule.invalidate(now + Duration::from_millis(250));
-        assert!(!schedule.due(now + Duration::from_millis(500), false));
-        assert!(!schedule.due(now + Duration::from_secs(3), true));
-        schedule.settle(now + Duration::from_secs(3));
-        assert!(!schedule.due(now + Duration::from_millis(3200), false));
-        assert!(schedule.due(now + Duration::from_millis(3450), false));
-    }
-
-    #[test]
-    fn retry_does_not_cancel_or_extend_the_fullscreen_quiet_period() {
-        let mut schedule = WorkAreaSchedule::default();
-        let now = Instant::now();
-        schedule.settle(now);
-        schedule.retry();
-        assert!(!schedule.due(now + Duration::from_millis(200), false));
-        schedule.retry();
-        assert!(schedule.due(now + Duration::from_millis(450), false));
+        s.observe(now, true);
+        s.observe(now + Duration::from_millis(250), true);
+        s.retry();
+        assert_eq!(
+            s.reason(now + Duration::from_millis(500), false, false),
+            None
+        );
+        assert_eq!(s.reason(now + Duration::from_secs(3), false, true), None);
+        assert_eq!(
+            s.reason(now + Duration::from_secs(3), false, false),
+            Some("topology")
+        );
     }
 }

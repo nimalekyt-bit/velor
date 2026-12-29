@@ -37,7 +37,10 @@ impl Shared {
         for (value, sample) in self.bands.iter().zip(levels.bands) {
             value.store(sample.to_bits(), Ordering::Relaxed);
         }
-        self.peak.store(levels.peak.to_bits(), Ordering::Release);
+        let previous = f32::from_bits(self.peak.swap(levels.peak.to_bits(), Ordering::Release));
+        if (previous > 0.0) != (levels.peak > 0.0) || (previous > 0.015) != (levels.peak > 0.015) {
+            win_platform::wake::signal();
+        }
     }
 }
 

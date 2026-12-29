@@ -38,7 +38,7 @@ pub struct VolumeOsdPopup {
     volume: f32,
     muted: bool,
     hold_until: Instant,
-    last_poll: Instant,
+    last_poll: Option<Instant>,
 }
 
 impl VolumeOsdPopup {
@@ -53,8 +53,12 @@ impl VolumeOsdPopup {
             volume: 0.5,
             muted: false,
             hold_until: Instant::now(),
-            last_poll: Instant::now(),
+            last_poll: None,
         }
+    }
+
+    pub fn next_poll(&self) -> Option<Instant> {
+        self.last_poll.map(|t| t + Duration::from_millis(120))
     }
 
     pub fn reset(&mut self) {
@@ -77,8 +81,11 @@ impl VolumeOsdPopup {
         if smoke_test || guard.game_guard_paused {
             return false;
         }
-        if self.last_poll.elapsed().as_millis() >= 120 {
-            self.last_poll = Instant::now();
+        if self
+            .last_poll
+            .is_none_or(|t| t.elapsed().as_millis() >= 120)
+        {
+            self.last_poll = Some(Instant::now());
             self.poll_audio(mon, guard, rctx);
         }
         if !self.visible {

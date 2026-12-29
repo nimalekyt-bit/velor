@@ -104,7 +104,9 @@ unsafe extern "system" fn win_event_proc(
                 event == EVENT_SYSTEM_FOREGROUND,
             );
         }
-        WINDOW_EVENTS_DIRTY.store(true, Ordering::Release);
+        if !WINDOW_EVENTS_DIRTY.swap(true, Ordering::AcqRel) {
+            crate::wake::signal();
+        }
     }
 }
 

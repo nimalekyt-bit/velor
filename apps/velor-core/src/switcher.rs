@@ -196,6 +196,10 @@ impl Session {
 }
 
 impl Controller {
+    pub fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
     pub fn tick(
         &mut self,
         g: &mut VelorAppState,

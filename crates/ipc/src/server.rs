@@ -31,7 +31,7 @@ impl LocalIpcServer {
         }
 
         let listener = TcpListener::bind("127.0.0.1:0")?;
-        listener.set_nonblocking(true)?;
+
         let addr = listener.local_addr()?;
         std::fs::write(endpoint_file, addr.to_string())?;
 
@@ -45,6 +45,9 @@ impl LocalIpcServer {
                 while !stop_flag.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if stop_flag.load(Ordering::Acquire) {
+                                break;
+                            }
                             let timeout = Some(std::time::Duration::from_millis(750));
                             if stream.set_nonblocking(false).is_err()
                                 || stream.set_read_timeout(timeout).is_err()
@@ -66,9 +69,7 @@ impl LocalIpcServer {
                                 }
                             }
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(std::time::Duration::from_millis(15));
-                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }
@@ -82,9 +83,16 @@ impl LocalIpcServer {
     }
 
     pub fn shutdown(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
         if let Some(h) = self.handle.take() {
-            let _ = h.join();
+            // Wake accept even if the worker was between the stop check and accept.
+            let wake = std::net::TcpStream::connect_timeout(
+                &self.addr,
+                std::time::Duration::from_millis(250),
+            );
+            if wake.is_ok() || h.is_finished() {
+                let _ = h.join();
+            }
         }
     }
 }
@@ -92,5 +100,26 @@ impl LocalIpcServer {
 impl Drop for LocalIpcServer {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shutdown_wakes_accept_without_dispatching_a_command() {
+        let path =
+            std::env::temp_dir().join(format!("velor-idle-test-{}.endpoint", std::process::id()));
+        let mut server =
+            LocalIpcServer::bind_and_spawn(&path, |_| panic!("unexpected request")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let addr = server.addr;
+        server.shutdown();
+        server.shutdown();
+        assert!(
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(100))
+                .is_err()
+        );
+        let _ = std::fs::remove_file(path);
     }
 }

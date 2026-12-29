@@ -1,0 +1,112 @@
+use super::*;
+#[allow(clippy::too_many_arguments)]
+pub(super) fn poll_runtime_signals(
+    smoke_test: bool,
+    rules: &ProcessRules,
+    now: Instant,
+    last_win_poll: &mut Instant,
+    win_events: &WinEventWatcher,
+    guard: &mut VelorAppState,
+    rctx: &mut RenderContext,
+    surfaces: &mut UiSurfaces,
+) {
+    if guard.display_changed {
+        let monitors = win_platform::display_topology::enumerate_monitors();
+        if !monitors.is_empty() {
+            let changed = !crate::multi_monitor::same_work_geometry(&monitors, &guard.monitors);
+            surfaces.work_schedule.observe(now, changed);
+            guard.monitors = monitors;
+        }
+        rctx.hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&rctx.gpu.device);
+        guard.backdrop_refresh_requested = true;
+    }
+    let was_paused = guard.game_guard_paused;
+    let guard_changed = guard.update_fullscreen(smoke_test, rules, now);
+    guard.display_changed = false;
+    if guard_changed {
+        rctx.scheduler.request_redraw();
+    }
+    if !was_paused
+        && guard.game_guard_paused
+        && let Some(ref mut cap) = rctx.capture
+    {
+        cap.release_for_game_mode();
+    }
+    guard.tray_icon_count = surfaces.tray_bridge.active_count();
+    let events_dirty = win_events.take_dirty();
+    let fallback_due = now.duration_since(*last_win_poll).as_millis() >= 2000;
+    if (events_dirty || fallback_due) && guard.refresh_apps() {
+        rctx.scheduler.request_redraw();
+    }
+    let layout_changed = !smoke_test
+        && !guard.session_locked
+        && !guard.game_guard_paused
+        && surfaces.prev_work_sig.as_ref()
+            != Some(&crate::autostart::WorkAreaSignature::new(guard));
+    let awaiting_ready = surfaces.watchdog.is_some() && !guard.replacement_ready;
+    let event = shell_event(
+        win_events.take_taskbar_shown(),
+        guard.replacement_ready,
+        guard_changed,
+        layout_changed,
+    );
+    // A transient Explorer reveal only requests a hide/lease check. Never
+    // enqueue a geometry write for Alt+Tab, Game Guard, or a window event.
+    let was_ready = guard.replacement_ready;
+    if fallback_due || awaiting_ready || event.check_watchdog {
+        if fallback_due {
+            *last_win_poll = now;
+            if guard.poll_recycle_bin() {
+                rctx.scheduler.request_redraw();
+            }
+            if surfaces.retry_work_area {
+                surfaces.work_schedule.retry();
+            }
+        }
+        ensure_watchdog_spawned(smoke_test, guard, surfaces);
+    }
+    if was_ready && !guard.replacement_ready && !win_platform::watchdog::revoked() {
+        // The fallback just restored Windows. Re-apply the real layout once
+        // protection is ready again, even if the user did not edit the config.
+        surfaces.prev_work_sig = None;
+    }
+    if event.sync_layout
+        || (!was_ready && guard.replacement_ready)
+        || surfaces.work_schedule.reason(now, false, false).is_some()
+    {
+        sync_work_area(smoke_test, guard, surfaces);
+    }
+}
+
+struct ShellEvent {
+    check_watchdog: bool,
+    sync_layout: bool,
+}
+fn shell_event(
+    taskbar_shown: bool,
+    ready: bool,
+    guard_changed: bool,
+    layout_changed: bool,
+) -> ShellEvent {
+    ShellEvent {
+        check_watchdog: (taskbar_shown && ready) || guard_changed || layout_changed,
+        sync_layout: layout_changed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn alt_tab_and_taskbar_reveal_check_protection_without_reapplying_geometry() {
+        for guard_changed in [false, true] {
+            for shown in [false, true] {
+                let event = shell_event(shown, true, guard_changed, false);
+                assert_eq!(event.check_watchdog, shown || guard_changed);
+                assert!(!event.sync_layout);
+            }
+        }
+        assert!(!shell_event(true, false, false, false).check_watchdog);
+        assert!(shell_event(false, true, false, true).sync_layout);
+    }
+}

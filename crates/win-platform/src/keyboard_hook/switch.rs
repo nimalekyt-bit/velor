@@ -109,6 +109,9 @@ pub(super) fn route(vk: u16, down: bool, alt_context: bool) -> bool {
         .try_lock()
         .ok()
         .is_some_and(|slot| slot.as_ref().is_some_and(|s| s.send(code).is_ok()));
+    if sent {
+        crate::wake::signal();
+    }
     if !sent || matches!(code, ACCEPT | CANCEL) {
         cancel();
     } else {

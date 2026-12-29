@@ -149,6 +149,7 @@ struct Dock {
     dirty: bool,
     last: Option<Instant>,
     due: Instant,
+    settled: bool,
 }
 fn permitted(smoke: bool, safe: bool, opt: bool, locked: bool) -> bool {
     opt && !smoke && !safe && !locked
@@ -261,6 +262,7 @@ impl Dock {
             dirty: true,
             last: None,
             due: Instant::now(),
+            settled: false,
         })
     }
     fn input(&mut self, g: &mut VelorAppState) -> Option<TopBarAction> {
@@ -311,6 +313,58 @@ impl Dock {
         }
         action
     }
+    fn resize(&mut self, next: PhysicalRect, r: &mut RenderContext) -> bool {
+        if next != self.bounds {
+            let (w, h) = (next.width().max(1) as u32, next.height().max(1) as u32);
+            if r.dcomp.resize(&r.gpu.device, w, h).is_err() {
+                self.host.hide();
+                self.shown = false;
+                return false;
+            }
+            self.host.set_bounds(next);
+            self.bounds = next;
+            self.dirty = true;
+            if let Some(cap) = &mut r.capture {
+                let _ = cap.resize(&r.gpu.device, w, h);
+            }
+        }
+        true
+    }
+
+    fn needs_present(
+        &mut self,
+        next: PhysicalRect,
+        was_settled: bool,
+        frame: &physics::layout::LayoutFrame,
+        g: &mut VelorAppState,
+        r: &mut RenderContext,
+    ) -> bool {
+        let mut cap = r.capture.take();
+        if self.dirty
+            && !r.use_capture
+            && let Some(c) = &mut cap
+        {
+            crate::frame_render::capture_static_roi(next, self.mon.bounds, c, &r.gpu, g);
+        }
+        let changed = r.refresh_backdrop(&self.host, &mut cap, next, g);
+        r.capture = cap;
+        let covered = g.dock_covered;
+        crate::frame_render::check_dock_cover(g, &self.mon, frame, r, Instant::now());
+        if self.shown
+            && was_settled
+            && self.settled
+            && !self.dirty
+            && !changed
+            && covered == g.dock_covered
+            && r.scheduler.sleeping
+            && !g.backdrop_refresh_requested
+        {
+            return false;
+        }
+        self.dirty = false;
+        true
+    }
+
     fn draw(
         &mut self,
         dt: f32,
@@ -321,7 +375,13 @@ impl Dock {
     ) -> Option<TopBarAction> {
         let action = self.input(g);
         let now = Instant::now();
-        if self.shown && now < self.due && !self.dirty {
+        let reactive = crate::sound::dock_active(g) || g.sound.repaint;
+        if self.shown
+            && now < self.due
+            && !self.dirty
+            && !(self.settled
+                && (reactive || !r.scheduler.sleeping || g.backdrop_refresh_requested))
+        {
             return action;
         }
         let dt = self.last.replace(now).map_or(dt, |last| {
@@ -345,36 +405,35 @@ impl Dock {
             false,
         );
         g.auto_hidden = self.hide.is_auto_hidden;
-        g.tick_hide_spring(dt);
+        let hiding = g.tick_hide_spring(dt);
         let frame = build_layout_frame(&self.mon, g);
-        g.sync_icon_springs(&frame, dt);
-        crate::dock_fx::step_click_ripples(g, dt);
+        let icons = g.sync_icon_springs(&frame, dt);
+        let ripples = crate::dock_fx::step_click_ripples(g, dt);
+        let was_settled = self.settled;
+        self.settled = !(hiding
+            || icons
+            || ripples
+            || reactive
+            || g.cursor_local_dip.is_some()
+            || crate::glow_style::is_animated_glow(&g.config, theme)
+            || g.config.live_wallpaper_mode != config::schema::LiveWallpaperMode::Off);
+        if self.settled {
+            self.due = now
+                + Duration::from_millis(if g.config.smart_autohide {
+                    32
+                } else if r.use_capture {
+                    100
+                } else {
+                    900
+                });
+        }
         let next = frame_to_abs_rect(&self.mon, &frame);
-        if next != self.bounds {
-            let (w, h) = (next.width().max(1) as u32, next.height().max(1) as u32);
-            if r.dcomp.resize(&r.gpu.device, w, h).is_err() {
-                self.host.hide();
-                self.shown = false;
-                return action;
-            }
-            self.host.set_bounds(next);
-            self.bounds = next;
-            self.dirty = true;
-            if let Some(cap) = &mut r.capture {
-                let _ = cap.resize(&r.gpu.device, w, h);
-            }
+        if !self.resize(next, r) {
+            return action;
         }
-        let mut cap = r.capture.take();
-        if self.dirty
-            && !r.use_capture
-            && let Some(c) = &mut cap
-        {
-            crate::frame_render::capture_static_roi(next, self.mon.bounds, c, &r.gpu, g);
+        if !self.needs_present(next, was_settled, &frame, g, r) {
+            return action;
         }
-        self.dirty = false;
-        r.refresh_backdrop(&self.host, &mut cap, next, g);
-        r.capture = cap;
-        crate::frame_render::check_dock_cover(g, &self.mon, &frame, r, Instant::now());
         crate::frame_render::render_single_frame(&self.mon, &frame, theme, time, dt, g, r);
         if !self.shown {
             self.host.show();

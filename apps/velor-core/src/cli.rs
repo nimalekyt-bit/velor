@@ -21,6 +21,9 @@ pub struct CliArgs {
     pub live_backdrop: bool,
     #[arg(long)]
     pub smoke_test: bool,
+    /// Exercise normal frame scheduling on hidden smoke surfaces for a bounded idle sample.
+    #[arg(long, requires="smoke_test", value_parser=clap::value_parser!(u64).range(1..=120))]
+    pub smoke_idle_seconds: Option<u64>,
     #[arg(long)]
     pub macos: bool,
     #[arg(long)]
@@ -40,5 +43,29 @@ impl CliArgs {
             cfg.position = core_types::DockPosition::Bottom;
             cfg.taskbar_mode = core_types::TaskbarMode::ReplaceWindows;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn idle_measurement_requires_a_bounded_smoke_session() {
+        assert!(CliArgs::try_parse_from(["velor", "--smoke-idle-seconds", "5"]).is_err());
+        for duration in ["0", "121"] {
+            assert!(
+                CliArgs::try_parse_from([
+                    "velor",
+                    "--smoke-test",
+                    "--smoke-idle-seconds",
+                    duration
+                ])
+                .is_err()
+            );
+        }
+        assert!(
+            CliArgs::try_parse_from(["velor", "--smoke-test", "--smoke-idle-seconds", "15"])
+                .is_ok()
+        );
     }
 }

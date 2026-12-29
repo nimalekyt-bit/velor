@@ -128,6 +128,11 @@ fn wait_for_restore(iconic: bool, elapsed: u128) -> bool {
     iconic || elapsed < 115
 }
 
+#[must_use]
+pub fn restore_pending() -> bool {
+    PENDING.get().is_some()
+}
+
 pub fn finish_restore() {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let Some(request) = PENDING.take() else {

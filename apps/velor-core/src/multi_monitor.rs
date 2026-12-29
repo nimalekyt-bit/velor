@@ -41,12 +41,14 @@ impl MultiMonitorManager {
             self.last_topology_check = Instant::now();
             let latest = win_platform::display_topology::enumerate_monitors();
             if !latest.is_empty() {
-                // Polling can discover a hotplug without WM_DISPLAYCHANGE.
-                // Use the same delayed reservation path for all displays.
-                guard.display_changed |= !same_work_geometry(&guard.monitors, &latest);
-                self.force_rebuild |= !monitors_match(&guard.monitors, &latest);
-                // A reservation can change rcWork without a topology change.
-                guard.monitors = latest;
+                // Keep the old geometry until the UI loop can compare it
+                // against a fresh enumeration, including for a missed hotplug.
+                if !same_work_geometry(&guard.monitors, &latest) {
+                    guard.display_changed = true;
+                } else {
+                    self.force_rebuild |= !monitors_match(&guard.monitors, &latest);
+                    guard.monitors = latest;
+                }
             }
         }
 
@@ -122,6 +124,10 @@ impl MultiMonitorManager {
         }
     }
 
+    pub fn animating(&self) -> bool {
+        self.secondary_bars.iter().any(|(_, bar)| bar.hovering)
+    }
+
     pub fn next_dock_frame(&self) -> Option<Instant> {
         self.docks.next
     }
@@ -132,11 +138,12 @@ impl MultiMonitorManager {
     }
 }
 
-fn same_work_geometry(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {
+pub(crate) fn same_work_geometry(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {
     a.len() == b.len()
         && a.iter().all(|x| {
             b.iter().any(|y| {
                 x.id == y.id
+                    && x.device_name == y.device_name
                     && x.bounds == y.bounds
                     && x.dpi == y.dpi
                     && x.is_primary == y.is_primary
@@ -153,4 +160,43 @@ fn monitors_match(a: &[MonitorInfo], b: &[MonitorInfo]) -> bool {
 
 fn monitor_sig(m: &MonitorInfo) -> (u64, PhysicalRect, u32, bool, u32) {
     (m.id.0, m.bounds, m.dpi, m.is_primary, m.refresh_hz)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn transient_rcwork_and_refresh_changes_are_not_a_new_topology() {
+        let mut m = MonitorInfo {
+            id: core_types::MonitorId(7),
+            device_name: "DISPLAY1".to_owned(),
+            bounds: PhysicalRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+            work_area: PhysicalRect {
+                left: 0,
+                top: 26,
+                right: 1920,
+                bottom: 1032,
+            },
+            dpi: 96,
+            refresh_hz: 60,
+            is_primary: true,
+            is_hdr: false,
+            is_oled_hint: false,
+        };
+        let monitors = [m.clone()];
+        m.work_area = m.bounds;
+        m.refresh_hz = 144;
+        assert!(same_work_geometry(&monitors, std::slice::from_ref(&m)));
+        m.dpi = 120;
+        assert!(!same_work_geometry(&monitors, std::slice::from_ref(&m)));
+        m.dpi = 96;
+        m.bounds.right += 1;
+        assert!(!same_work_geometry(&monitors, std::slice::from_ref(&m)));
+        assert!(!same_work_geometry(&monitors, &[]));
+    }
 }

@@ -82,17 +82,30 @@ pub fn run(
         &mut surfaces,
     );
     let (cfg_tx, cfg_rx) = std::sync::mpsc::channel();
-    let _cfg_watcher = ConfigWatcher::watch_dir(&paths.config_dir, cfg_tx).ok();
+    let _cfg_watcher =
+        ConfigWatcher::watch_with_wake(&paths.config_dir, cfg_tx, win_platform::wake::signal).ok();
     let win_events = WinEventWatcher::install();
     let endpoint_file = crate::single_instance::endpoint(&paths.data_dir, args.smoke_test);
     let ipc_state = Arc::clone(&state);
     let mut ipc_server = LocalIpcServer::bind_and_spawn(&endpoint_file, move |cmd| {
-        crate::ipc_handler::handle_ipc_command(&ipc_state, cmd)
+        use ipc::protocol::IpcCommand;
+        let dirty = !matches!(cmd, IpcCommand::GetStats | IpcCommand::Ping);
+        let result = crate::ipc_handler::handle_ipc_command(&ipc_state, cmd);
+        if dirty {
+            win_platform::wake::signal();
+        }
+        result
     })
     .ok();
 
     if !args.smoke_test {
-        host.show();
+        let mut guard = state.lock().expect("lock");
+        guard.host_visible =
+            !guard.game_guard_paused && !guard.session_locked && !guard.hidden_by_user;
+        if guard.host_visible {
+            host.show();
+        }
+        drop(guard);
         host.register_global_hotkeys();
     }
     let kbd_hook = crate::device_recovery::start_dock_hotkey_hook(args.smoke_test, &state);
@@ -180,52 +193,45 @@ fn run_event_loop(
     surfaces: &mut UiSurfaces,
 ) {
     let mut rules = state.lock().expect("lock").process_rules();
-    let start_time = Instant::now();
-    let mut last_tick = Instant::now();
-    let mut last_win_poll = Instant::now();
-    let mut last_idle_glow = Instant::now();
-    let mut pending_reload: Option<Instant> = None;
-    let mut frame_counter = 0_u32;
+    let mut clock = idle::LoopClock::new();
     let mut intellihide = IntelliHideController::new();
     let mut switcher = crate::switcher::Controller::default();
 
     loop {
-        if win_platform::taskbar_hider::is_shutdown_requested()
-            || !host.pump_messages()
-            || drain_host_events(
-                ev_rx,
-                host,
-                i18n,
-                &mon,
-                &latest_frame,
-                state,
-                theme,
-                rctx,
-                &mut surfaces.popup,
-            )
-        {
+        if win_platform::taskbar_hider::is_shutdown_requested() || !host.pump_messages() {
+            break;
+        }
+        if drain_host_events(
+            ev_rx,
+            host,
+            i18n,
+            &mon,
+            &latest_frame,
+            state,
+            theme,
+            rctx,
+            &mut surfaces.popup,
+        ) {
             break;
         }
         win_platform::window_activate::finish_restore();
         let now = Instant::now();
-        let dt = now
-            .duration_since(last_tick)
-            .as_secs_f32()
-            .clamp(0.001, 0.05);
-        last_tick = now;
-
+        let dt = clock.advance(now);
         let mut guard = state.lock().expect("lock");
         if !args.smoke_test && win_platform::watchdog::revoked() {
             surfaces.work_area.disarm();
             guard.replacement_ready = false;
             break;
         }
+        render_engine::capture_dxgi::begin_frame(
+            clock.battery || guard.game_guard_paused || guard.hidden_by_user || guard.auto_hidden,
+        );
         crate::device_recovery::poll_dock_hotkeys(kbd_hook, &mut guard, rctx);
         flush_config_and_hot_reload(
             args.live_backdrop,
             paths,
             cfg_rx,
-            &mut pending_reload,
+            &mut clock.pending_reload,
             host,
             i18n,
             &mut guard,
@@ -238,16 +244,14 @@ fn run_event_loop(
         }
         crate::device_recovery::sync_shortcut(args.smoke_test, host, &mut guard);
         switcher.tick(&mut guard, &mon, theme, rctx, dt);
-        if step_frame_and_surfaces(
+        let Some(delay) = step_frame_and_surfaces(
             args,
             paths,
             i18n,
             &rules,
             now,
             dt,
-            start_time,
-            &mut last_win_poll,
-            &mut last_idle_glow,
+            &mut clock,
             win_events,
             &mut intellihide,
             host,
@@ -258,10 +262,12 @@ fn run_event_loop(
             theme,
             rctx,
             surfaces,
-            &mut frame_counter,
-        ) {
+        ) else {
             break;
-        }
+        };
+        let delay = clock.schedule(now, delay, &guard, surfaces, switcher.is_active());
+        drop(guard);
+        clock.wait(now, delay, args.smoke_idle_seconds);
     }
 }
 
@@ -273,9 +279,7 @@ fn step_frame_and_surfaces(
     rules: &ProcessRules,
     now: Instant,
     dt: f32,
-    start_time: Instant,
-    last_win_poll: &mut Instant,
-    last_idle_glow: &mut Instant,
+    clock: &mut idle::LoopClock,
     win_events: &WinEventWatcher,
     intellihide: &mut IntelliHideController,
     host: &HostWindow,
@@ -286,9 +290,8 @@ fn step_frame_and_surfaces(
     theme: &mut ThemeConfig,
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
-    frame_counter: &mut u32,
-) -> bool {
-    let time_sec = start_time.elapsed().as_secs_f32();
+) -> Option<std::time::Duration> {
+    let time_sec = clock.start.elapsed().as_secs_f32();
     crate::device_recovery::check_and_recover_gpu(
         args,
         host,
@@ -302,7 +305,7 @@ fn step_frame_and_surfaces(
         args.smoke_test,
         rules,
         now,
-        last_win_poll,
+        &mut clock.last_win_poll,
         win_events,
         guard,
         rctx,
@@ -338,22 +341,25 @@ fn step_frame_and_surfaces(
         surfaces,
     );
     if exit_req {
-        return true;
+        return None;
     }
 
     let (morphed_ref, theme_morphing) = surfaces.theme_morph.step(theme, dt);
     let morphed_theme = morphed_ref;
     let paused_frozen =
         crate::device_recovery::sync_game_guard_visibility(args.smoke_test, host, guard, rctx);
-    let dirty = rctx.capture.as_ref().map_or(0, |c| c.last_dirty_rects);
+    let dirty = rctx
+        .capture
+        .as_mut()
+        .map_or(0, |c| std::mem::take(&mut c.last_dirty_rects));
     let fx_active =
         crate::dock_fx::step_click_ripples(guard, dt) || crate::sound::dock_active(guard);
     if fx_active {
         rctx.scheduler.request_redraw();
     }
-    let active = spring_active || icon_spring_active || overlay_anim || theme_morphing || fx_active;
-    tick_render_or_sleep(
-        args.smoke_test,
+    let active = spring_active || icon_spring_active || theme_morphing || fx_active;
+    let delay = tick_render_or_sleep(
+        args.smoke_test && args.smoke_idle_seconds.is_none(),
         paused_frozen,
         surfaces
             .live_bg
@@ -366,20 +372,30 @@ fn step_frame_and_surfaces(
         now,
         dt,
         time_sec,
-        last_idle_glow,
+        &mut clock.last_idle_glow,
         mon,
         latest_frame,
         guard,
         morphed_theme,
         rctx,
     );
-    *frame_counter += 1;
-    if args.smoke_test && *frame_counter >= 3 {
+    clock.iterations += 1;
+    if args.smoke_test
+        && args
+            .smoke_idle_seconds
+            .map_or(clock.iterations >= 3, |secs| {
+                clock.start.elapsed().as_secs() >= secs
+            })
+    {
         let summary = guard.perf_metrics(dirty).format_summary();
-        tracing::info!(%summary, "smoke-test completed");
-        return true;
+        tracing::info!(%summary, iterations=clock.iterations, elapsed_ms=clock.start.elapsed().as_millis(), "smoke-test completed");
+        return None;
     }
-    false
+    Some(if overlay_anim {
+        delay.min(std::time::Duration::from_millis(8))
+    } else {
+        delay
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -398,118 +414,45 @@ fn tick_render_or_sleep(
     guard: &mut VelorAppState,
     theme: &ThemeConfig,
     rctx: &mut RenderContext,
-) {
-    let idle_glow_due = !guard.hidden_by_user
+) -> std::time::Duration {
+    use std::time::Duration;
+    let animated = !paused_frozen
+        && !guard.game_guard_paused
+        && !guard.hidden_by_user
         && !guard.auto_hidden
-        && crate::glow_style::is_animated_glow(&guard.config, theme)
-        && now.duration_since(*last_idle_glow).as_millis() >= 33;
+        && crate::glow_style::is_animated_glow(&guard.config, theme);
+    let glow = (*last_idle_glow + Duration::from_millis(33)).saturating_duration_since(now);
+    let idle_glow_due = animated && glow.is_zero();
     let active = !smoke_test && !guard.game_guard_paused && (interactive_active || idle_glow_due);
-    let wait = |ms| idle::wait(next_wallpaper, ms);
-    if paused_frozen {
-        wait(50);
-    } else if smoke_test
-        || rctx.scheduler.update_activity(
-            active,
-            dirty,
-            guard.cursor_local_dip.is_some(),
-            guard.game_guard_paused,
-        )
+    if !paused_frozen
+        && (smoke_test
+            || rctx.scheduler.update_activity(
+                active,
+                dirty,
+                guard.cursor_local_dip.is_some(),
+                guard.game_guard_paused,
+            ))
     {
         if idle_glow_due && !interactive_active {
             *last_idle_glow = now;
         }
         render_single_frame(mon, latest_frame, theme, time_sec, dt, guard, rctx);
-    } else {
-        wait(
-            if (guard.config.audio_reactive_dock || guard.config.audio_header)
-                && guard.config.sound_surface != "off"
-                && guard.config.spectrum_strength > 0.
-                && guard.audio_peak > 0.015
-            {
-                6
-            } else {
-                12
-            },
-        );
+        return Duration::ZERO;
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn poll_runtime_signals(
-    smoke_test: bool,
-    rules: &ProcessRules,
-    now: Instant,
-    last_win_poll: &mut Instant,
-    win_events: &WinEventWatcher,
-    guard: &mut VelorAppState,
-    rctx: &mut RenderContext,
-    surfaces: &mut UiSurfaces,
-) {
-    let previous_fullscreen = (guard.fullscreen_monitor, guard.monitor_guard.any_paused());
-    let guard_changed = guard.update_fullscreen(smoke_test, rules, now);
-    if guard_changed
-        || previous_fullscreen != (guard.fullscreen_monitor, guard.monitor_guard.any_paused())
-    {
-        surfaces.work_schedule.settle(now);
-        rctx.scheduler.request_redraw();
+    let mut delay = Duration::from_secs(2);
+    if !paused_frozen && rctx.use_capture {
+        // DXGI has no window message for a changed desktop image.
+        delay = delay.min(Duration::from_millis(33));
     }
-    if guard.display_changed {
-        guard.display_changed = false;
-        surfaces.work_schedule.invalidate(now);
-        let monitors = win_platform::display_topology::enumerate_monitors();
-        if !monitors.is_empty() {
-            guard.monitors = monitors;
-        }
-        rctx.hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&rctx.gpu.device);
-        guard.backdrop_refresh_requested = true;
+    if animated {
+        delay = delay.min(glow);
     }
-    if guard_changed
-        && guard.game_guard_paused
-        && let Some(ref mut cap) = rctx.capture
-    {
-        cap.release_for_game_mode();
+    if let Some(next) = next_wallpaper {
+        delay = delay.min(next.saturating_duration_since(now));
     }
-    guard.tray_icon_count = surfaces.tray_bridge.active_count();
-    let events_dirty = win_events.take_dirty();
-    let fallback_due = now.duration_since(*last_win_poll).as_millis() >= 2000;
-    if (events_dirty || fallback_due) && guard.refresh_apps() {
-        rctx.scheduler.request_redraw();
-    }
-    let work_sig = crate::autostart::WorkAreaSignature::new(guard);
-    let mode_changed = !smoke_test
-        && !guard.session_locked
-        && !guard.game_guard_paused
-        && surfaces.prev_work_sig.as_ref() != Some(&work_sig);
-    // A watchdog pulse or a window-title change must not reposition other
-    // applications. Remember the last attempted layout, even if no monitor changed.
-    let awaiting_ready = surfaces.watchdog.is_some() && !guard.replacement_ready;
-    let revealed = win_events.take_taskbar_shown() && guard.replacement_ready;
-    if revealed {
-        surfaces.work_schedule.invalidate(now);
-    }
-    if fallback_due || mode_changed || awaiting_ready || guard_changed || revealed {
-        if fallback_due {
-            *last_win_poll = now;
-            if guard.poll_recycle_bin() {
-                rctx.scheduler.request_redraw();
-            }
-        }
-        let was_ready = guard.replacement_ready;
-        ensure_watchdog_spawned(smoke_test, guard, surfaces);
-        if mode_changed || was_ready != guard.replacement_ready {
-            sync_work_area(smoke_test, guard, surfaces);
-        } else if fallback_due && surfaces.retry_work_area {
-            surfaces.work_schedule.retry();
-        }
-    }
-    let blocked = smoke_test
-        || guard.session_locked
-        || guard.game_guard_paused
-        || (guard.config.taskbar_mode == core_types::TaskbarMode::ReplaceWindows
-            && !guard.replacement_ready);
-    if surfaces.work_schedule.due(now, blocked) {
-        sync_work_area(smoke_test, guard, surfaces);
-    }
+    delay
 }
 
 mod idle;
+mod signals;
+use signals::poll_runtime_signals;
