@@ -264,11 +264,25 @@ fn modifier_is_down() -> bool {
     .any(pressed)
 }
 
+fn start_mouse_watch() {
+    stop_mouse_watch();
+    // SAFETY: low-level hook callbacks execute on the installing thread.
+    let watch = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0) };
+    if let Ok(hook) = watch {
+        MOUSE.set(Some(hook));
+    } else {
+        cancel_tap();
+    }
+}
+
 fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let shared = hook_state();
     let vk = kb.vkCode as u16;
     let mut g = GESTURE.get();
-    if pump_millis().saturating_sub(shared.last_pump.load(Ordering::Acquire)) >= VALID_MS {
+    if crate::watchdog::revoked()
+        || pump_millis().saturating_sub(shared.last_pump.load(Ordering::Acquire)) >= VALID_MS
+    {
+        switch::cancel();
         // A key may have been released while we were passing input through.
         // Never let a stale consumed digit swallow the user's next keystroke.
         g.reset();
@@ -314,14 +328,7 @@ fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         Action::Pass => false,
         Action::Suppress => true,
         Action::ArmMouse => {
-            stop_mouse_watch();
-            // SAFETY: low-level hook callbacks execute on the installing thread.
-            let watch = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0) };
-            if let Ok(hook) = watch {
-                MOUSE.set(Some(hook));
-            } else {
-                cancel_tap();
-            }
+            start_mouse_watch();
             false
         }
         Action::Launcher | Action::Slot(_) => {

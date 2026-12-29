@@ -1,11 +1,17 @@
 //! Per-launch events. Only the UI loop can renew the heartbeat.
 //! A revoked lease cannot become ready again after the UI unfreezes.
+mod emergency;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
-    CreateEventW, EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_SYNCHRONIZE,
-    SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+    CreateEventW, CreateWaitableTimerW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, OpenProcess,
+    PROCESS_SYNCHRONIZE, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, SetWaitableTimer,
+    WaitForSingleObject,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, QS_HOTKEY, QS_POSTMESSAGE,
 };
 use windows::core::{HSTRING, Result};
 
@@ -13,7 +19,24 @@ const STARTUP: Duration = Duration::from_secs(8);
 const TIMEOUT_MS: u32 = 15_000;
 static SERIAL: AtomicU64 = AtomicU64::new(1);
 
-struct Owned(HANDLE);
+pub(crate) struct Owned(pub(crate) HANDLE);
+// SAFETY: kernel process and event handles can be waited on and signalled from
+// any thread. The last owning reference closes the handle exactly once.
+unsafe impl Send for Owned {}
+unsafe impl Sync for Owned {}
+
+static CURRENT: Mutex<Option<Arc<Owned>>> = Mutex::new(None);
+
+/// Sticky until an explicit new replacement lease. The low-level keyboard
+/// hook must pass through even when the UI that renews the lease is wedged.
+#[must_use]
+pub fn revoked() -> bool {
+    revocation_event().is_some_and(|event| event.signaled())
+}
+
+pub(crate) fn revocation_event() -> Option<Arc<Owned>> {
+    CURRENT.lock().ok()?.clone()
+}
 impl Drop for Owned {
     fn drop(&mut self) {
         // SAFETY: each successful Create/Open gives us one owned handle.
@@ -23,11 +46,11 @@ impl Drop for Owned {
     }
 }
 impl Owned {
-    fn signal(&self) -> Result<()> {
+    pub(crate) fn signal(&self) -> Result<()> {
         // SAFETY: handle remains open throughout the call.
         unsafe { SetEvent(self.0) }
     }
-    fn signaled(&self) -> bool {
+    pub(crate) fn signaled(&self) -> bool {
         // SAFETY: zero-timeout check on a live manual-reset event.
         unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
     }
@@ -37,7 +60,7 @@ struct Events {
     ready: Owned,
     beat: Owned,
     stop: Owned,
-    revoked: Owned,
+    revoked: Arc<Owned>,
 }
 impl Events {
     fn connect(id: &str, create: bool) -> Result<Self> {
@@ -61,7 +84,7 @@ impl Events {
             ready: event("ready")?,
             beat: event("beat")?,
             stop: event("stop")?,
-            revoked: event("revoked")?,
+            revoked: Arc::new(event("revoked")?),
         })
     }
 }
@@ -89,8 +112,13 @@ impl Lease {
                 .unwrap_or_default()
                 .as_nanos()
         );
+        let events = Events::connect(&id, true)?;
+        if let Ok(mut guard) = CURRENT.lock() {
+            *guard = Some(Arc::clone(&events.revoked));
+        }
+        crate::window_host::refresh_shortcuts();
         Ok(Self {
-            events: Events::connect(&id, true)?,
+            events,
             id,
             started: Instant::now(),
         })
@@ -114,33 +142,83 @@ impl Lease {
     }
 }
 
-/// Returns true only when the shell should be restored.
-pub fn supervise(pid: u32, id: &str) -> Result<bool> {
-    wait_for_parent(pid, id, TIMEOUT_MS)
-}
-
-fn wait_for_parent(pid: u32, id: &str, timeout: u32) -> Result<bool> {
+/// Only publish readiness once the emergency key is registered and a
+/// per-monitor snapshot is available, while Explorer still owns the desktop.
+pub fn supervise(pid: u32, id: &str) -> Result<()> {
     let events = Events::connect(id, false)?;
     // SAFETY: only waiting for termination, no memory or modification access.
     let parent = Owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid)? });
-    let handles = [events.stop.0, parent.0, events.beat.0];
+    let _owner = crate::shell_owner::ShellOwner::pin()?;
+    if events.stop.signaled() || parent.signaled() {
+        return Ok(());
+    }
+    let _emergency = emergency::Hotkey::register()?;
+    let original = crate::display_topology::enumerate_monitors();
+    if !original.is_empty() && wait(&events, &parent, TIMEOUT_MS, true)? {
+        if !parent.signaled() {
+            emergency::lower_dock_hosts(pid);
+        }
+        crate::taskbar_hider::restore_explorer_async();
+        crate::appbar::restore_work_areas(&original);
+    }
+    Ok(())
+}
+
+fn wait(events: &Events, parent: &Owned, timeout: u32, interactive: bool) -> Result<bool> {
+    // Only a genuine UI heartbeat can extend the deadline. An unrelated
+    // posted message, input notification or desktop switch cannot rearm it.
+    // Relative Windows timers exclude time asleep on supported versions.
+    let deadline = Owned(unsafe { CreateWaitableTimerW(None, false, None)? });
+    let arm = || {
+        let due = -i64::from(timeout) * 10_000;
+        // SAFETY: relative due time in 100ns units. No APC and no resume from sleep.
+        unsafe { SetWaitableTimer(deadline.0, &due, 0, None, None, false) }
+    };
+    arm()?;
+    let handles = [events.stop.0, parent.0, events.beat.0, deadline.0];
+    emergency::init_queue();
     events.ready.signal()?;
     loop {
-        // SAFETY: owners outlive the wait. Relative waits exclude sleep on Windows 10/11.
-        let outcome = unsafe { WaitForMultipleObjects(&handles, false, timeout) };
-        if outcome == WAIT_OBJECT_0 {
+        // SAFETY: owners outlive the wait.
+        let outcome = unsafe {
+            MsgWaitForMultipleObjectsEx(
+                Some(&handles),
+                INFINITE,
+                QS_HOTKEY | QS_POSTMESSAGE,
+                MWMO_INPUTAVAILABLE,
+            )
+        };
+        if outcome == WAIT_OBJECT_0 || events.stop.signaled() {
             return Ok(false);
         }
-        if outcome.0 == WAIT_OBJECT_0.0 + 2 {
-            continue;
+        // Check the queue even if another heartbeat won the same wait.
+        if !emergency::requested() {
+            if outcome.0 == WAIT_OBJECT_0.0 + handles.len() as u32 {
+                continue;
+            }
+            let heartbeat = outcome.0 == WAIT_OBJECT_0.0 + 2;
+            let paused =
+                outcome.0 == WAIT_OBJECT_0.0 + 3 && interactive && emergency::session_inactive();
+            if (heartbeat || paused) && arm().is_ok() {
+                continue;
+            }
         }
-        // Revoke before recovery so a returning UI cannot reclaim the taskbar.
-        let _ = events.revoked.signal();
-        if outcome == WAIT_TIMEOUT && events.stop.signaled() {
+        // Never check stop again after revoking: the core may observe the
+        // revocation immediately and disarm before we finish the recovery.
+        if events.stop.signaled() {
             return Ok(false);
         }
+        events.revoked.signal()?;
         return Ok(true);
     }
+}
+
+#[cfg(test)]
+fn wait_for_parent(pid: u32, id: &str, timeout: u32) -> Result<bool> {
+    let events = Events::connect(id, false)?;
+    // SAFETY: tests use a synchronization-only handle to this process.
+    let parent = Owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid)? });
+    wait(&events, &parent, timeout, false)
 }
 
 #[cfg(test)]
@@ -166,6 +244,34 @@ mod tests {
         assert!(worker.join().unwrap());
         assert_eq!(lease.pulse(), Status::Failed);
     }
+    #[test]
+    fn emergency_message_revokes_without_a_heartbeat_or_desktop_mutation() {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_HOTKEY};
+        let lease = Lease::create().unwrap();
+        let id = lease.id().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            // SAFETY: only report the id of the current test thread.
+            tx.send(unsafe { GetCurrentThreadId() }).unwrap();
+            wait_for_parent(std::process::id(), &id, 5000).unwrap()
+        });
+        let tid = rx.recv().unwrap();
+        ready(&lease);
+        let until = Instant::now() + Duration::from_secs(2);
+        // SAFETY: target the test queue, never another process or the desktop.
+        unsafe {
+            PostThreadMessageW(tid, WM_HOTKEY, WPARAM(emergency::ID as usize), LPARAM(0)).unwrap();
+        }
+        while lease.pulse() != Status::Failed {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert!(worker.join().unwrap());
+        assert_eq!(lease.pulse(), Status::Failed);
+    }
+
     #[test]
     fn orderly_stop_does_not_restore_over_next_session() {
         let lease = Lease::create().unwrap();

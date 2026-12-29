@@ -88,10 +88,17 @@ pub fn hide_explorer_taskbar() -> bool {
     };
     let mut verified = true;
     for hwnd in std::iter::once(primary).chain(find_secondary_taskbars()) {
+        if crate::watchdog::revoked() {
+            return false;
+        }
         // SAFETY: Shell handles are only borrowed for the visibility check.
         unsafe {
             if IsWindowVisible(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                if crate::watchdog::revoked() {
+                    show_taskbar_hwnd(hwnd);
+                    return false;
+                }
                 if !IsWindowVisible(hwnd).as_bool() {
                     TASKBAR_HIDDEN_BY_PROCESS.store(true, Ordering::SeqCst);
                 } else {
@@ -101,6 +108,44 @@ pub fn hide_explorer_taskbar() -> bool {
         }
     }
     verified
+}
+
+/// An Explorer UI stall must not prevent the watchdog from reaching the
+/// remaining displays, restoring rcWork and releasing the desktop lease.
+pub(crate) fn restore_explorer_async() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, ShowWindowAsync,
+    };
+    for hwnd in find_explorer_taskbar()
+        .into_iter()
+        .chain(find_secondary_taskbars())
+    {
+        // SAFETY: send a non-blocking show request to the owning Explorer thread.
+        unsafe {
+            let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+    // Bound the wait for Explorer before deriving a fallback work area for
+    // an output whose saved rectangle is invalid after a DPI/topology change.
+    for _ in 0..20 {
+        if find_explorer_taskbar().is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd).as_bool() })
+            && find_secondary_taskbars()
+                .iter()
+                .all(|hwnd| unsafe { IsWindowVisible(*hwnd).as_bool() })
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 pub fn restore_explorer_taskbar() -> bool {

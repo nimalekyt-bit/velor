@@ -96,6 +96,9 @@ pub fn get_primary_work_area() -> Option<PhysicalRect> {
 }
 
 pub fn set_monitor_work_area(rect: PhysicalRect) -> bool {
+    if crate::watchdog::revoked() {
+        return false;
+    }
     let mut rc = RECT {
         left: rect.left,
         top: rect.top,
@@ -161,6 +164,20 @@ fn subtract_taskbar_rect(work: &mut PhysicalRect, mon_bounds: PhysicalRect, tr: 
 }
 
 pub fn restore_default_work_area() {
+    if !crate::watchdog::revoked() {
+        restore_work_areas(&[]);
+    }
+}
+
+fn matches_monitor(saved: &core_types::MonitorInfo, current: &core_types::MonitorInfo) -> bool {
+    saved.id == current.id
+        && saved.device_name == current.device_name
+        && saved.bounds == current.bounds
+        && saved.dpi == current.dpi
+        && saved.is_primary == current.is_primary
+}
+
+pub(crate) fn restore_work_areas(snapshot: &[core_types::MonitorInfo]) {
     let monitors = enumerate_monitors();
     let tray = find_explorer_taskbar();
     let mut tr = RECT::default();
@@ -180,6 +197,12 @@ pub fn restore_default_work_area() {
         .collect();
 
     for mon in &monitors {
+        if let Some(saved) = snapshot.iter().find(|s| matches_monitor(s, mon)) {
+            if saved.work_area != mon.work_area {
+                let _ = set_primary_work_area(saved.work_area);
+            }
+            continue;
+        }
         let mut work = mon.bounds;
         if mon.is_primary && tray_visible {
             subtract_taskbar_rect(&mut work, mon.bounds, tr);
@@ -191,7 +214,11 @@ pub fn restore_default_work_area() {
                 subtract_taskbar_rect(&mut work, mon.bounds, sr);
             }
         }
-        let _ = set_primary_work_area(work);
+        // An unresponsive Explorer cannot tell us the new width or height
+        // of its taskbar. Do not overwrite rcWork with a guessed whole display.
+        if (snapshot.is_empty() || work != mon.bounds) && work != mon.work_area {
+            let _ = set_primary_work_area(work);
+        }
     }
 }
 
@@ -334,6 +361,10 @@ impl WorkAreaReservation {
         self.originals.clear();
     }
     pub fn restore(&mut self) {
+        if crate::watchdog::revoked() {
+            self.disarm();
+            return;
+        }
         if self.originals.is_empty() {
             return;
         }
@@ -365,6 +396,34 @@ mod tests {
         right: 0,
         bottom: 680,
     };
+    #[test]
+    fn emergency_restore_rejects_recycled_monitor_handles_and_changed_dpi() {
+        let saved = core_types::MonitorInfo {
+            id: core_types::MonitorId(7),
+            device_name: "DISPLAY2".into(),
+            bounds: MON,
+            work_area: PhysicalRect {
+                bottom: MON.bottom - 44,
+                ..MON
+            },
+            dpi: 144,
+            refresh_hz: 60,
+            is_primary: false,
+            is_hdr: false,
+            is_oled_hint: false,
+        };
+        let mut current = saved.clone();
+        current.work_area = MON;
+        assert!(matches_monitor(&saved, &current));
+        current.dpi = 96;
+        assert!(!matches_monitor(&saved, &current));
+        current.dpi = saved.dpi;
+        current.device_name = "DISPLAY3".into();
+        assert!(!matches_monitor(&saved, &current));
+        current.device_name = saved.device_name.clone();
+        current.bounds.left += 1;
+        assert!(!matches_monitor(&saved, &current));
+    }
     #[test]
     fn only_a_new_contraction_can_reflow_maximized_windows() {
         let bar = PhysicalRect {

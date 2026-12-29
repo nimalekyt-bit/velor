@@ -215,6 +215,11 @@ fn run_event_loop(
         last_tick = now;
 
         let mut guard = state.lock().expect("lock");
+        if !args.smoke_test && win_platform::watchdog::revoked() {
+            surfaces.work_area.disarm();
+            guard.replacement_ready = false;
+            break;
+        }
         crate::device_recovery::poll_dock_hotkeys(kbd_hook, &mut guard, rctx);
         flush_config_and_hot_reload(
             args.live_backdrop,

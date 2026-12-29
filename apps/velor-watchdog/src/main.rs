@@ -18,6 +18,7 @@ struct Args {
 }
 
 fn main() {
+    win_platform::dpi::enable_per_monitor_dpi_v2();
     let args = Args::parse();
     if args.restore_now {
         let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
@@ -29,9 +30,8 @@ fn main() {
     };
 
     if let Some(id) = args.lease {
-        if win_platform::watchdog::supervise(pid, &id).unwrap_or(false) {
-            let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
-            win_platform::appbar::restore_default_work_area();
+        if win_platform::watchdog::supervise(pid, &id).is_err() {
+            std::process::exit(1);
         }
         return;
     }
@@ -42,6 +42,9 @@ fn main() {
             let _ = CloseHandle(handle);
         }
     }
-    let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
-    win_platform::appbar::restore_default_work_area();
+    // A legacy watcher must never restore over an already active newer shell.
+    if let Ok(Some(_owner)) = win_platform::shell_owner::ShellOwner::claim() {
+        let _ = win_platform::taskbar_hider::restore_explorer_taskbar();
+        win_platform::appbar::restore_default_work_area();
+    }
 }

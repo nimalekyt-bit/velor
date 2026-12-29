@@ -4,9 +4,17 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::HSTRING;
 
 pub struct ShellOwner(HANDLE);
+const OWNER: &str = r"Local\Velor.DesktopOwner.v1";
 impl ShellOwner {
     pub fn claim() -> windows::core::Result<Option<Self>> {
-        Self::named(r"Local\Velor.DesktopOwner.v1")
+        Self::named(OWNER)
+    }
+    /// Hold the session reservation through crash recovery. A new instance
+    /// cannot claim this desktop while the old watchdog is restoring it.
+    pub(crate) fn pin() -> windows::core::Result<Self> {
+        use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+        // SAFETY: a second reference to the session object, without mutex ownership.
+        unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(OWNER)).map(Self) }
     }
     fn named(name: &str) -> windows::core::Result<Option<Self>> {
         let name = HSTRING::from(name);

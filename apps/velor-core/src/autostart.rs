@@ -56,6 +56,7 @@ pub fn shutdown_surfaces_and_restore(
     endpoint_file: &Path,
 ) {
     let should_restore = !smoke_test
+        && !win_platform::watchdog::revoked()
         && (state.lock().expect("lock").replacement_ready
             || win_platform::taskbar_hider::was_taskbar_hidden());
     if should_restore {
@@ -246,6 +247,12 @@ pub fn ensure_watchdog_spawned(
 ) {
     use win_platform::watchdog::Status;
     if smoke_test {
+        return;
+    }
+    if win_platform::watchdog::revoked() {
+        surfaces.work_area.disarm();
+        guard.replacement_ready = false;
+        guard.shutdown_requested = true;
         return;
     }
     if guard.config.taskbar_mode == TaskbarMode::ReplaceWindows && !guard.safe_mode {

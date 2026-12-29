@@ -1,5 +1,6 @@
 mod shortcuts;
 use core_types::PhysicalRect;
+pub(crate) use shortcuts::refresh_shortcuts;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -9,7 +10,7 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetActiveWindow, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, UnregisterHotKey, VK_ESCAPE,
+    TrackMouseEvent, VK_ESCAPE,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -280,12 +281,7 @@ impl HostWindow {
 impl Drop for HostWindow {
     fn drop(&mut self) {
         if self.has_hotkeys.load(Ordering::Relaxed) {
-            // SAFETY: Unregistering global hotkeys and WTS session notification for owned HWND.
-            unsafe {
-                let _ = UnregisterHotKey(self.hwnd, 1);
-                let _ = UnregisterHotKey(self.hwnd, 2);
-                let _ = UnregisterHotKey(self.hwnd, 3);
-            }
+            shortcuts::stop();
             crate::session_watcher::unregister_session_notifications(self.hwnd);
         }
         if self.has_ole_drop {
@@ -475,7 +471,7 @@ fn dispatch_key_or_sys_msg(msg: u32, wparam: WPARAM, tx: &Sender<HostWindowEvent
                 let _ = tx.send(HostWindowEvent::KeyDown(code));
             }
         }
-        WM_HOTKEY => {
+        WM_HOTKEY if !crate::watchdog::revoked() => {
             let _ = tx.send(HostWindowEvent::Hotkey(wparam.0 as i32));
         }
         WM_DISPLAYCHANGE => {
