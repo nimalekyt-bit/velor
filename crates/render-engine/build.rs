@@ -21,6 +21,8 @@ fn main() {
         "kawase_down",
         "kawase_up",
         "live_wallpaper",
+        "live_pill",
+        "contrast_map",
     ] {
         let entries: &[(&str, &str)] = match stem {
             "fullscreen_vs" => &[("main", "vs_5_0")],

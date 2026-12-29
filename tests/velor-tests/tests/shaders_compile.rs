@@ -30,6 +30,8 @@ fn all_project_hlsl_shaders_compile_cleanly() {
         "liquid_glass.hlsl",
         "liquid_bubbles.hlsl",
         "live_wallpaper.hlsl",
+        "live_pill.hlsl",
+        "contrast_map.hlsl",
         "aura_glow.hlsl",
     ] {
         let res = compile_hlsl_file(&root.join(ps_file), "main", "ps_5_0");

@@ -205,3 +205,45 @@ unsafe fn create_dummy_rtv(device: &ID3D11Device) -> Result<ID3D11RenderTargetVi
         Ok(rtv.expect("dummy rtv"))
     }
 }
+
+#[cfg(debug_assertions)]
+impl DCompSurface {
+    /// Test instrumentation only. Read the actual composited surface before
+    /// Present, stripping any row pitch padding. The release loop has no readback.
+    pub fn debug_bgra(&self, gpu: &crate::GpuDevice) -> Result<Vec<u8>, String> {
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
+            D3D11_USAGE_STAGING,
+        };
+        // SAFETY: the staging resource mirrors the swap chain and stays mapped
+        // while its tightly packed rows are copied into the owned byte buffer.
+        unsafe {
+            let src: ID3D11Texture2D = self.swap_chain.GetBuffer(0).map_err(|e| e.to_string())?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            src.GetDesc(&mut desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            desc.BindFlags = 0;
+            desc.MiscFlags = 0;
+            let mut out = None;
+            gpu.device
+                .CreateTexture2D(&desc, None, Some(&mut out))
+                .map_err(|e| e.to_string())?;
+            let out = out.ok_or_else(|| "missing staging texture".to_string())?;
+            gpu.context.CopyResource(&out, &src);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            gpu.context
+                .Map(&out, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(|e| e.to_string())?;
+            let pitch = mapped.RowPitch as usize;
+            let row_bytes = desc.Width as usize * 4;
+            let mut pixels = Vec::with_capacity(row_bytes * desc.Height as usize);
+            for y in 0..desc.Height as usize {
+                let row = mapped.pData.cast::<u8>().add(y * pitch);
+                pixels.extend_from_slice(std::slice::from_raw_parts(row, row_bytes));
+            }
+            gpu.context.Unmap(&out, 0);
+            Ok(pixels)
+        }
+    }
+}

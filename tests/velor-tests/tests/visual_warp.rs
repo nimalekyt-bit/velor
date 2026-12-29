@@ -151,6 +151,9 @@ fn render_and_sample_center(
     }
 }
 
+#[path = "visual_warp/pill.rs"]
+mod pill;
+
 #[path = "visual_warp/dock.rs"]
 mod dock;
 

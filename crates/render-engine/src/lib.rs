@@ -5,6 +5,7 @@ mod d2d_helpers;
 pub mod d2d_overlay;
 pub mod dcomp_surface;
 pub mod device;
+pub mod glass;
 pub mod hdr_tonemap;
 pub mod icon_atlas;
 pub mod luminance;

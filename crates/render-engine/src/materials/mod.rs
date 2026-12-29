@@ -153,6 +153,7 @@ pub struct PanelRenderEngine {
     liquid_ps: ID3D11PixelShader,
     aura_ps: ID3D11PixelShader,
     bubbles_ps: ID3D11PixelShader,
+    pill: pill::PillPass,
     blur_pass: KawaseBlurPass,
     custom_ps: Option<ID3D11PixelShader>,
     pub last_shader_error: Option<String>,
@@ -221,6 +222,7 @@ impl PanelRenderEngine {
                 liquid_ps: create_ps(device, &liquid_ps_bytes)?,
                 aura_ps: create_ps(device, &aura_ps_bytes)?,
                 bubbles_ps: create_ps(device, &bubbles_ps_bytes)?,
+                pill: pill::PillPass::new(device)?,
                 blur_pass,
                 custom_ps: None,
                 last_shader_error: None,
@@ -499,3 +501,4 @@ impl PanelRenderEngine {
 }
 
 mod composite;
+mod pill;

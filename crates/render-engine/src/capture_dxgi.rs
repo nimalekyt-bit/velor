@@ -74,6 +74,7 @@ fn clear_registry() {
 }
 
 pub struct DesktopCaptureRoi {
+    pub(crate) contrast_grid: Option<std::sync::Arc<crate::glass::Grid>>,
     roi_tex: ID3D11Texture2D,
     roi_srv: ID3D11ShaderResourceView,
     width: u32,
@@ -92,6 +93,7 @@ impl DesktopCaptureRoi {
         let h = height.max(1);
         let (roi_tex, roi_srv) = create_roi_texture(device, w, h)?;
         Ok(Self {
+            contrast_grid: None,
             roi_tex,
             roi_srv,
             width: w,
@@ -125,9 +127,14 @@ impl DesktopCaptureRoi {
         &self.roi_srv
     }
 
+    pub(crate) const fn size(&self) -> [u32; 2] {
+        [self.width, self.height]
+    }
+
     /// Drops the currently cached ROI so the next frame is treated as a fresh capture
     /// (used when switching between static-wallpaper fallback and live desktop capture).
     pub fn invalidate(&mut self) {
+        self.contrast_grid = None;
         self.generation = 0;
         self.has_valid_frame = false;
         self.region = None;
@@ -259,6 +266,7 @@ impl DesktopCaptureRoi {
             self.invalidate();
             return false;
         }
+        self.contrast_grid = None;
         self.region = Some(region);
         self.has_valid_frame = true;
         self.generation = next_generation();
@@ -292,6 +300,9 @@ impl DesktopCaptureRoi {
         self.region = None;
         self.desktop_frame = false;
         self.mode = Some((false, false));
+        self.contrast_grid = Some(std::sync::Arc::new(crate::glass::Grid::from_bgra(
+            width, height, bgra,
+        )));
         self.generation = next_generation();
         true
     }
