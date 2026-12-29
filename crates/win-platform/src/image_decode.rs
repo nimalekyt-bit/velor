@@ -10,6 +10,7 @@ use windows::Win32::System::Com::{
 };
 use windows::core::PCWSTR;
 
+pub mod preview;
 mod wallpaper;
 pub use wallpaper::{
     compact_wallpaper_cache, invalidate_wallpaper_cache, sample_wallpaper_roi_bgra,

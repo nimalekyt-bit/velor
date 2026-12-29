@@ -1,4 +1,5 @@
 mod gesture;
+pub mod history;
 pub mod switch;
 
 use gesture::{Action, Gesture, Policy};
@@ -133,6 +134,7 @@ fn update_policy(policy: Policy) -> bool {
 impl Drop for DockHotkeyHook {
     fn drop(&mut self) {
         let state = hook_state();
+        history::enable(false);
         switch::enable(false);
         update_policy(Policy::default());
         if let Ok(mut guard) = state.sender.lock() {
@@ -283,6 +285,16 @@ pub fn caps_lock() -> bool {
     unsafe { GetKeyState(i32::from(VK_CAPITAL.0)) & 1 != 0 }
 }
 
+fn route_chord(kb: &KBDLLHOOKSTRUCT, vk: u16, down: bool) -> bool {
+    (vk == 0x56 && history::route(down))
+        || switch::route(
+            vk,
+            down,
+            kb.flags
+                .contains(windows::Win32::UI::WindowsAndMessaging::LLKHF_ALTDOWN),
+        )
+}
+
 fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let shared = hook_state();
     let vk = kb.vkCode as u16;
@@ -293,6 +305,7 @@ fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     if crate::watchdog::revoked()
         || pump_millis().saturating_sub(shared.last_pump.load(Ordering::Acquire)) >= VALID_MS
     {
+        history::reset();
         switch::cancel();
         // A key may have been released while we were passing input through.
         // Never let a stale consumed digit swallow the user's next keystroke.
@@ -307,12 +320,7 @@ fn dispatch(kb: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         }
         return false;
     }
-    if switch::route(
-        vk,
-        down,
-        kb.flags
-            .contains(windows::Win32::UI::WindowsAndMessaging::LLKHF_ALTDOWN),
-    ) {
+    if route_chord(kb, vk, down) {
         cancel_tap();
         return true;
     }
