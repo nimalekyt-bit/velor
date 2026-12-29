@@ -1,8 +1,9 @@
 use super::spectrum::{Analyzer, Levels};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_NOPERSIST, IAudioCaptureClient, IAudioClient,
-    IMMDevice, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_NOPERSIST,
+    IAudioCaptureClient, IAudioClient, IMMDevice, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows::core::GUID;
@@ -101,7 +102,14 @@ impl Drop for Stream {
 }
 
 impl Stream {
-    pub fn open(device: &IMMDevice) -> Option<Self> {
+    pub fn open(device: &IMMDevice, wake: Option<HANDLE>) -> Option<Self> {
+        // Use a fresh IAudioClient for drivers rejecting event-driven
+        // loopback. Re-initialising a failed client isn't supported.
+        wake.and_then(|h| Self::init(device, Some(h)))
+            .or_else(|| Self::init(device, None))
+    }
+
+    fn init(device: &IMMDevice, wake: Option<HANDLE>) -> Option<Self> {
         // SAFETY: device comes exclusively from EnumAudioEndpoints(eRender).
         // Mix format memory stays valid through Initialize and is always freed.
         unsafe {
@@ -110,21 +118,24 @@ impl Stream {
             if ptr.is_null() {
                 return None;
             }
+            let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_STREAMFLAGS_NOPERSIST
+                | if wake.is_some() {
+                    AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                } else {
+                    0
+                };
             let format = Format::parse(ptr).and_then(|fmt| {
                 client
-                    .Initialize(
-                        AUDCLNT_SHAREMODE_SHARED,
-                        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_NOPERSIST,
-                        1_200_000,
-                        0,
-                        ptr,
-                        None,
-                    )
+                    .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 400_000, 0, ptr, None)
                     .ok()?;
                 Some(fmt)
             });
             CoTaskMemFree(Some(ptr.cast()));
             let format = format?;
+            if let Some(event) = wake {
+                client.SetEventHandle(event).ok()?;
+            }
             let capture = client.GetService().ok()?;
             let analyzer = Analyzer::new(format.rate, format.channels);
             client.Start().ok()?;

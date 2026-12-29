@@ -37,6 +37,14 @@ pub struct RuntimeStatsSnapshot {
     #[serde(default)]
     pub audio_energy: [f32; 4],
     #[serde(default)]
+    pub sound_palette: [f32; 3],
+    #[serde(default)]
+    pub sound_origin: f32,
+    #[serde(default)]
+    pub sound_phase: f32,
+    #[serde(default)]
+    pub sound_album: bool,
+    #[serde(default)]
     pub audio_devices: [u32; 2],
     #[serde(default)]
     pub audio_bands: [f32; 16],

@@ -98,11 +98,12 @@ fn smoothed(current: f32, target: f32, seconds: f32, decay: f32) -> f32 {
     if target == 0.0 && current == 0.0 {
         return 0.0;
     }
-    let tau = if target > current {
-        0.014
-    } else {
-        0.118 * decay
-    };
+    // The filter bank already integrates the input. Preserve the first peak
+    // in a WASAPI packet instead of low-passing it a second time.
+    if target >= current {
+        return target;
+    }
+    let tau = 0.118 * decay;
     let v = current + (target - current) * (1.0 - (-seconds / tau).exp());
     if v < 0.001 { 0.0 } else { v }
 }
@@ -159,6 +160,46 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn bass_attack_registers_in_the_first_packet() {
+        for frequency in [45., 66., 96., 140.] {
+            let mut analyzer = Analyzer::new(48000, 1);
+            let mut levels = Levels::default();
+            let mut old = 0_f32;
+            let mut first = 0_f32;
+            let mut before = None;
+            let mut after = None;
+            for packet in 1..=12 {
+                let mut raw = Levels::default();
+                for n in 0..480 {
+                    let t = ((packet - 1) * 480 + n) as f32 / 48000.;
+                    let sample = 0.5 * (std::f32::consts::TAU * frequency * t).sin();
+                    analyzer.push(0, sample, &mut raw);
+                }
+                levels.update(&raw, 0.01, 1.);
+                let bass = levels.bands[..5].iter().copied().fold(0_f32, f32::max);
+                if packet == 1 {
+                    first = bass;
+                }
+                // Compare with the former 14 ms attack applied to the very
+                // same filtered block. This excludes device and render time.
+                old += (bass - old) * (1. - (-0.01_f32 / 0.014).exp());
+                if bass >= 0.55 {
+                    after.get_or_insert(packet * 10);
+                }
+                if old >= 0.55 {
+                    before.get_or_insert(packet * 10);
+                }
+            }
+            println!(
+                "{frequency} Hz, first block {first:.3}, 55% level: previous {before:?} ms, current {after:?} ms"
+            );
+            assert!(first > 0.35);
+            assert!(after.is_some_and(|ms| ms <= 20));
+            assert!(before.unwrap() > after.unwrap());
+        }
+    }
+
     #[test]
     fn soft_music_registers_but_noise_below_floor_stays_dark() {
         let mut levels = Levels::default();

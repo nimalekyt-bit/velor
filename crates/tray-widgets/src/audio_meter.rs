@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use stream::Stream;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionManager2, IMMDevice,
@@ -18,6 +19,7 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     CoUninitialize,
 };
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 #[derive(Default)]
 struct Shared {
@@ -124,6 +126,8 @@ struct Output {
     id: String,
     device: IMMDevice,
     meter: Option<IAudioMeterInformation>,
+    next_meter: Instant,
+    last_peak: f32,
     stream: Option<Stream>,
     primary: bool,
     probe: Instant,
@@ -176,6 +180,8 @@ fn refresh(outputs: &mut Vec<Output>) -> windows::core::Result<()> {
             } else {
                 next.push(Output {
                     id,
+                    next_meter: Instant::now(),
+                    last_peak: 0.,
                     meter: device.Activate(CLSCTX_ALL, None).ok(),
                     device,
                     stream: None,
@@ -188,6 +194,9 @@ fn refresh(outputs: &mut Vec<Output>) -> windows::core::Result<()> {
                 });
             }
         }
+        // Open the primary stream first. Never queue it behind a list of
+        // inactive secondary or virtual drivers on first enable.
+        next.sort_by_key(|o| !o.primary);
         *outputs = next;
         Ok(())
     }
@@ -252,22 +261,36 @@ impl Output {
             }
         }
     }
-    fn sample(&mut self, now: Instant, raw: &mut Levels) {
-        let mut peak = 0.0;
-        if let Some(m) = &self.meter {
+    fn sample(
+        &mut self,
+        now: Instant,
+        raw: &mut Levels,
+        wake: Option<HANDLE>,
+        allow_open: &mut bool,
+    ) {
+        // Multiple loopbacks wake the worker independently. Always drain audio
+        // below, but query endpoint fallback meters at most once per 5 ms.
+        if now >= self.next_meter
+            && let Some(m) = &self.meter
+        {
+            self.next_meter = now + Duration::from_millis(5);
+            self.last_peak = 0.;
             // SAFETY: interface is owned and called on the worker that opened it.
             match unsafe { m.GetPeakValue() } {
-                Ok(v) if v.is_finite() => peak = v.clamp(0., 1.),
+                Ok(v) if v.is_finite() => self.last_peak = v.clamp(0., 1.),
                 _ => self.meter = None,
             }
         }
+        let peak = self.last_peak;
         raw.peak = raw.peak.max(peak);
         // If loopback already sees a signal the session check can wait.
         // During quiet playback renew the lease before it expires, avoiding
         // periodic drop/reopen churn for apps that keep a session running.
         let due =
             self.stream.is_none() || now.saturating_duration_since(self.last_active) > HOLD / 2;
-        let wanted = self.primary || peak > FLOOR || (due && self.probe_active(now));
+        let wanted = self.primary
+            || peak > FLOOR
+            || (due && (self.stream.is_some() || *allow_open) && self.probe_active(now));
         if wanted {
             self.last_active = now;
         }
@@ -277,8 +300,9 @@ impl Output {
         {
             self.stream = None;
         }
-        if wanted && self.stream.is_none() && now >= self.retry {
-            self.stream = Stream::open(&self.device);
+        if wanted && self.stream.is_none() && now >= self.retry && *allow_open {
+            *allow_open = false;
+            self.stream = Stream::open(&self.device, wake);
             self.last_packet = now;
             self.retry = if self.stream.is_none() {
                 now + Duration::from_secs(2)
@@ -311,20 +335,41 @@ impl Output {
     }
 }
 
+fn await_packet(wake: Option<HANDLE>, peak: f32) {
+    // Every stream signals the same event. Coalescing wakes is safe:
+    // sample() drains each endpoint. The timeout covers parked devices
+    // and drivers that silently ignore event-driven loopback.
+    let ms = if peak > 0.001 { 10 } else { 16 };
+    if let Some(event) = wake {
+        // SAFETY: the event remains valid until all clients stop.
+        unsafe {
+            let _ = WaitForSingleObject(event, ms);
+        }
+    } else {
+        std::thread::park_timeout(Duration::from_millis(u64::from(ms)));
+    }
+}
+
 fn sample_loop(state: &Shared) {
     // SAFETY: dedicated worker thread. Release all COM interfaces before teardown.
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
         return;
     }
+    // SAFETY: unnamed auto-reset event owned by this MTA. Every capture
+    // client stops and drops before the event is closed on shutdown.
+    let wake = unsafe { CreateEventW(None, false, false, None) }.ok();
     let mut outputs = Vec::new();
     let mut smooth = Levels::default();
     let mut previous = Instant::now();
     let mut rescan = previous;
+    let mut last_signal = previous;
+    let mut active = false;
     while !state.stop.load(Ordering::Acquire) {
         if !state.enabled.load(Ordering::Acquire) {
             outputs.clear();
             state.outputs.store(0, Ordering::Relaxed);
             state.streams.store(0, Ordering::Relaxed);
+            active = false;
             smooth = Levels::default();
             state.publish(&smooth);
             rescan = Instant::now();
@@ -344,11 +389,13 @@ fn sample_loop(state: &Shared) {
                 };
         }
         let mut raw = Levels::default();
+        // Limit synchronous device opens to one per sampling pass.
+        let mut allow_open = true;
         for output in &mut outputs {
             if !state.enabled.load(Ordering::Acquire) || state.stop.load(Ordering::Acquire) {
                 break;
             }
-            output.sample(now, &mut raw);
+            output.sample(now, &mut raw, wake, &mut allow_open);
         }
         // A resonant tail may remain after a signal abruptly stops.
         raw.peak = raw
@@ -360,19 +407,33 @@ fn sample_loop(state: &Shared) {
             Ordering::Relaxed,
         );
         let decay = f32::from_bits(state.decay.load(Ordering::Relaxed)).clamp(0.3, 3.);
-        smooth.update(
-            &raw,
-            now.saturating_duration_since(previous)
-                .as_secs_f32()
-                .min(0.08),
-            decay,
-        );
-        previous = now;
-        state.publish(&smooth);
-        let ms = if smooth.peak > 0.001 { 12 } else { 32 };
-        std::thread::park_timeout(Duration::from_millis(ms));
+        // Other output clocks can wake us between two music packets.
+        // Hold the previous envelope for one typical packet interval.
+        let has_signal = raw.bands.iter().any(|&v| v > FLOOR);
+        if has_signal {
+            last_signal = now;
+            active = true;
+        }
+        if has_signal || !active || now.duration_since(last_signal) >= Duration::from_millis(12) {
+            smooth.update(
+                &raw,
+                now.saturating_duration_since(previous)
+                    .as_secs_f32()
+                    .min(0.08),
+                decay,
+            );
+            state.publish(&smooth);
+            previous = now;
+        }
+        await_packet(wake, smooth.peak);
     }
     drop(outputs);
+    if let Some(event) = wake {
+        // SAFETY: all references in IAudioClient were released above.
+        unsafe {
+            let _ = CloseHandle(event);
+        }
+    }
     // SAFETY: balances the one successful initialization above.
     unsafe {
         CoUninitialize();

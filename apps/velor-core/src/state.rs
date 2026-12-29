@@ -353,7 +353,19 @@ impl VelorAppState {
     }
 
     pub fn snapshot(&self, active_material: MaterialKind) -> RuntimeStatsSnapshot {
-        let handles = sample_process_handles();
+        // Working set changes slowly; audio snapshots still carry each new packet.
+        use std::time::{Duration, Instant};
+        thread_local! {static MEMORY:std::cell::Cell<Option<(Instant,f32)>>=const{std::cell::Cell::new(None)};}
+        let working_set_mb = MEMORY.with(|slot| {
+            if let Some((at, mb)) = slot.get()
+                && at.elapsed() < Duration::from_millis(500)
+            {
+                return mb;
+            }
+            let mb = sample_process_handles().working_set_mb;
+            slot.set(Some((Instant::now(), mb)));
+            mb
+        });
         RuntimeStatsSnapshot {
             pid: std::process::id(),
             active_theme: self.config.active_theme.clone(),
@@ -363,10 +375,14 @@ impl VelorAppState {
             audio_peak: self.audio_peak,
             audio_raw_peak: self.sound.input,
             audio_energy: self.sound.energy,
+            sound_palette: self.sound.palette,
+            sound_origin: self.sound.origin,
+            sound_phase: self.sound.phase,
+            sound_album: self.sound.album.is_some(),
             audio_devices: self.audio_devices,
             audio_bands: self.audio_bands,
             gpu_frame_ms: self.gpu_frame_ms,
-            working_set_mb: handles.working_set_mb,
+            working_set_mb,
             window_count: self.windows.len(),
             spotlight_shortcut: self.spotlight_shortcut,
             spotlight_registered: self.spotlight_registered,
