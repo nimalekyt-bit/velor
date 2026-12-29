@@ -1,6 +1,4 @@
-use core_types::PhysicalRect;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICBitmapFrameDecode,
@@ -12,22 +10,10 @@ use windows::Win32::System::Com::{
 };
 use windows::core::PCWSTR;
 
-struct CachedWallpaper {
-    path: String,
-    width: i32,
-    height: i32,
-    bgra: Vec<u8>,
-}
-
-static WALLPAPER_CACHE: OnceLock<Mutex<Option<CachedWallpaper>>> = OnceLock::new();
-
-pub fn invalidate_wallpaper_cache() {
-    if let Some(lock) = WALLPAPER_CACHE.get()
-        && let Ok(mut guard) = lock.lock()
-    {
-        *guard = None;
-    }
-}
+mod wallpaper;
+pub use wallpaper::{
+    compact_wallpaper_cache, invalidate_wallpaper_cache, sample_wallpaper_roi_bgra,
+};
 
 #[must_use]
 pub fn decode_image_scaled_rgba(path: &Path, dst_w: u32, dst_h: u32) -> Option<Vec<u8>> {
@@ -176,58 +162,4 @@ fn premultiply_rgba(rgba: &mut [u8]) {
             px[2] = ((u16::from(px[2]) * a + 127) / 255) as u8;
         }
     }
-}
-
-#[must_use]
-pub fn sample_wallpaper_roi_bgra(roi: PhysicalRect, mon: PhysicalRect) -> Option<Vec<u8>> {
-    let rw = roi.width();
-    let rh = roi.height();
-    let mw = mon.width();
-    let mh = mon.height();
-    if rw <= 0 || rh <= 0 || mw <= 0 || mh <= 0 {
-        return None;
-    }
-    let wp_path = crate::wallpaper::query_current_wallpaper()?;
-    let cache = WALLPAPER_CACHE.get_or_init(|| Mutex::new(None));
-    let mut guard = cache.lock().ok()?;
-
-    let valid = guard
-        .as_ref()
-        .is_some_and(|c| c.path == wp_path && c.width == mw && c.height == mh);
-    if !valid {
-        let mut bgra = decode_image_scaled_rgba(Path::new(&wp_path), mw as u32, mh as u32)?;
-        for px in bgra.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
-            px[3] = 255;
-        }
-        *guard = Some(CachedWallpaper {
-            path: wp_path,
-            width: mw,
-            height: mh,
-            bgra,
-        });
-    }
-
-    let cached = guard.as_ref()?;
-    let mut out = vec![0_u8; (rw * rh * 4) as usize];
-    let full_row = roi.left >= mon.left && roi.right <= mon.right;
-    for row in 0..rh {
-        let sy = (roi.top + row - mon.top).clamp(0, mh - 1) as usize;
-        let dst_row_off = (row * rw * 4) as usize;
-        if full_row {
-            let sx = (roi.left - mon.left) as usize;
-            let s_off = (sy * mw as usize + sx) * 4;
-            let bytes = rw as usize * 4;
-            out[dst_row_off..dst_row_off + bytes]
-                .copy_from_slice(&cached.bgra[s_off..s_off + bytes]);
-        } else {
-            for col in 0..rw {
-                let sx = (roi.left + col - mon.left).clamp(0, mw - 1) as usize;
-                let s_off = (sy * mw as usize + sx) * 4;
-                let d_off = dst_row_off + col as usize * 4;
-                out[d_off..d_off + 4].copy_from_slice(&cached.bgra[s_off..s_off + 4]);
-            }
-        }
-    }
-    Some(out)
 }

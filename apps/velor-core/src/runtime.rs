@@ -72,7 +72,6 @@ pub fn run(
     let mut surfaces = UiSurfaces::new(args.smoke_test);
     prepare_startup(
         &args,
-        render_profile.allow_desktop_duplication,
         &mon,
         &i18n,
         &theme,
@@ -140,7 +139,6 @@ pub fn run(
 #[allow(clippy::too_many_arguments)]
 fn prepare_startup(
     args: &CliArgs,
-    allow_dupl: bool,
     mon: &MonitorInfo,
     i18n: &I18nService,
     theme: &ThemeConfig,
@@ -154,10 +152,13 @@ fn prepare_startup(
     guard.update_fullscreen(args.smoke_test, &rules, Instant::now());
     if !guard.game_guard_paused
         && is_optical(theme.material)
-        && allow_dupl
         && let Some(ref mut cap) = rctx.capture
     {
-        let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, bounds);
+        // Capability alone must not allocate a full desktop duplication
+        // for the static, screenshot-friendly glass path.
+        if rctx.use_capture {
+            let _ = cap.try_acquire_roi(&rctx.gpu.device, &rctx.gpu.context, bounds);
+        }
         if !cap.has_valid_frame {
             capture_static_roi(bounds, mon.bounds, cap, &rctx.gpu, &mut guard);
         }

@@ -56,6 +56,7 @@ pub(super) fn poll_runtime_signals(
     if fallback_due || awaiting_ready || event.check_watchdog {
         if fallback_due {
             *last_win_poll = now;
+            win_platform::image_decode::compact_wallpaper_cache(now);
             if guard.poll_recycle_bin() {
                 rctx.scheduler.request_redraw();
             }
