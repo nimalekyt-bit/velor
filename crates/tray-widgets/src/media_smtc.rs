@@ -1,8 +1,9 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Instant;
 mod events;
+mod timeline;
+pub use timeline::Timeline;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionMediaProperties,
@@ -22,14 +23,17 @@ static ART_CACHE: OnceLock<Mutex<Option<CachedArt>>> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaNowPlaying {
+    pub can_seek: bool,
     pub title: String,
     pub artist: String,
     pub is_playing: bool,
     pub art_rgba: Option<(u32, u32, Vec<u8>)>,
     pub art_accent: Option<[f32; 3]>,
+    pub timeline: Option<Timeline>,
 }
 
 enum MediaCmd {
+    Seek(std::time::Duration, String, String),
     Metadata,
     Refresh,
     Prev,
@@ -40,7 +44,6 @@ enum MediaCmd {
 struct MediaWorker {
     cached: Mutex<Option<MediaNowPlaying>>,
     revision: AtomicU64,
-    last_refresh: Mutex<Option<Instant>>,
     queue: Mutex<VecDeque<MediaCmd>>,
     cv: Condvar,
 }
@@ -51,7 +54,6 @@ fn worker() -> &'static Arc<MediaWorker> {
         let w = Arc::new(MediaWorker {
             cached: Mutex::new(None),
             revision: AtomicU64::new(0),
-            last_refresh: Mutex::new(None),
             queue: Mutex::new(VecDeque::from([MediaCmd::Refresh])),
             cv: Condvar::new(),
         });
@@ -101,6 +103,22 @@ fn run_mta_loop(w: &MediaWorker) {
             return;
         };
         match cmd {
+            MediaCmd::Seek(position, title, artist) => {
+                let accepted = events
+                    .current()
+                    .is_some_and(|s| timeline::seek(&s, position, &title, &artist));
+                if !accepted
+                    && let Ok(mut cached) = w.cached.lock()
+                    && let Some(media) = cached.as_mut()
+                {
+                    media.can_seek = false;
+                    w.revision.fetch_add(1, Ordering::Release);
+                    win_platform::wake::signal();
+                }
+                if accepted {
+                    enqueue(MediaCmd::Refresh);
+                }
+            }
             MediaCmd::Refresh | MediaCmd::Metadata => {
                 if matches!(cmd, MediaCmd::Metadata)
                     && let Some(cache) = ART_CACHE.get()
@@ -143,20 +161,6 @@ fn run_mta_loop(w: &MediaWorker) {
 #[must_use]
 pub fn read_now_playing() -> Option<MediaNowPlaying> {
     let w = worker();
-    let should_refresh = w.last_refresh.lock().ok().is_some_and(|mut t| match *t {
-        None => {
-            *t = Some(Instant::now());
-            true
-        }
-        Some(prev) if prev.elapsed().as_millis() >= 1000 => {
-            *t = Some(Instant::now());
-            true
-        }
-        _ => false,
-    });
-    if should_refresh {
-        enqueue(MediaCmd::Refresh);
-    }
     w.cached.lock().ok().and_then(|g| g.clone())
 }
 
@@ -184,6 +188,15 @@ pub fn send_media_play_pause() {
 pub fn send_media_next() {
     enqueue(MediaCmd::Next);
 }
+pub fn seek(position: std::time::Duration, media: &MediaNowPlaying) {
+    if media.can_seek {
+        enqueue(MediaCmd::Seek(
+            position,
+            media.title.clone(),
+            media.artist.clone(),
+        ));
+    }
+}
 
 fn read_now_playing_blocking(
     session: windows::Media::Control::GlobalSystemMediaTransportControlsSession,
@@ -200,11 +213,17 @@ fn read_now_playing_blocking(
         .is_ok_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
     let (art_rgba, art_accent) = read_cached_art(&title, &artist, &props);
     Some(MediaNowPlaying {
+        can_seek: session
+            .GetPlaybackInfo()
+            .and_then(|p| p.Controls())
+            .and_then(|c| c.IsPlaybackPositionEnabled())
+            .unwrap_or(false),
         title,
         artist,
         is_playing,
         art_rgba,
         art_accent,
+        timeline: timeline::read(&session, is_playing),
     })
 }
 

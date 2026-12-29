@@ -6,12 +6,16 @@ use tray_widgets::media_smtc::MediaNowPlaying;
 
 mod art;
 mod draw;
+mod effects;
 mod input;
 #[cfg(test)]
 mod tests;
 mod timer;
+pub(crate) use timer::Preset;
+mod popup;
+pub(crate) use popup::TimerView;
 
-use timer::{Preset, Timer};
+use timer::Timer;
 const SKY: [f32; 3] = [0.30, 0.74, 1.0];
 const MINT: [f32; 3] = [0.19, 0.88, 0.71];
 const ROSE: [f32; 3] = [1.0, 0.32, 0.41];
@@ -37,7 +41,6 @@ pub enum Action {
 enum Page {
     Idle,
     Player,
-    Presets,
     Timer,
     Recording,
     Download,
@@ -54,6 +57,7 @@ pub struct Activity {
 
 pub struct Island {
     media: Option<MediaNowPlaying>,
+    revision: u64,
     art: art::Cover,
     expanded: bool,
     presets: bool,
@@ -62,6 +66,10 @@ pub struct Island {
     recording: bool,
     timer: Timer,
     width: Spring,
+    hover: Spring,
+    effects: effects::Effects,
+    battery: bool,
+    hovered: bool,
     bounds: Option<[f32; 4]>,
     scale: f32,
     color: [Spring; 3],
@@ -74,6 +82,7 @@ impl Default for Island {
     fn default() -> Self {
         Self {
             media: None,
+            revision: 0,
             art: art::Cover::default(),
             expanded: false,
             presets: false,
@@ -82,6 +91,10 @@ impl Default for Island {
             recording: false,
             timer: Timer::default(),
             width: Spring::new(0.),
+            hover: Spring::new(0.),
+            effects: Default::default(),
+            battery: false,
+            hovered: false,
             bounds: None,
             scale: 1.,
             color: SKY.map(Spring::new),
@@ -106,16 +119,27 @@ impl Island {
         {
             track.art_accent = Some(win_platform::image_decode::dominant_vibrant_rgb(rgba));
         }
+        if self.media != media {
+            self.revision = self.revision.wrapping_add(1);
+            if self
+                .media
+                .as_ref()
+                .map(|m| (&m.title, &m.artist, m.is_playing, m.art_accent))
+                != media
+                    .as_ref()
+                    .map(|m| (&m.title, &m.artist, m.is_playing, m.art_accent))
+            {
+                self.effects.kick();
+            }
+        }
         if let (Some(old), Some(new)) = (&self.media, &media) {
             if old.title == new.title
                 && old.artist == new.artist
                 && old.art_rgba == new.art_rgba
                 && old.art_accent == new.art_accent
             {
-                if old.is_playing != new.is_playing {
-                    self.media = media;
-                    self.dirty = true;
-                }
+                self.dirty |= old.is_playing != new.is_playing;
+                self.media = media;
                 return;
             }
         } else if self.media.is_none() && media.is_none() {
@@ -131,6 +155,7 @@ impl Island {
     }
 
     pub fn notify(&mut self, notice: Notice, now: Instant) {
+        self.effects.kick();
         self.osd = Some((notice, now + OSD_HOLD));
         self.dirty = true;
     }
@@ -139,7 +164,11 @@ impl Island {
     /// recording from process names: a running OBS instance may be idle.
     pub fn set_activity(&mut self, download_percent: Option<u8>, recording: bool) {
         let value = download_percent.map(|n| n.min(100));
-        self.dirty |= self.download != value || self.recording != recording;
+        let changed = self.download != value || self.recording != recording;
+        self.dirty |= changed;
+        if changed {
+            self.effects.kick();
+        }
         self.download = value;
         self.recording = recording;
     }
@@ -165,6 +194,10 @@ impl Island {
     }
 
     pub fn hit(&self, x: f32, y: f32) -> bool {
+        let [ox, oy, r, _] = self.orb();
+        if r > 0. && (x - ox).powi(2) + (y - oy).powi(2) <= r * r {
+            return true;
+        }
         self.bounds.is_some_and(|[l, t, w, h]| {
             let r = h * 0.5;
             let dx = x - x.clamp(l + r, l + w - r);
@@ -176,16 +209,14 @@ impl Island {
     fn page(&self) -> Page {
         if self.osd.is_some() {
             Page::Osd
+        } else if self.media.is_some() {
+            Page::Player
         } else if self.timer.active() {
             Page::Timer
-        } else if self.expanded && (self.presets || self.media.is_none()) {
-            Page::Presets
         } else if self.recording && !self.expanded {
             Page::Recording
         } else if self.download.is_some() && !self.expanded {
             Page::Download
-        } else if self.media.is_some() {
-            Page::Player
         } else {
             Page::Idle
         }
@@ -193,15 +224,14 @@ impl Island {
 
     fn target(&self) -> (f32, [f32; 3]) {
         match self.page() {
-            Page::Idle => (62., SKY),
+            Page::Idle => (if self.hovered { 66. } else { 60. }, SKY),
             Page::Player => {
                 let color = self.media().and_then(|m| m.art_accent).unwrap_or(SKY);
-                (if self.expanded { 344. } else { 88. }, color)
+                (88., color)
             }
             Page::Recording => (112., ROSE),
             Page::Download => (134., SKY),
-            Page::Presets => (254., MINT),
-            Page::Timer => (if self.expanded { 208. } else { 100. }, MINT),
+            Page::Timer => (100., MINT),
             Page::Osd => {
                 let width = match self.osd.as_ref().map(|(n, _)| n) {
                     Some(Notice::Caps(_)) => 124.,
@@ -241,11 +271,24 @@ impl Island {
             return self.bounds.take().is_some();
         }
         let (width, accent) = self.target();
+        let (mode, progress) = self.secondary();
+        let allow = max_width / scale >= width + 28.;
+        dirty |= self.effects.tick(
+            mode,
+            progress,
+            allow,
+            self.hovered,
+            self.expanded,
+            dt,
+            reduced,
+            self.battery,
+        );
         let snap = reduced || self.bounds.is_none();
         let previous = self.accent();
         // A narrow gap can fit only the compact face, even if the logical
         // page expands. Settle against its visible width to avoid phantom frames.
-        let width = width.min(max_width / scale);
+        let reserve = 28. * self.effects.split.0.value.clamp(0., 1.);
+        let width = width.min(max_width / scale - reserve);
         let mut moving = advance(&mut self.width, width, dt, snap, false);
         for (spring, channel) in self.color.iter_mut().zip(accent) {
             let value = if channel.is_finite() {
@@ -255,9 +298,15 @@ impl Island {
             };
             moving |= advance(spring, value, dt, snap, true);
         }
+        moving |= advance(&mut self.hover, f32::from(self.hovered), dt, snap, true);
         let w = (self.width.value * scale).clamp(60. * scale, max_width);
-        let h = (22. * scale).min(bar_h);
-        let rect = Some([left + (max_width - w) * 0.5, top + (bar_h - h) * 0.5, w, h]);
+        let h = (20. * scale).min(bar_h);
+        let rect = Some([
+            left + (max_width - w - reserve * scale) * 0.5,
+            top + (bar_h - h) * 0.5,
+            w,
+            h,
+        ]);
         let levels = if !reduced
             && self.page() == Page::Player
             && self.media().is_some_and(|m| m.is_playing)
@@ -273,8 +322,9 @@ impl Island {
         self.bounds = rect;
         self.scale = scale;
         self.levels = levels;
+        moving |= self.effects.moving();
         self.next = [
-            moving.then_some(now + FRAME),
+            moving.then_some(now + self.frame_interval()),
             self.osd.as_ref().map(|(_, until)| *until),
             self.timer.deadline(now),
         ]

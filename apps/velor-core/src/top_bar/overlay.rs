@@ -197,6 +197,8 @@ impl TopBarController {
         let bg = self.contrast.map.sample(rect, guard.background_luma);
         let pill = Pill {
             rect,
+            orb: self.island.orb(),
+            effect: self.island.optics(),
             accent: self.island.accent(),
             radius: rect[3] * 0.5,
             bass: if guard.audio_peak > 0.015

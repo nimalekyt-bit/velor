@@ -356,3 +356,11 @@ widget-heading = Mini widgets · plugins-api
 widget-note = Top bar note
 widget-note-detail = Static text. No timers or background polling. Hidden on narrow bars to preserve player space.
 widget-note-placeholder = What matters today?
+
+island-running = Running
+island-paused = Paused
+island-pause = Pause
+island-resume = Resume
+island-reset = Reset
+island-close = Close
+island-output = Audio output

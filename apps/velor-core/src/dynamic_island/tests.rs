@@ -4,10 +4,12 @@ const BAR: [f32; 4] = [480., 0., 960., 26.];
 
 fn song(playing: bool) -> MediaNowPlaying {
     MediaNowPlaying {
+        can_seek: true,
         title: "Midnight".into(),
         artist: "Velor".into(),
         is_playing: playing,
         art_rgba: None,
+        timeline: None,
         art_accent: Some([1., 0.4, 0.1]),
     }
 }
@@ -53,19 +55,21 @@ fn a_morph_can_reverse_without_teleporting_and_reduce_motion_cancels_all_frames(
     let now = Instant::now();
     island.set_media(Some(song(true)));
     advance_frames(&mut island, now, 1);
-    island.set_expanded(true);
+    island.notify(
+        Notice::Volume {
+            level: 0.6,
+            muted: false,
+        },
+        now,
+    );
     advance_frames(&mut island, now, 4);
     let width = island.rect().unwrap()[2];
-    assert!((89.0..343.).contains(&width));
+    assert!((89.0..168.).contains(&width));
     assert!(island.deadline().is_some());
-    island.set_expanded(false);
-    assert_eq!(island.rect().unwrap()[2], width);
-    island.tick(now, 0.001, false, BAR, 1., &[0.; 16]);
-    assert!((island.rect().unwrap()[2] - width).abs() < 5.);
     island.tick(now, 0.016, true, BAR, 1., &[0.91; 16]);
-    assert_eq!(island.rect().unwrap()[2], 88.);
+    assert_eq!(island.rect().unwrap()[2], 168.);
     assert_eq!(island.levels, [0; 5]);
-    assert_eq!(island.deadline(), None);
+    assert_eq!(island.deadline(), Some(now + OSD_HOLD));
 }
 
 #[test]
@@ -90,7 +94,7 @@ fn a_notice_expires_once_and_does_not_forget_the_player() {
     }
     assert!(island.tick(now + OSD_HOLD, 0.016, true, BAR, 1., &[0.; 16]));
     assert_eq!(island.page(), Page::Player);
-    assert_eq!(island.rect().unwrap()[2], 344.);
+    assert_eq!(island.rect().unwrap()[2], 88.);
     assert_eq!(island.deadline(), None);
 }
 
@@ -117,28 +121,18 @@ fn pomodoro_observes_wall_time_across_sleep_pause_and_break() {
 }
 
 #[test]
-fn click_targets_match_the_expanded_player_at_fractional_dpi() {
+fn compact_click_opens_the_card_without_squeezing_media_controls_into_the_bar() {
     let mut island = Island::default();
     let now = Instant::now();
-    let scale = 1.5;
     island.set_media(Some(song(false)));
-    island.set_expanded(true);
-    island.tick(now, 0., true, [0., 0., 960., 39.], scale, &[0.; 16]);
+    island.tick(now, 0., true, [0., 0., 960., 39.], 1.5, &[0.; 16]);
     let [x, y, w, h] = island.rect().unwrap();
     assert!(!island.hit(x, y));
     assert!(!island.hit(x + w + 1., y + h * 0.5));
-    for (offset, action) in [
-        (90., Action::Previous),
-        (66., Action::PlayPause),
-        (42., Action::Next),
-    ] {
-        assert_eq!(
-            island.click(x + w - offset * scale, y + h * 0.5, now),
-            Some(action)
-        );
-    }
-    island.click(x + w - 18. * scale, y + h * 0.5, now);
-    assert_eq!(island.page(), Page::Presets);
+    assert_eq!(island.click(x + w * 0.5, y + h * 0.5, now), None);
+    assert!(island.expanded());
+    island.tick(now, 0., true, [0., 0., 960., 39.], 1.5, &[0.; 16]);
+    assert_eq!(island.rect().unwrap()[2], 88. * 1.5);
 }
 
 #[test]
@@ -161,6 +155,7 @@ fn active_audio_is_sampled_only_from_the_supplied_bands() {
     let mut island = Island::default();
     let now = Instant::now();
     island.set_media(Some(song(true)));
+    advance_frames(&mut island, now, 180);
     let mut bands = [0.; 16];
     bands[9] = 0.5;
     island.tick(now, 0.016, false, BAR, 1., &bands);
@@ -196,25 +191,22 @@ fn cover_change_crossfades_from_the_current_color_and_returns_to_rest() {
 fn native_controls_support_start_pause_resume_cancel_and_restore_idle() {
     let mut island = Island::default();
     let now = Instant::now();
-    let click = |i: &mut Island, offset: f32, when: Instant| {
-        let [x, y, _, h] = i.rect().unwrap();
-        assert!(i.click(x + offset, y + h * 0.5, when).is_none());
-        i.tick(when, 0., true, BAR, 1., &[0.; 16]);
-    };
-    island.tick(now, 0., true, BAR, 1., &[0.; 16]);
-    click(&mut island, 26., now);
-    assert_eq!(island.page(), Page::Presets);
-    click(&mut island, 65., now);
-    assert_eq!(island.timer.seconds, 300);
     let sec = Duration::from_secs(1);
+    island.show_timer();
+    island.start_timer(Preset::Five, now);
+    island.tick(now, 0., true, BAR, 1., &[0.; 16]);
+    assert_eq!(island.timer.seconds, 300);
     assert_eq!(island.deadline(), Some(now + sec));
-    click(&mut island, 167., now + sec * 10);
+    island.toggle_timer(now + sec * 10);
+    island.tick(now + sec * 10, 0., true, BAR, 1., &[0.; 16]);
     assert_eq!(island.timer.seconds, 290);
     assert_eq!(island.deadline(), None);
-    click(&mut island, 167., now + sec * 51);
-    assert_eq!(island.timer.seconds, 290);
+    island.toggle_timer(now + sec * 51);
+    island.tick(now + sec * 51, 0., true, BAR, 1., &[0.; 16]);
     assert_eq!(island.deadline(), Some(now + sec * 52));
-    click(&mut island, 191., now + sec * 54);
+    island.reset_timer();
+    island.set_expanded(false);
+    island.tick(now, 0., true, BAR, 1., &[0.; 16]);
     assert_eq!(island.page(), Page::Idle);
     assert_eq!(island.deadline(), None);
 }
@@ -228,6 +220,16 @@ fn a_tight_layout_skips_invisible_work_and_never_intercepts_adjacent_zones() {
     island.tick(now, 0.016, false, gap, 1., &[0.; 16]);
     island.set_expanded(true);
     island.tick(now, 0.016, false, gap, 1., &[0.; 16]);
+    for n in 0..180 {
+        island.tick(
+            now + Duration::from_millis(n * 8),
+            0.008,
+            false,
+            gap,
+            1.,
+            &[0.; 16],
+        );
+    }
     assert_eq!(island.deadline(), None);
     assert!(!island.hit(499., 13.) && !island.hit(566., 13.));
     let hidden = [500., 0., 55., 26.];

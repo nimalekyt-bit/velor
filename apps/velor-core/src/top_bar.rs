@@ -23,8 +23,13 @@ use config::AnimationPreset;
 mod desktops;
 #[cfg(all(test, debug_assertions))]
 mod frames;
+#[cfg(all(test, debug_assertions))]
+mod fx_frames;
 mod interaction;
 mod layout;
+#[cfg(all(test, debug_assertions))]
+mod polish_frames;
+mod popup;
 mod privacy;
 mod signals;
 mod wheel;
@@ -59,11 +64,13 @@ pub enum TopBarAction {
     ToggleCalendar,
     ToggleNotifications,
     OpenSettings,
+    ShowOutputs,
     ToggleTray(i32),
     DismissPopups,
 }
 
 pub struct TopBarController {
+    popup: Option<crate::island_popup::IslandPopup>,
     widgets: widgets::Widgets,
     desktops: win_platform::virtual_desktop::Status,
     island: Island,
@@ -104,6 +111,10 @@ pub struct TopBarController {
 }
 
 impl TopBarController {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Initialize per-monitor surface state in one literal"
+    )]
     pub fn create(
         mon: &MonitorInfo,
         i18n: &I18nService,
@@ -141,6 +152,7 @@ impl TopBarController {
             host.show();
         }
         let mut bar = Self {
+            popup: None,
             widgets: widgets::Widgets::default(),
             desktops: win_platform::virtual_desktop::snapshot(),
             island: Island::default(),
@@ -241,6 +253,7 @@ impl TopBarController {
                     self.hovering = false;
                     self.wheel = Default::default();
                     self.island.set_expanded(false);
+                    self.popup = None;
                     self.hovered = None;
                     self.hover_pill.set_target(None);
                 }
@@ -285,6 +298,9 @@ impl TopBarController {
             self.observe_signals(guard.master_audio);
         }
         self.step_island(Instant::now(), dt, guard);
+        if !smoke_test {
+            self.tick_popup(dt, guard, rctx, i18n, &mut actions);
+        }
         if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
             self.needs_redraw = true;
         }

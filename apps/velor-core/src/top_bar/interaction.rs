@@ -16,7 +16,9 @@ impl TopBarController {
         cfg: &config::VelorConfig,
     ) {
         match ev {
-            HostWindowEvent::CursorMoved(px, _) => {
+            HostWindowEvent::CursorMoved(px, py) => {
+                self.island
+                    .set_hovered(self.island.hit(px as f32, py as f32));
                 let lx = px as f32 / self.scale;
                 let next = self
                     .zones
@@ -36,6 +38,7 @@ impl TopBarController {
                 }
             }
             HostWindowEvent::CursorLeft => {
+                self.island.set_hovered(false);
                 if self.hovered.take().is_some() {
                     self.hover_pill.set_target(None);
                     self.needs_redraw = true;

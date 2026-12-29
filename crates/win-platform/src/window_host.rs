@@ -338,6 +338,10 @@ unsafe extern "system" fn wnd_proc(
     }
     if !ptr.is_null() {
         let tx = unsafe { &*ptr };
+        if msg == crate::popup_events::DISMISS {
+            let _ = tx.send(HostWindowEvent::FocusLost);
+            return LRESULT(0);
+        }
         if let Some(res) = unsafe { dispatch_wnd_msg(hwnd, msg, wparam, lparam, tx) } {
             return res;
         }

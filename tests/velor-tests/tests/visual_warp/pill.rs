@@ -102,3 +102,115 @@ fn cover_uses_rounded_mask_and_respects_fade() {
     assert!((127..=128).contains(&at(&pixels, 60, 40)[3]));
     assert_eq!(at(&pixels, 60, 40)[2], at(&pixels, 60, 40)[3]);
 }
+
+#[test]
+fn satellite_is_not_clipped_and_disabled_glow_is_time_invariant() {
+    let gpu = GpuDevice::create_warp(false).unwrap();
+    let engine = PanelRenderEngine::new(&gpu.device, None).unwrap();
+    let (rt, rtv, staging) = create_warp_targets(&gpu, W, H);
+    let render = |p: &Pill| {
+        unsafe {
+            gpu.context.ClearRenderTargetView(&rtv, &[0.; 4]);
+        }
+        engine.draw_pill(&gpu.context, &rtv, None, p);
+        read_pixels(&gpu, &rt, &staging, W, H)
+    };
+    let p = Pill {
+        rect: [100., 30., 88., 20.],
+        radius: 10.,
+        orb: [206., 40., 10., 0.],
+        effect: [2., 0., 1., 1.],
+        ..Default::default()
+    };
+    let still = render(&p);
+    assert!(at(&still, 206, 40)[3] > 200);
+    assert_eq!(at(&still, 240, 40)[3], 0);
+    assert_eq!(
+        still,
+        render(&Pill {
+            time_sec: 700.,
+            ..p
+        })
+    );
+    let active = Pill {
+        effect: [2., 1., 1., 1.],
+        time_sec: 0.7,
+        ..p
+    };
+    assert_ne!(still, render(&active));
+    for disabled in [
+        Pill {
+            on_battery: true,
+            ..active
+        },
+        Pill {
+            reduced: true,
+            ..active
+        },
+    ] {
+        assert_eq!(
+            render(&disabled),
+            render(&Pill {
+                time_sec: 70.,
+                ..disabled
+            })
+        );
+    }
+    assert_eq!(
+        at(
+            &render(&Pill {
+                reduced: true,
+                ..active
+            }),
+            206,
+            40
+        )[3],
+        0
+    );
+}
+
+#[test]
+fn expanded_card_deep_blur_suppresses_sharp_background_bands() {
+    let gpu = GpuDevice::create_warp(false).unwrap();
+    let mut engine = PanelRenderEngine::new(&gpu.device, None).unwrap();
+    let (rt, rtv, staging) = create_warp_targets(&gpu, W, H);
+    let mut cap = DesktopCaptureRoi::new(&gpu.device, W, H).unwrap();
+    let mut pixels = vec![];
+    for y in 0..H {
+        for x in 0..W {
+            let v = if ((x + y) / 4).is_multiple_of(2) {
+                255
+            } else {
+                0
+            };
+            pixels.extend([v, 0, 255 - v, 255]);
+        }
+    }
+    assert!(cap.upload_bgra_fallback(&gpu.context, W, H, &pixels));
+    unsafe {
+        gpu.context.ClearRenderTargetView(&rtv, &[0.; 4]);
+    }
+    engine.draw_pill_glass(
+        &gpu,
+        &rtv,
+        Some(&cap),
+        &Pill {
+            rect: [10., 5., 396., 74.],
+            radius: 14.,
+            shadow: true,
+            ..Default::default()
+        },
+    );
+    let blurred = read_pixels(&gpu, &rt, &staging, W, H);
+    let mut difference = 0u32;
+    for x in 50..350 {
+        let a = at(&blurred, x, 42);
+        let b = at(&blurred, x + 1, 42);
+        difference += a[0].abs_diff(b[0]) as u32 + a[2].abs_diff(b[2]) as u32;
+        assert!(a[3] > 250);
+    }
+    assert!(
+        difference < 1500,
+        "Kawase background retained sharp bands: {difference}"
+    );
+}

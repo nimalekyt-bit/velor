@@ -29,6 +29,7 @@ mod glow_picker;
 mod glow_style;
 mod intellihide;
 mod ipc_handler;
+mod island_popup;
 mod live_wallpaper;
 mod macos_icon_glyphs;
 mod macos_icons;

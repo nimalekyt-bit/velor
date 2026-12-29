@@ -486,6 +486,7 @@ pub fn offset_overlay_cmds(cmds: &mut [OverlayDrawCmd], dx: f32, dy: f32) {
     for cmd in cmds {
         match cmd {
             OverlayDrawCmd::RoundedPill { x, y, .. }
+            | OverlayDrawCmd::TabularText { x, y, .. }
             | OverlayDrawCmd::GradientPill { x, y, .. }
             | OverlayDrawCmd::Text { x, y, .. }
             | OverlayDrawCmd::PushClipRounded { x, y, .. } => {

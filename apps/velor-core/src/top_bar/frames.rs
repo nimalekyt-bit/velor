@@ -64,10 +64,12 @@ fn track() -> MediaNowPlaying {
         }
     }
     MediaNowPlaying {
+        can_seek: true,
         title: "Afterglow".into(),
         artist: "North Sea".into(),
         is_playing: true,
         art_rgba: Some((96, 96, data)),
+        timeline: None,
         art_accent: None,
     }
 }

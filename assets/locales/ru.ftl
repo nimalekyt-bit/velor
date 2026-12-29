@@ -357,3 +357,11 @@ widget-heading = Мини-виджеты · plugins-api
 widget-note = Заметка в верхней панели
 widget-note-detail = Статический текст. Нет таймеров или фоновых опросов. На узкой панели скрывается, чтобы сохранить место для проигрывателя.
 widget-note-placeholder = Что важно сегодня?
+
+island-running = Отсчёт идёт
+island-paused = На паузе
+island-pause = Пауза
+island-resume = Продолжить
+island-reset = Сброс
+island-close = Закрыть
+island-output = Вывод звука

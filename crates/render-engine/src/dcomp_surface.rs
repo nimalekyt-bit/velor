@@ -32,6 +32,12 @@ pub struct DCompSurface {
 }
 
 impl DCompSurface {
+    pub fn clear(&self, gpu: &crate::GpuDevice) {
+        // SAFETY: this surface and context share a device. Clear only the owned render target.
+        unsafe {
+            gpu.context.ClearRenderTargetView(&self.rtv, &[0.; 4]);
+        }
+    }
     pub fn create(
         d3d_device: &ID3D11Device,
         hwnd: HWND,

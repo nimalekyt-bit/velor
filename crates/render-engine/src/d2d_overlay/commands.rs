@@ -7,6 +7,17 @@ pub enum OverlayTextAlign {
 
 #[derive(Debug, Clone)]
 pub enum OverlayDrawCmd {
+    TabularText {
+        text: String,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: [f32; 4],
+        size_px: f32,
+        bold: bool,
+        align: OverlayTextAlign,
+    },
     RoundedPill {
         x: f32,
         y: f32,

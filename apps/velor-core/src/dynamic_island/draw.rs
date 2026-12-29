@@ -1,9 +1,6 @@
 //! Foreground artwork only. Glass and caustics are composited by the bar.
-use super::{
-    Action, Island, Notice, Page, Preset, ROSE,
-    input::{Button, Control},
-};
-use crate::macos_icons::{push_media_arrows, push_speaker_icon, push_sun_icon};
+use super::{Island, Notice, Page, ROSE};
+use crate::macos_icons::{push_speaker_icon, push_sun_icon};
 use i18n::I18nService;
 use render_engine::{OverlayDrawCmd as Cmd, OverlayTextAlign as Align};
 
@@ -50,15 +47,10 @@ impl Island {
             fg,
             accent: ink(self.accent(), fg),
         };
-        let buttons = self.buttons(p.width);
-        let end = buttons
-            .iter()
-            .map(|b| b.center - b.width * 0.5)
-            .fold(p.width - 6., f32::min);
+        let end = p.width - if self.secondary().0 > 0 { 28. } else { 6. };
         match self.page() {
             Page::Idle => p.idle(),
             Page::Player => p.player(self, end),
-            Page::Presets => p.presets(),
             Page::Osd => {
                 if let Some((notice, _)) = &self.osd {
                     p.osd(notice);
@@ -68,10 +60,8 @@ impl Island {
             Page::Download => p.download(self.download.unwrap_or(0)),
             Page::Recording => p.recording(),
         }
-        for b in buttons {
-            p.button(b, self);
-        }
-        if self.recording && self.page() != Page::Recording {
+        self.draw_secondary(p.commands);
+        if self.recording && self.page() != Page::Recording && self.secondary().0 == 0 {
             p.dot(p.width - 4., -5., 2.1, [ROSE[0], ROSE[1], ROSE[2], 1.]);
         }
     }
@@ -115,6 +105,34 @@ impl Painter<'_> {
             bold,
             align,
         });
+        if let Some(Cmd::Text {
+            text,
+            x,
+            y,
+            w,
+            h,
+            color,
+            size_px,
+            bold,
+            align,
+        }) = self.commands.last().cloned()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b":%".contains(&b))
+        {
+            self.commands.pop();
+            self.commands.push(Cmd::TabularText {
+                text,
+                x,
+                y,
+                w,
+                h,
+                color,
+                size_px,
+                bold,
+                align,
+            });
+        }
     }
     fn clock(&mut self, x: f32, progress: Option<f32>, color: Color) {
         let cx = self.x + x * self.s;
@@ -159,20 +177,9 @@ impl Painter<'_> {
         }
     }
     fn idle(&mut self) {
-        let mid = self.width * 0.5;
-        self.clock(mid - 11., None, self.accent);
-        for n in 0..3 {
-            self.dot(mid + 3. + n as f32 * 5., 0., 1.3, fade(self.fg, 0.84));
-        }
+        let middle = self.width * 0.5;
+        self.pill(middle - 9., 18., 2.2, fade(self.accent, 0.45));
     }
-    fn presets(&mut self) {
-        if self.width >= 170. {
-            self.clock(15., None, self.accent);
-        } else {
-            self.text("‹".into(), 3., 12., 14., Align::Center, true);
-        }
-    }
-
     fn timer(&mut self, island: &Island, end: f32) {
         let clock = &island.timer;
         if end < 58. {
@@ -315,7 +322,7 @@ impl Painter<'_> {
             return;
         };
         if island.art_icon().is_none() {
-            self.dot(13., 0., 8.3, self.accent);
+            self.dot(13., 0., 6.5, self.accent);
             self.dot(13., 0., 4., fade(contrasting(self.accent), 0.76));
             self.dot(13., 0., 1.4, self.accent);
         }
@@ -324,29 +331,6 @@ impl Painter<'_> {
             return;
         }
         let meter_left = end - 23.;
-        if island.expanded && room > 58. {
-            let width = meter_left - 34.;
-            let title = if media.title.trim().is_empty() {
-                &media.artist
-            } else {
-                &media.title
-            };
-            if width > 145. && !media.artist.trim().is_empty() && !media.title.trim().is_empty() {
-                let title_w = (width * 0.62).min(5. + title.chars().take(32).count() as f32 * 6.6);
-                self.text(title.clone(), 28., title_w, 11.8, Align::Left, true);
-                self.dot(32. + title_w, 0., 1., fade(self.fg, 0.65));
-                self.text(
-                    media.artist.clone(),
-                    38. + title_w,
-                    width - title_w - 10.,
-                    11.3,
-                    Align::Left,
-                    false,
-                );
-            } else {
-                self.text(title.clone(), 28., width, 11.8, Align::Left, true);
-            }
-        }
         if media.is_playing {
             for (i, value) in island.levels.iter().enumerate() {
                 let base = [3., 6., 4., 7., 3.][i];
@@ -361,83 +345,5 @@ impl Painter<'_> {
             self.pill(meter_left + 5., 2.3, 9., self.accent);
             self.pill(meter_left + 10., 2.3, 9., self.accent);
         }
-    }
-
-    fn button(&mut self, b: Button, island: &Island) {
-        let x = b.center;
-        let cx = self.x + x * self.s;
-        let cy = self.cy;
-        let s = self.s;
-        match b.control {
-            Control::Media(Action::PlayPause) => {
-                self.play(x, island.media().is_some_and(|m| m.is_playing))
-            }
-            Control::Media(action) => push_media_arrows(
-                cx - 0.8 * s,
-                cy,
-                s * 0.81,
-                action == Action::Next,
-                self.fg,
-                self.commands,
-            ),
-            Control::ChooseTimer => self.clock(x, None, fade(self.fg, 0.83)),
-            Control::Toggle => self.play(x, island.timer.running()),
-            Control::Stop => {
-                for dy in [-3.7, 3.7] {
-                    self.commands.push(Cmd::Line {
-                        x1: cx - 3.7 * s,
-                        y1: cy - dy * s,
-                        x2: cx + 3.7 * s,
-                        y2: cy + dy * s,
-                        width: 1.55 * s,
-                        color: self.fg,
-                    });
-                }
-            }
-            Control::Start(preset) => {
-                let (num, label) = match preset {
-                    Preset::Five => (5, "island-min"),
-                    Preset::Fifteen => (15, "island-min"),
-                    Preset::Focus | Preset::Break => (25, "island-focus"),
-                };
-                let name = if b.width > 60. {
-                    if num == 25 {
-                        format!("{} · {}", self.locale.text(label), num)
-                    } else {
-                        format!("{} {}", num, self.locale.text(label))
-                    }
-                } else {
-                    num.to_string()
-                };
-                if b.width >= 22. {
-                    self.pill(
-                        x - b.width * 0.5 + 2.,
-                        b.width - 4.,
-                        16.,
-                        fade(self.accent, if num == 25 { 0.36 } else { 0.13 }),
-                    );
-                }
-                self.text(
-                    name,
-                    x - b.width * 0.5 + 1.,
-                    b.width - 2.,
-                    10.6,
-                    Align::Center,
-                    true,
-                );
-            }
-        }
-    }
-
-    fn play(&mut self, x: f32, playing: bool) {
-        self.dot(x, 0., 8., self.accent);
-        crate::control_center_media::push_play_pause_glyph(
-            self.x + x * self.s,
-            self.cy,
-            self.s * 0.655,
-            playing,
-            contrasting(self.accent),
-            self.commands,
-        );
     }
 }

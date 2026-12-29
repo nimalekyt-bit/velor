@@ -8,6 +8,11 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Pill {
+    pub shadow: bool,
+    /// Optional satellite center, radius and smooth-union distance, in physical pixels.
+    pub orb: [f32; 4],
+    /// State, transient intensity, real progress and satellite reveal.
+    pub effect: [f32; 4],
     /// Local x, y, width and height in physical pixels.
     pub rect: [f32; 4],
     pub radius: f32,
@@ -23,6 +28,9 @@ pub struct Pill {
 impl Default for Pill {
     fn default() -> Self {
         Self {
+            shadow: false,
+            orb: [0.; 4],
+            effect: [0.; 4],
             rect: [0.; 4],
             radius: 100.,
             accent: [0.36, 0.71, 1.],

@@ -59,7 +59,12 @@ impl TopBarController {
         }
     }
     pub fn island_deadline(&self) -> Option<Instant> {
-        self.island.deadline().filter(|_| self.visible)
+        self.island
+            .deadline()
+            .into_iter()
+            .chain(self.popup.as_ref().and_then(|p| p.deadline()))
+            .min()
+            .filter(|_| self.visible)
     }
     pub(super) fn step_island(&mut self, now: Instant, dt: f32, g: &VelorAppState) {
         self.needs_redraw |= self.net_connected != g.internet_connected;
@@ -71,6 +76,7 @@ impl TopBarController {
             g.island_activity.download_percent,
             g.island_activity.recording,
         );
+        self.island.set_battery(g.on_battery);
         let slot = self.island_slot(g.config.perf_hud_enabled);
         self.needs_redraw |= self
             .island

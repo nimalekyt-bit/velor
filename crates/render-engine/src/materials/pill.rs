@@ -27,6 +27,8 @@ struct Uniforms {
     texel: [f32; 2],
     has_bg: f32,
     cover: f32,
+    orb: [f32; 4],
+    effect: [f32; 4],
 }
 impl PillPass {
     pub(super) fn new(device: &ID3D11Device) -> Result<Self, String> {
@@ -49,13 +51,18 @@ impl Uniforms {
         } else {
             unit(p.bass)
         };
+        let mut effect = p.effect;
+        if p.reduced || p.on_battery {
+            effect[1] = 0.;
+        }
+        let orb = if p.reduced { [0.; 4] } else { p.orb };
         Self {
             rect: p.rect,
             accent: p.accent.map(unit),
             opacity: unit(p.opacity),
             radius: p.radius.max(0.).min(p.rect[2].min(p.rect[3]) * 0.5),
             bass,
-            phase: if bass > 0. && p.time_sec.is_finite() {
+            phase: if (bass > 0. || effect[1] > 0.) && p.time_sec.is_finite() {
                 p.time_sec
             } else {
                 0.
@@ -63,11 +70,46 @@ impl Uniforms {
             frost: unit(p.frost),
             texel: [1. / w as f32, 1. / h as f32],
             has_bg: if bg.is_some() { 1. } else { 0. },
-            cover: 0.,
+            cover: if p.shadow { 2. } else { 0. },
+            orb,
+            effect,
         }
     }
 }
 impl PanelRenderEngine {
+    /// Deep, generation-cached Kawase background for the expanded card.
+    pub fn draw_pill_glass(
+        &mut self,
+        gpu: &crate::GpuDevice,
+        rtv: &ID3D11RenderTargetView,
+        capture: Option<&DesktopCaptureRoi>,
+        pill: &Pill,
+    ) {
+        let background = capture.filter(|c| c.has_valid_frame);
+        let blurred = background.and_then(|c| {
+            let [width, height] = c.size();
+            self.blur_pass
+                .blur_to_srv(&crate::blur_pass::BlurInput {
+                    device: &gpu.device,
+                    context: &gpu.context,
+                    fullscreen_vs: &self.fullscreen_vs,
+                    sampler: &self.sampler,
+                    src_srv: c.srv(),
+                    width,
+                    height,
+                    generation: c.generation,
+                })
+                .cloned()
+        });
+        self.composite_pill(
+            &gpu.context,
+            rtv,
+            blurred
+                .as_ref()
+                .or_else(|| background.map(DesktopCaptureRoi::srv)),
+            Uniforms::new(pill, background),
+        );
+    }
     /// Local coordinates in physical pixels. Draw after the bar, before D2D.
     pub fn draw_pill(
         &self,
@@ -120,11 +162,22 @@ impl PanelRenderEngine {
         if u.opacity == 0. || w <= 0. || h <= 0. || !u.rect.into_iter().all(f32::is_finite) {
             return;
         }
-        let pad = if u.cover > 0. { 1. } else { 4. };
+        let pad = if u.cover > 0. && u.cover < 1.5 {
+            1.
+        } else if u.cover > 1.5 {
+            8_f32.max(u.radius * 1.2)
+        } else {
+            4_f32.max(u.radius * 0.4)
+        };
+        let right = if u.orb[2] > 0. {
+            (u.orb[0] + u.orb[2]).max(x + w)
+        } else {
+            x + w
+        };
         let view = D3D11_VIEWPORT {
             TopLeftX: (x - pad).floor(),
             TopLeftY: (y - pad).floor(),
-            Width: (x + w + pad).ceil() - (x - pad).floor(),
+            Width: (right + pad).ceil() - (x - pad).floor(),
             Height: (y + h + pad).ceil() - (y - pad).floor(),
             MaxDepth: 1.,
             ..Default::default()

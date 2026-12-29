@@ -14,12 +14,16 @@ pub(super) struct Subscriptions {
     active: Option<Session>,
     details: Option<Token>,
     playback: Option<Token>,
+    timeline: Option<Token>,
 }
 impl Subscriptions {
     fn detach(&mut self) {
         if let Some(session) = self.active.take() {
             if let Some(token) = self.details.take() {
                 let _ = session.RemoveMediaPropertiesChanged(token);
+            }
+            if let Some(token) = self.timeline.take() {
+                let _ = session.RemoveTimelinePropertiesChanged(token);
             }
             if let Some(token) = self.playback.take() {
                 let _ = session.RemovePlaybackInfoChanged(token);
@@ -44,6 +48,12 @@ impl Subscriptions {
                 self.details = session
                     .MediaPropertiesChanged(&Handler::new(|_, _| {
                         enqueue(MediaCmd::Metadata);
+                        Ok(())
+                    }))
+                    .ok();
+                self.timeline = session
+                    .TimelinePropertiesChanged(&Handler::new(|_, _| {
+                        enqueue(MediaCmd::Refresh);
                         Ok(())
                     }))
                     .ok();

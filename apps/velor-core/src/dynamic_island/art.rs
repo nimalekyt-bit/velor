@@ -22,9 +22,9 @@ impl Island {
         if self.page() != Page::Player {
             return None;
         }
-        let side = (h - self.scale * 4.).round().max(1.);
+        let side = (h - self.scale * 6.).round().max(1.);
         Some([
-            (x + self.scale * 4.).round(),
+            (x + self.scale * 6.).round(),
             (y + (h - side) * 0.5).round(),
             side,
             side,
@@ -45,6 +45,16 @@ impl Island {
             let cache = self.art.cache.get_or_insert_with(|| IconGpuCache::new(1));
             let _ = cache.insert_or_replace(&gpu.device, CURRENT, *w, *h, rgba);
         }
+    }
+    pub fn art_for(&self, rect: [f32; 4], opacity: f32) -> Option<IconDrawItem<'_>> {
+        let texture = self.art.cache.as_ref()?.get(CURRENT)?;
+        Some(IconDrawItem::plain(
+            [rect[0], rect[1]],
+            [rect[2], rect[3]],
+            0.,
+            opacity,
+            texture,
+        ))
     }
     pub fn art_icon(&self) -> Option<IconDrawItem<'_>> {
         let [x, y, w, h] = self.art_rect()?;
