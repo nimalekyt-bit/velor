@@ -1,13 +1,19 @@
 use super::*;
 use render_engine::OverlayTextAlign;
 
-pub(super) fn place(zones: &mut Vec<(TopZone, f32, f32)>) {
-    if let Some(&(_, left, _)) = zones.iter().find(|z| z.0 == TopZone::Tray) {
+pub(super) fn place(zones: &mut Vec<(TopZone, f32, f32)>, enabled: [bool; 2]) {
+    if enabled[1]
+        && let Some(&(_, left, _)) = zones.iter().find(|z| z.0 == TopZone::Tray)
+    {
         zones.push((TopZone::Notifications, left - 28., left - 2.));
+    }
+    if !enabled[0] {
+        return;
     }
     let right = zones
         .iter()
-        .find(|z| z.0 == TopZone::Notifications)
+        .filter(|z| matches!(z.0, TopZone::Notifications | TopZone::Tray))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(0., |z| z.1)
         - 8.;
     let mut left = zones
@@ -112,7 +118,7 @@ mod tests {
                 true,
                 3,
             );
-            place(&mut zones);
+            place(&mut zones, [true, true]);
             for &(zone, l, r) in &zones {
                 if zone == TopZone::Desktops {
                     for &(other, a, b) in &zones {

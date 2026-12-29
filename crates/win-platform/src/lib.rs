@@ -30,6 +30,7 @@ pub mod system_commands;
 pub mod taskbar_hider;
 pub mod taskbar_pins;
 pub mod thumbnail;
+pub mod tooltips;
 pub mod touch_input;
 pub mod uipi_access;
 pub mod virtual_desktop;

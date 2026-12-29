@@ -14,6 +14,7 @@ fn export_polished_bar_frames() {
             ("mute", 0., true),
             ("half", 0.5, false),
             ("full", 1., false),
+            ("disabled", 0.5, false),
         ] {
             let mut bar = TopBarController::create(
                 &studio.mon,
@@ -33,7 +34,17 @@ fn export_polished_bar_frames() {
                 volume_scalar: volume,
                 muted,
             });
+            if name == "disabled" {
+                bar.shell_buttons = [false, false];
+            }
             bar.compute_zones();
+            if name == "disabled" {
+                assert!(
+                    bar.zones
+                        .iter()
+                        .all(|z| !matches!(z.0, TopZone::Desktops | TopZone::Notifications))
+                );
+            }
             bar.island
                 .set_media(Some(crate::island_popup::frames::track(now, true)));
             bar.step_island(now, 0., &studio.guard);

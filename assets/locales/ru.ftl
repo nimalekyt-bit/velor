@@ -361,10 +361,37 @@ widget-note-placeholder = Что важно сегодня?
 notifications-dnd-title = Не беспокоить
 notifications-focus-title = Фокусировка
 notifications-no-identity-short = У Velor нет package identity. История доступна в системном центре уведомлений Windows.
+
 island-running = Отсчёт идёт
+
 island-paused = На паузе
+
 island-pause = Пауза
+
 island-resume = Продолжить
+
 island-reset = Сброс
+
 island-close = Закрыть
+
 island-output = Вывод звука
+
+settings-snap-overlay = Стеклянное превью Snap
+settings-desktop-pill = Рабочие столы в верхней панели
+settings-notifications-button = Кнопка уведомлений Windows
+settings-warp-warning = WARP · программный рендеринг. Производительность и расход энергии могут отличаться.
+auto-heading = Автоматические темы
+auto-day-night = Тема по времени суток
+auto-day = Дневная тема
+auto-night = Ночная тема
+auto-day-hour = День начинается в
+auto-night-hour = Ночь начинается в
+auto-rules = Правила для приложений
+auto-add = Добавить правило
+auto-remove = Удалить
+auto-process = Процесс, например Code.exe
+auto-note = Автопрофиль меняет только текущий сеанс. Выбранная вручную тема сохраняется.
+
+topbar-desktops-tip = Рабочие столы · клик — Обзор задач, колесо — переключение
+topbar-search-tip = Поиск Spotlight
+topbar-cc-tip = Пункт управления

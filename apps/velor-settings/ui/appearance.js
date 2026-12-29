@@ -1,4 +1,5 @@
 import { $, cfg, curTheme, fromHex, I, rgbArr, setConfig, state, t, toHex, tr, view } from "./model.js";
+import { buildAutoProfiles } from "./auto-profiles.js";
 import { card, makeSliderRow, makeToggleRow, onPointerFrame, sec, segCol } from "./controls.js";
 
 const VIBES = [
@@ -145,7 +146,7 @@ export function appearancePages({ scheduleSave, openSection, renderPage, send })
       glass.append(quick("dock_opacity",tr("Непрозрачность","Opacity"),.15,1,.01,percent),
         quick("dock_blur",tr("Размытие","Blur"),0,2,.05,percent),
         quick("dock_corner_radius",tr("Скругление","Corners"),0,36,1,v => v ? v + " px" : t("settings-opt-auto")));
-      frag.append(heading,glass,materialStudio());
+      frag.append(heading,glass,materialStudio(),buildAutoProfiles(scheduleSave,()=>renderPage(true)));
       return frag;
     }
     const thList = state.themes || [];
@@ -205,6 +206,7 @@ export function appearancePages({ scheduleSave, openSection, renderPage, send })
       );
       frag.append(extras,materialStudio());
     }
+    frag.append(buildAutoProfiles(scheduleSave,()=>renderPage(true)));
     return frag;
   }
 

@@ -1,4 +1,26 @@
 use super::*;
+#[test]
+fn shell_button_toggles_migrate_on_and_roundtrip_independently() {
+    let mut value = toml::Value::try_from(VelorConfig::default()).unwrap();
+    for key in [
+        "snap_overlay_enabled",
+        "desktop_pill_enabled",
+        "notifications_button_enabled",
+    ] {
+        value.as_table_mut().unwrap().remove(key);
+    }
+    let mut cfg: VelorConfig = value.try_into().unwrap();
+    assert!(
+        cfg.snap_overlay_enabled && cfg.desktop_pill_enabled && cfg.notifications_button_enabled
+    );
+    cfg.snap_overlay_enabled = false;
+    cfg.desktop_pill_enabled = false;
+    cfg.notifications_button_enabled = false;
+    assert_eq!(
+        toml::from_str::<VelorConfig>(&toml::to_string(&cfg).unwrap()).unwrap(),
+        cfg
+    );
+}
 
 #[test]
 fn upgrade_keeps_old_dock_settings_and_roundtrips_new_styles() {

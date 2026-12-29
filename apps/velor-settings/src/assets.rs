@@ -26,6 +26,7 @@ pub fn serve_asset(path: &str) -> (Vec<u8>, &'static str) {
         "sound.css" => ui!("sound.css", CSS),
         "style.css" => ui!("style.css", CSS),
         "app.js" => ui!("app.js", JS),
+        "auto-profiles.js" => ui!("auto-profiles.js", JS),
         "appearance.js" => ui!("appearance.js", JS),
         "controls.js" => ui!("controls.js", JS),
         "effects.js" => ui!("effects.js", JS),

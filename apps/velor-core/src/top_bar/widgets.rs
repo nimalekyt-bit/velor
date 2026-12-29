@@ -26,13 +26,23 @@ impl Widgets {
         };
         let left = zones
             .iter()
-            .filter(|z| matches!(z.0, TopZone::Windows | TopZone::Desktops))
+            .filter(|z| {
+                matches!(
+                    z.0,
+                    TopZone::System
+                        | TopZone::File
+                        | TopZone::View
+                        | TopZone::Windows
+                        | TopZone::Desktops
+                )
+            })
             .map(|z| z.2)
             .fold(0., f32::max)
             + 8.;
         let right = zones
             .iter()
-            .find(|z| z.0 == TopZone::Notifications)
+            .filter(|z| matches!(z.0, TopZone::Notifications | TopZone::Tray))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
             .map_or(left, |z| z.1)
             - 8.;
         let width = widget.width_dip().min(right - left - 150.);

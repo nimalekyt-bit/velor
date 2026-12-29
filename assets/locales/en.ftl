@@ -360,10 +360,37 @@ widget-note-placeholder = What matters today?
 notifications-dnd-title = Do not disturb
 notifications-focus-title = Focus
 notifications-no-identity-short = Velor has no package identity. History is available in Windows notification center.
+
 island-running = Running
+
 island-paused = Paused
+
 island-pause = Pause
+
 island-resume = Resume
+
 island-reset = Reset
+
 island-close = Close
+
 island-output = Audio output
+
+settings-snap-overlay = Glass Snap preview
+settings-desktop-pill = Desktop pill in top bar
+settings-notifications-button = Windows notification button
+settings-warp-warning = WARP · software rendering. Performance and power use may differ.
+auto-heading = Automatic themes
+auto-day-night = Day and night themes
+auto-day = Day theme
+auto-night = Night theme
+auto-day-hour = Day starts at
+auto-night-hour = Night starts at
+auto-rules = Application rules
+auto-add = Add rule
+auto-remove = Remove
+auto-process = Process, e.g. Code.exe
+auto-note = Profiles change the current session. Your manually selected theme stays saved.
+
+topbar-desktops-tip = Desktops · click for Task View, scroll to switch
+topbar-search-tip = Spotlight search
+topbar-cc-tip = Control Center

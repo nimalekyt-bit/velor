@@ -39,7 +39,7 @@ export function updatePanelStatus(el) {
 export function telemetryHtml() {
   const s = state.stats;
   if (!s) return `<div class="row"><span class="row-label" style="color:var(--text-3)">${t("settings-offline-badge")}</span></div>`;
-  return `<div class="metrics-grid">
+  return `${s.software_renderer ? `<div class="row" role="status"><span class="row-hint">${t("settings-warp-warning")}</span></div>` : ""}<div class="metrics-grid">
     <div class="metric-tile"><span class="metric-k">FPS</span><span class="metric-v">${Math.round(s.fps_estimate)}</span></div>
     <div class="metric-tile"><span class="metric-k">GPU</span><span class="metric-v">${s.gpu_frame_ms?.toFixed(2) ?? "—"} ms</span></div>
     <div class="metric-tile"><span class="metric-k">RAM</span><span class="metric-v">${Math.round(s.working_set_mb)} MB</span></div>
@@ -81,6 +81,11 @@ export function systemPages({ scheduleSave, renderPage, send, buildSoundscape })
     frag.appendChild(c1);
     frag.append(buildStacks(scheduleSave, () => renderPage(true)));
     frag.append(buildWidgets(scheduleSave));
+    const shell=card();
+    for(const [key,label] of [["snap_overlay_enabled","settings-snap-overlay"],["desktop_pill_enabled","settings-desktop-pill"],["notifications_button_enabled","settings-notifications-button"]]) {
+      shell.append(makeToggleRow("layers",t(label),"",cfg[key]!==false,value=>{cfg[key]=value;scheduleSave();}));
+    }
+    frag.append(shell);
 
     const wheel = card();
     const volume = [t("settings-wheel-volume"), "volume"];

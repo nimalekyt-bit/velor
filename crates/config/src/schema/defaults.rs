@@ -7,6 +7,9 @@ impl Default for VelorConfig {
     )]
     fn default() -> Self {
         Self {
+            snap_overlay_enabled: true,
+            desktop_pill_enabled: true,
+            notifications_button_enabled: true,
             widgets: WidgetSettings::default(),
             stacks: StackSettings::default(),
             schema_version: CURRENT_SCHEMA_VERSION,

@@ -32,6 +32,7 @@ mod polish_frames;
 mod popup;
 mod privacy;
 mod signals;
+mod tooltips;
 mod wheel;
 mod widgets;
 
@@ -71,8 +72,11 @@ pub enum TopBarAction {
 
 pub struct TopBarController {
     popup: Option<crate::island_popup::IslandPopup>,
+    tips: Option<win_platform::tooltips::Tooltips>,
+    tip_labels: [String; 5],
     widgets: widgets::Widgets,
     desktops: win_platform::virtual_desktop::Status,
+    shell_buttons: [bool; 2],
     island: Island,
     feed: signals::Feed,
     privacy: win_platform::privacy::Usage,
@@ -156,9 +160,22 @@ impl TopBarController {
             host.show();
         }
         let mut bar = Self {
+            tips: win_platform::tooltips::Tooltips::create(host.hwnd()),
+            tip_labels: [
+                "notifications-title",
+                "topbar-desktops-tip",
+                "widget-note",
+                "topbar-search-tip",
+                "topbar-cc-tip",
+            ]
+            .map(|key| i18n.text(key)),
             popup: None,
             widgets: widgets::Widgets::default(),
             desktops: win_platform::virtual_desktop::snapshot(),
+            shell_buttons: [
+                guard.config.desktop_pill_enabled,
+                guard.config.notifications_button_enabled,
+            ],
             island: Island::default(),
             privacy: guard.privacy,
             feed: signals::Feed::new(mon.is_primary && !smoke_test),
@@ -237,8 +254,9 @@ impl TopBarController {
             self.battery_pct.is_some(),
             self.tray_count,
         );
-        desktops::place(&mut self.zones);
+        desktops::place(&mut self.zones, self.shell_buttons);
         self.widgets.place(&mut self.zones);
+        self.sync_tooltips();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -262,6 +280,9 @@ impl TopBarController {
                     self.wheel = Default::default();
                     self.island.set_expanded(false);
                     self.popup = None;
+                    if let Some(tips) = &self.tips {
+                        tips.hide();
+                    }
                     self.hovered = None;
                     self.hover_pill.set_target(None);
                 }
@@ -275,6 +296,15 @@ impl TopBarController {
         }
 
         self.sync_style(i18n, guard, rctx);
+        let buttons = [
+            guard.config.desktop_pill_enabled,
+            guard.config.notifications_button_enabled,
+        ];
+        if self.shell_buttons != buttons {
+            self.shell_buttons = buttons;
+            self.compute_zones();
+            self.needs_redraw = true;
+        }
         if self.widgets.sync(&guard.config.widgets.note) {
             self.compute_zones();
             self.needs_redraw = true;
@@ -331,6 +361,14 @@ impl TopBarController {
                 .clone()
                 .unwrap_or_else(|| guard.config.active_theme.clone());
             self.last_locale = i18n.active_locale().to_owned();
+            self.tip_labels = [
+                "notifications-title",
+                "topbar-desktops-tip",
+                "widget-note",
+                "topbar-search-tip",
+                "topbar-cc-tip",
+            ]
+            .map(|key| i18n.text(key));
             self.desktop_label = i18n.text("top-desktop");
             self.file_label = i18n.text("topbar-file");
             self.view_label = i18n.text("topbar-view");

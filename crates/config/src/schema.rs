@@ -244,6 +244,12 @@ impl Default for GameGuardConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VelorConfig {
+    #[serde(default = "default_true")]
+    pub snap_overlay_enabled: bool,
+    #[serde(default = "default_true")]
+    pub desktop_pill_enabled: bool,
+    #[serde(default = "default_true")]
+    pub notifications_button_enabled: bool,
     #[serde(default)]
     pub widgets: WidgetSettings,
     #[serde(default)]

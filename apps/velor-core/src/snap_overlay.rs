@@ -55,7 +55,7 @@ impl SnapOverlay {
         }) {
             self.clear();
         }
-        if smoke || g.hidden_by_user || g.session_locked || g.safe_mode {
+        if smoke || blocked(g) {
             self.clear();
             return;
         }
@@ -274,4 +274,8 @@ mod tests {
             );
         }
     }
+}
+
+fn blocked(g: &VelorAppState) -> bool {
+    !g.config.snap_overlay_enabled || g.hidden_by_user || g.session_locked || g.safe_mode
 }
