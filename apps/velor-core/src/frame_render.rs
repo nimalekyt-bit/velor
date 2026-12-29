@@ -19,11 +19,13 @@ use crate::glow_style::{
 use crate::state::VelorAppState;
 
 mod backdrop;
+pub(crate) mod resonance;
 pub use backdrop::capture_static_roi;
 pub use backdrop::check_dock_cover;
 
 pub struct RenderContext {
     pub sound: [f32; 4],
+    pub sound_glass: [f32; 4],
     pub wallpapers: render_engine::capture_dxgi::WallpaperFrames,
     pub gpu: GpuDevice,
     pub dcomp: DCompSurface,
@@ -119,7 +121,10 @@ pub fn render_single_frame(
         theme: theme.clone(),
         uniforms,
     };
-    rctx.render_engine.render_frame(&RenderFrameRequest {
+    let music = guard.config.audio_reactive_dock
+        && guard.audio_peak > 0.015
+        && guard.config.sound_surface != "off";
+    let mut request = RenderFrameRequest {
         device: &rctx.gpu.device,
         context: &rctx.gpu.context,
         rtv: rctx.dcomp.rtv(),
@@ -128,9 +133,15 @@ pub fn render_single_frame(
         bg_srv,
         bg_generation: rctx.capture.as_ref().map_or(0, |c| c.generation),
         frame: &frame_params,
-        icons: &srv_items,
+        icons: if music { &[] } else { &srv_items },
         indicators: &indicators,
-    });
+    };
+    rctx.render_engine.render_frame(&request);
+    if music {
+        crate::dock_fx::draw_audio_layer(cur_frame, theme, scale, dim_alpha, slide, guard, rctx);
+        request.icons = &srv_items;
+        rctx.render_engine.composite_icons(&request);
+    }
     guard.hovered_anchor_screen = hovered_tip.as_ref().map(|(_, pos)| {
         (
             mon.bounds.left + (cur_frame.surface_bounds.x * scale) as i32 + pos[0] as i32,
@@ -327,12 +338,12 @@ fn push_item_draw_and_ind(
     } else {
         1.0 + elevation
     };
-    let pos = crate::sound::icon_position(guard, idx, [px, py], scale);
+    let (pos, size) = app_icons::placement(guard, idx, [px, py], sz_dip, base, scale, elevation);
     draw_icons.push(PreparedIconDraw {
         key: app.exe_path.clone(),
         pos,
-        size: [sz_dip * scale, sz_dip * scale],
-        highlight: hl.max(crate::dock_fx::light(guard, idx)),
+        size: [size, size],
+        highlight: hl,
         opacity: 1.0,
         glow_color: glow.color1,
         glow_color2: glow.color2,
@@ -375,7 +386,9 @@ fn collect_draw_items(
         let Some(app) = guard.apps.get(idx) else {
             continue;
         };
-        ensure_icon_uploaded(app, guard.config.uniform_macos_icons, rctx);
+        let peak =
+            cur_frame.effective_icon_size * scale * guard.config.magnification_scale.max(1.24);
+        ensure_icon_uploaded(app, guard.config.uniform_macos_icons, peak, rctx);
         let glow = resolve_icon_glow(
             &guard.config,
             theme,
@@ -493,5 +506,6 @@ fn build_uniforms(
         },
         dim_factor: dim_alpha,
         time_sec,
+        resonance: resonance::parameters(guard, false),
     }
 }

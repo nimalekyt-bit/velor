@@ -45,6 +45,7 @@ pub struct MaterialUniforms {
     pub background_luma: f32,
     pub dim_factor: f32,
     pub time_sec: f32,
+    pub resonance: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -517,5 +518,11 @@ fn inline_embedded_commons(src: &str) -> String {
     let sdf = include_str!("../../../../assets/shaders/common/sdf.hlsl");
     let color = include_str!("../../../../assets/shaders/common/color_space.hlsl");
     src.replace("#include \"common/sdf.hlsl\"", sdf)
+        .replace(
+            "#include \"common/resonance.hlsl\"",
+            include_str!("../../../../assets/shaders/common/resonance.hlsl"),
+        )
         .replace("#include \"common/color_space.hlsl\"", color)
 }
+
+mod composite;

@@ -118,6 +118,7 @@ fn render_and_sample_center(
         background_luma: -1.0,
         dim_factor: 1.0,
         time_sec: 0.1,
+        resonance: Default::default(),
     };
     let frame_params = MaterialFrameParams { theme, uniforms };
     engine.render_frame(&RenderFrameRequest {

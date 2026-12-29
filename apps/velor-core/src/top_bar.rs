@@ -16,7 +16,7 @@ use win_platform::window_tracker::active_foreground_app_name;
 use crate::frame_render::{RenderContext, capture_static_roi};
 use crate::glass_panel::{
     GlassPanelParams, HoverPillSpring, push_perf_hud_pill, push_top_bar_header, push_top_bar_zone,
-    render_glass_panel,
+    render_header,
 };
 use crate::state::VelorAppState;
 
@@ -241,13 +241,19 @@ impl TopBarController {
             self.last_poll = Instant::now();
             self.poll_widgets(i18n);
         }
-        if rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard) {
+        if !guard.config.top_bar_transparent
+            && rctx.refresh_backdrop(&self.host, &mut self.capture, self.bounds, guard)
+        {
             self.needs_redraw = true;
         }
-        if guard.config.audio_header && guard.audio_peak > 0.015 {
+        if guard.config.audio_header
+            && guard.audio_peak > 0.015
+            && guard.config.spectrum_strength > 0.
+            && guard.config.sound_surface != "off"
+        {
             if self
                 .audio_frame
-                .is_none_or(|t| t.elapsed().as_millis() >= 32)
+                .is_none_or(|t| t.elapsed().as_millis() >= 15)
             {
                 self.audio_frame = Some(Instant::now());
                 self.needs_redraw = true;
@@ -394,10 +400,14 @@ impl TopBarController {
             theme.tint_color[2],
             alpha,
         ];
-        render_glass_panel(
+        render_header(
             GlassPanelParams {
                 dcomp: &self.dcomp,
-                capture: self.capture.as_ref(),
+                capture: if transparent {
+                    None
+                } else {
+                    self.capture.as_ref()
+                },
                 theme,
                 material_override: None,
                 background_luma: guard.background_luma,
@@ -419,6 +429,7 @@ impl TopBarController {
                 time_sec,
             },
             rctx,
+            guard,
         );
         self.draw_overlay(theme, guard, rctx);
         let _ = self.dcomp.present_immediate();
@@ -487,7 +498,14 @@ impl TopBarController {
                 &mut cmds,
             );
         }
-        crate::dock_fx::spectrum::header(guard, theme, s, [sw as f32, sh as f32], &mut cmds);
+        crate::dock_fx::spectrum::header(
+            guard,
+            theme,
+            s,
+            [sw as f32, sh as f32],
+            &self.zones,
+            &mut cmds,
+        );
         overlay.draw_on_surface(&surface, &cmds);
     }
 }

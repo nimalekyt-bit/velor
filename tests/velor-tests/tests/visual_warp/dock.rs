@@ -139,5 +139,74 @@ fn panel(theme: &ThemeConfig, hover: f32, t: f32) -> MaterialUniforms {
         background_luma: -1.0,
         dim_factor: 1.0,
         time_sec: t * 1.6,
+        resonance: Default::default(),
+    }
+}
+
+#[test]
+fn music_changes_glass_without_displacing_the_dock_contents() {
+    let gpu = GpuDevice::create_warp(false).expect("WARP device");
+    let mut engine = PanelRenderEngine::new(&gpu.device, None).unwrap();
+    let (texture, rtv, staging) = create_warp_targets(&gpu, W, H);
+    let theme = ThemeConfig::builtin("liquid_glass_dark").unwrap();
+    let mut render = |resonance: [[f32; 4]; 4]| {
+        let mut uniforms = panel(&theme, 0., 0.);
+        uniforms.resonance = resonance;
+        engine.render_frame(&RenderFrameRequest {
+            device: &gpu.device,
+            context: &gpu.context,
+            rtv: &rtv,
+            width: W,
+            height: H,
+            bg_srv: None,
+            bg_generation: 0,
+            frame: &MaterialFrameParams {
+                theme: theme.clone(),
+                uniforms,
+            },
+            icons: &[],
+            indicators: &[],
+        });
+        super::read_pixels(&gpu, &texture, &staging, W, H)
+    };
+    let silent = render([[0.; 4]; 4]);
+    let alpha = |data: &[u8], x: usize, y: usize| data[(y * W as usize + x) * 4 + 3];
+    for mode in 1..=7 {
+        let mut music = [
+            [0.8, 0.6, 0.45, 0.7],
+            [0.75, 0., mode as f32, 1.],
+            [0.2, 0.8, 1., 0.7],
+            [0.1, 0.6, 0.4, 0.],
+        ];
+        let lit = render(music);
+        assert!(lit != silent, "preset {mode} must light the glass");
+        assert!(
+            lit.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(silent.as_chunks::<4>().0.iter())
+                .all(|(a, b)| a[3] == b[3]),
+            "zero deformation changed coverage"
+        );
+        music[1][1] = 1.5;
+        let bent = render(music);
+        assert!(
+            bent.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(lit.as_chunks::<4>().0.iter())
+                .filter(|(a, b)| a[3] != b[3])
+                .count()
+                > 500
+        );
+        for x in 200..800 {
+            assert_eq!(alpha(&bent, x, 141), alpha(&silent, x, 141));
+            assert_eq!(alpha(&bent, x, 0), 0);
+        }
+        music[1][0] += 0.45;
+        assert!(render(music) != bent);
+        music[0] = [0.; 4];
+        music[3] = [0.; 4];
+        assert!(render(music) == silent, "silence changed the material");
     }
 }

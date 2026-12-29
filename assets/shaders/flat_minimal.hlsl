@@ -18,7 +18,13 @@ cbuffer MaterialParams : register(b0)
     float BackgroundLuma;
     float DimFactor;
     float TimeSec;
+    float4 MusicEnergy;
+    float4 MusicMotion;
+    float4 MusicPalette;
+    float4 MusicFront;
 };
+
+#include "common/resonance.hlsl"
 
 struct PSIn
 {
@@ -30,6 +36,8 @@ float4 main(PSIn i) : SV_TARGET
 {
     float2 px = i.uv * SurfaceSize;
     float2 local = px - PanelCenter;
+    ResonantLight light = resonate(local);
+    local += light.warp;
     float d = sdSquircleBox(local, PanelHalfSize, CornerRadius, SquirclePower);
     float dShadow = sdSquircleBox(local - float2(0.0, 6.0), PanelHalfSize, CornerRadius, SquirclePower);
 
@@ -50,6 +58,7 @@ float4 main(PSIn i) : SV_TARGET
     float rimMask = smoothstep(-1.6, -0.25, d) * (1.0 - smoothstep(-0.25, 0.75, d));
     float rimIntensity = RimColor.a * (0.38 + 0.65 * topLight + 0.45 * cursorGlow);
     float3 col = lerp(baseCol, RimColor.rgb, saturate(rimMask * rimIntensity));
+    col += resonanceTint(light, d);
     col = saturate(applyDither(col * DimFactor, px));
 
     float bodyAlpha = TintColor.a;

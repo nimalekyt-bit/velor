@@ -20,6 +20,7 @@ pub fn init_render_context(
     let hdr_info = render_engine::hdr_tonemap::query_primary_hdr_info(&gpu.device);
     Ok(RenderContext {
         sound: [0.; 4],
+        sound_glass: [0.; 4],
         wallpapers: Default::default(),
         gpu,
         dcomp,

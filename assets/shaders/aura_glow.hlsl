@@ -21,7 +21,13 @@ cbuffer MaterialParams : register(b0)
     float BackgroundLuma;
     float DimFactor;
     float TimeSec;
+    float4 MusicEnergy;
+    float4 MusicMotion;
+    float4 MusicPalette;
+    float4 MusicFront;
 };
+
+#include "common/resonance.hlsl"
 
 struct PSIn
 {
@@ -33,6 +39,8 @@ float4 main(PSIn i) : SV_TARGET
 {
     float2 px = i.uv * SurfaceSize;
     float2 local = px - PanelCenter;
+    ResonantLight light = resonate(local);
+    local += light.warp;
     float d = sdSquircleBox(local, PanelHalfSize, CornerRadius, SquirclePower);
     float dShadow = sdSquircleBox(local - float2(0.0, 7.0), PanelHalfSize, CornerRadius, SquirclePower);
 
@@ -41,7 +49,7 @@ float4 main(PSIn i) : SV_TARGET
     float shadow = shadowFalloff * 0.40 * step(0.0, d) * DimFactor;
     float hasLiveBg = step(0.0, BackgroundLuma);
 
-    float3 rawBg = BlurredBg.Sample(LinearClamp, i.uv).rgb;
+    float3 rawBg = BlurredBg.Sample(LinearClamp, saturate(i.uv + light.warp / max(SurfaceSize,1.0))).rgb;
     float l = luminanceRec709(rawBg);
     float3 bg = saturate(lerp(float3(l, l, l), rawBg, 1.42));
 
@@ -59,6 +67,7 @@ float4 main(PSIn i) : SV_TARGET
     float rimMask = smoothstep(-1.75, -0.25, d) * (1.0 - smoothstep(-0.25, 0.80, d));
     float3 rimCol = lerp(RimColor.rgb, AccentColor.rgb, saturate(wave * 1.1));
     body = lerp(body, rimCol, saturate(rimMask * RimColor.a * (0.48 + 0.55 * topLight + 0.42 * cursorGlow)));
+    body += resonanceTint(light, d);
     body = saturate(applyDither(body * DimFactor, px));
 
     float outerDark = smoothstep(-0.2, 0.9, d) * (1.0 - smoothstep(0.9, 2.0, d)) * 0.22 * DimFactor;

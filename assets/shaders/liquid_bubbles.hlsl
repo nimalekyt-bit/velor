@@ -17,6 +17,7 @@ cbuffer BubbleParams : register(b0)
     float2 CursorPx;
     float4 Rects[16];      // (cx, cy, half_w, half_h) in px
     float4 Sound;
+    float4 SoundGlass;
     float4 RadiiFlags[16]; // (corner_radius_px, is_white_active, hover_amount, 0)
 };
 
@@ -127,10 +128,14 @@ float4 main(PSIn i) : SV_TARGET
     float bass = saturate(0.5 + 0.5 * uv.y);
     float mid = saturate(0.5 + 0.5 * uv.x);
     float ray = uv.x - 0.55 * uv.y - (Sound.x - Sound.y) * 0.87;
+    ray -= SoundGlass.w * 0.78;
     float flare = exp2(-ray * ray * 13.0);
     float3 wash = float3(0.25,0.52,1.0) * (Sound.x * bass)
                 + float3(0.16,0.94,0.81) * (Sound.y * mid)
                 + float3(0.85,0.44,1.0) * (Sound.z * (1.0 - bass));
+    float3 reflection=lerp(SoundGlass.rgb,SoundGlass.brg,mid*0.37);
+    wash=lerp(wash,reflection*(Sound.x*bass+Sound.y*mid+Sound.z*(1.0-bass)),0.74);
+    body += reflection*(0.16*flare*lens*max(Sound.x,Sound.y));
     body += wash * (0.19 * lens + 0.26 * rimLine)
           + float3(0.56,0.81,1.0) * (0.49 * Sound.w * flare * lens);
     body = saturate(applyDither(body, px));

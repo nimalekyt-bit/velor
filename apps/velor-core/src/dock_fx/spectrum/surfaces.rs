@@ -25,6 +25,10 @@ impl Profile {
         } else {
             e.span += e.half_depth;
         }
+        if super::resonance::supported(mode) {
+            super::resonance::Scene::new(&e, self, g).paint(mode, out, |x| g.sound.wave(x));
+            return;
+        }
         let light = Light {
             e: &e,
             p: self,

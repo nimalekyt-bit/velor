@@ -148,7 +148,7 @@ pub fn step_secondary_surfaces(
         surfaces.top_bar = None;
     }
 
-    crate::dock_fx::update_audio(dt, &surfaces.audio_meter, guard, rctx);
+    sync_music(guard,theme,rctx,surfaces,dt,smoke_test);
     surfaces.live_bg.tick(
         smoke_test,
         dt,
@@ -479,4 +479,28 @@ pub fn update_bounds_and_capture(
         }
         rctx.capture = capture;
     }
+}
+fn sync_music(
+    guard: &mut VelorAppState,
+    theme: &ThemeConfig,
+    rctx: &mut RenderContext,
+    surfaces: &UiSurfaces,
+    dt: f32,
+    smoke_test: bool,
+) {
+    guard.sound.sync(
+        dt,
+        &guard.config,
+        &guard.apps,
+        theme.accent_color,
+        smoke_test || guard.session_locked,
+    );
+    crate::dock_fx::update_audio(dt, &surfaces.audio_meter, guard, rctx);
+    guard.sound.step_lifts(
+        &guard.config,
+        guard.apps.len(),
+        dt,
+        guard.cursor_local_dip.is_some() || guard.dragging_index.is_some(),
+    );
+    rctx.sound_glass = guard.sound.glass(&guard.config);
 }

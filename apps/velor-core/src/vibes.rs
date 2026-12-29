@@ -16,7 +16,6 @@ pub struct VibePreset {
     pub glow_effect: GlowEffect,
     pub glow_color_mode: GlowColorMode,
     pub glow_intensity: f32,
-    pub audio_dock: bool,
     pub ripple: bool,
     pub top_rgb: [f32; 3],
     pub bot_rgb: [f32; 3],
@@ -33,7 +32,6 @@ pub const VIBE_PRESETS: &[VibePreset] = &[
         glow_effect: GlowEffect::LiquidFlow,
         glow_color_mode: GlowColorMode::Theme,
         glow_intensity: 0.9,
-        audio_dock: true,
         ripple: true,
         top_rgb: [0.12, 0.42, 0.88],
         bot_rgb: [0.06, 0.14, 0.34],
@@ -48,7 +46,6 @@ pub const VIBE_PRESETS: &[VibePreset] = &[
         glow_effect: GlowEffect::NeonRing,
         glow_color_mode: GlowColorMode::Theme,
         glow_intensity: 1.15,
-        audio_dock: true,
         ripple: true,
         top_rgb: [0.84, 0.18, 0.72],
         bot_rgb: [0.08, 0.62, 0.88],
@@ -63,7 +60,6 @@ pub const VIBE_PRESETS: &[VibePreset] = &[
         glow_effect: GlowEffect::SoftBloom,
         glow_color_mode: GlowColorMode::IconAdaptive,
         glow_intensity: 0.8,
-        audio_dock: true,
         ripple: true,
         top_rgb: [0.88, 0.48, 0.24],
         bot_rgb: [0.18, 0.14, 0.26],
@@ -78,7 +74,6 @@ pub const VIBE_PRESETS: &[VibePreset] = &[
         glow_effect: GlowEffect::PulseWave,
         glow_color_mode: GlowColorMode::Theme,
         glow_intensity: 0.55,
-        audio_dock: false,
         ripple: true,
         top_rgb: [0.12, 0.14, 0.20],
         bot_rgb: [0.04, 0.05, 0.09],
@@ -96,7 +91,6 @@ pub fn apply_vibe(id: &str, guard: &mut VelorAppState, theme: &mut ThemeConfig) 
     guard.config.glow_effect = v.glow_effect;
     guard.config.glow_color_mode = v.glow_color_mode;
     guard.config.glow_intensity = v.glow_intensity;
-    guard.config.audio_reactive_dock = v.audio_dock;
     guard.config.click_ripple_enabled = v.ripple;
     guard.icon_cache_dirty = true;
     *theme = load_active_theme(&guard.config, guard.safe_mode);

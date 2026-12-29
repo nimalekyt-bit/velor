@@ -22,6 +22,7 @@ pub struct LiquidBubblesUniforms {
     pub cursor_px: [f32; 2],
     pub rects: [[f32; 4]; MAX_GLASS_BUBBLES],
     pub sound: [f32; 4],
+    pub sound_glass: [f32; 4],
     pub radii_flags: [[f32; 4]; MAX_GLASS_BUBBLES],
 }
 

@@ -9,6 +9,7 @@ pub struct IconGpuCache {
     max_entries: usize,
     access_tick: u64,
     entries: HashMap<String, (ID3D11ShaderResourceView, u64)>,
+    sizes: HashMap<String, u32>,
     colors: HashMap<String, [f32; 3]>,
 }
 
@@ -19,6 +20,7 @@ impl IconGpuCache {
             max_entries: max_entries.max(32),
             access_tick: 0,
             entries: HashMap::new(),
+            sizes: HashMap::new(),
             colors: HashMap::new(),
         }
     }
@@ -42,6 +44,7 @@ impl IconGpuCache {
         if let Some(c) = extract_vibrant_color(rgba) {
             self.colors.insert(key.to_owned(), c);
         }
+        self.sizes.insert(key.to_owned(), width.min(height));
         self.entries.insert(key.to_owned(), (srv, tick));
         self.entries.get(key).map(|(s, _)| s)
     }
@@ -65,10 +68,23 @@ impl IconGpuCache {
         } else {
             self.colors.remove(key);
         }
+        self.sizes.insert(key.to_owned(), width.min(height));
         self.entries.insert(key.to_owned(), (srv, tick));
         self.entries.get(key).map(|(s, _)| s)
     }
 
+    /// Smaller search thumbnails can share full-size dock images, never the reverse.
+    pub fn touch_at_least(&mut self, key: &str, side: u32) -> bool {
+        if self.sizes.get(key).copied().unwrap_or(0) < side {
+            return false;
+        }
+        let Some((_, used)) = self.entries.get_mut(key) else {
+            return false;
+        };
+        self.access_tick = self.access_tick.wrapping_add(1);
+        *used = self.access_tick;
+        true
+    }
     fn evict_if_full(&mut self) {
         if self.entries.len() < self.max_entries {
             return;
@@ -80,6 +96,7 @@ impl IconGpuCache {
             .map(|(k, _)| k.clone())
         {
             self.entries.remove(&lru_key);
+            self.sizes.remove(&lru_key);
             self.colors.remove(&lru_key);
         }
     }
@@ -106,6 +123,7 @@ impl IconGpuCache {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.sizes.clear();
         self.colors.clear();
     }
 }
@@ -233,6 +251,22 @@ fn upload_rgba_srv(
 mod tests {
     use super::build_mip_chain;
 
+    #[test]
+    fn dock_promotes_search_thumbnail_and_reuses_large_texture() {
+        let gpu = crate::GpuDevice::create_warp(false).unwrap();
+        let mut cache = super::IconGpuCache::new(32);
+        cache
+            .get_or_upload(&gpu.device, "app", 64, 64, &vec![255; 64 * 64 * 4])
+            .unwrap();
+        assert!(!cache.touch_at_least("app", 128));
+        cache
+            .insert_or_replace(&gpu.device, "app", 256, 256, &vec![255; 256 * 256 * 4])
+            .unwrap();
+        assert!(cache.touch_at_least("app", 256));
+        assert!(cache.touch_at_least("app", 64));
+        cache.clear();
+        assert!(!cache.touch_at_least("app", 64));
+    }
     #[test]
     fn builds_full_mipmap_pyramid_down_to_1x1() {
         let rgba = vec![200_u8; 16 * 16 * 4];

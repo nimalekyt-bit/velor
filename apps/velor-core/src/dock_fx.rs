@@ -94,13 +94,57 @@ pub fn draw_dock_fx_overlays(
     crate::dock_indicators::push_styled_indicators(
         cur_frame, theme, scale, dim_alpha, time_sec, slide, guard, &mut cmds,
     );
-    if guard.config.audio_reactive_dock && guard.audio_peak > 0.015 {
-        spectrum::draw(cur_frame, theme, scale, dim_alpha, slide, guard, &mut cmds);
-    }
     cmds.push(OverlayDrawCmd::PopClip);
     // Draw click effects unclipped above the capsule so magnified/lifted icons never get sliced flat.
     for rip in &guard.click_ripples {
         push_click_fx(rip, sb.x, sb.y, scale, dim_alpha, slide, &mut cmds);
+    }
+    overlay.draw_on_surface(&surface, &cmds);
+}
+
+pub fn draw_audio_layer(
+    cur_frame: &LayoutFrame,
+    theme: &ThemeConfig,
+    scale: f32,
+    dim_alpha: f32,
+    slide: [f32; 2],
+    guard: &VelorAppState,
+    rctx: &RenderContext,
+) {
+    let Some(ref overlay) = rctx.overlay else {
+        return;
+    };
+    let Ok(surface) = rctx.dcomp.backbuffer_surface() else {
+        return;
+    };
+    let sb = cur_frame.surface_bounds;
+    let island = main_dock_island(cur_frame, guard.config.layout);
+    let horiz = matches!(
+        guard.config.position,
+        DockPosition::Bottom | DockPosition::Top
+    );
+    let span =
+        guard
+            .island_width_spring
+            .value
+            .max(if horiz { island.width } else { island.height });
+    let (cw, ch) = if horiz {
+        (span, island.height)
+    } else {
+        (island.width, span)
+    };
+    let icx = island.x + island.width * 0.5;
+    let icy = island.y + island.height * 0.5;
+    let mut cmds = Vec::with_capacity(72);
+    cmds.push(OverlayDrawCmd::PushClipRounded {
+        x: (icx - cw * 0.5 - sb.x) * scale + slide[0],
+        y: (icy - ch * 0.5 - sb.y) * scale + slide[1],
+        w: cw * scale,
+        h: ch * scale,
+        radius: theme.corner_radius * scale,
+    });
+    if !spectrum::draw(cur_frame, theme, scale, dim_alpha, slide, guard, &mut cmds) {
+        cmds.push(OverlayDrawCmd::PopClip);
     }
     overlay.draw_on_surface(&surface, &cmds);
 }

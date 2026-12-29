@@ -22,7 +22,13 @@ cbuffer MaterialParams : register(b0)
     float BackgroundLuma;
     float DimFactor;
     float TimeSec;
+    float4 MusicEnergy;
+    float4 MusicMotion;
+    float4 MusicPalette;
+    float4 MusicFront;
 };
+
+#include "common/resonance.hlsl"
 
 struct PSIn
 {
@@ -40,6 +46,8 @@ float4 main(PSIn i) : SV_TARGET
 {
     float2 px = i.uv * SurfaceSize;
     float2 local = px - PanelCenter;
+    ResonantLight light = resonate(local);
+    local += light.warp;
     float d = sdSquircleBox(local, PanelHalfSize, CornerRadius, SquirclePower);
     float dShadow = sdSquircleBox(local - float2(0.0, 7.0), PanelHalfSize, CornerRadius, SquirclePower);
 
@@ -55,7 +63,7 @@ float4 main(PSIn i) : SV_TARGET
 
     float hasLiveBg = step(0.0, BackgroundLuma);
     float bendStrength = max(RefractionIor - 1.0, 0.0) * 38.0 * lensCurve;
-    float2 offsetUv = (-n2 * bendStrength) / max(SurfaceSize, 1.0);
+    float2 offsetUv = (light.warp * 1.8 - n2 * (bendStrength + light.pressure * lensCurve)) / max(SurfaceSize, 1.0);
     float2 caUv = (-n2 * (ChromaticAberration * lensCurve * 175.0)) / max(SurfaceSize, 1.0);
 
     float r = SharpBg.Sample(LinearClamp, saturate(i.uv + offsetUv + caUv)).r;
@@ -70,6 +78,35 @@ float4 main(PSIn i) : SV_TARGET
     float3 liveBody = lerp(glassBg, TintColor.rgb, adaptiveTintAlpha);
     float3 fallbackBody = lerp(TintColor.rgb, AccentColor.rgb, 0.16 * lensCurve);
     float3 body = lerp(fallbackBody, liveBody, hasLiveBg);
+
+    // Blended distance field with an analytic normal. The neck between
+    // neighbouring drops bends the same live backdrop as the surrounding glass.
+    [branch] if(abs(MusicMotion.z) > 5.5 && abs(MusicMotion.z) < 6.5){
+        float2 axis=PanelHalfSize.x>PanelHalfSize.y?local:local.yx;
+        float depth=min(PanelHalfSize.x,PanelHalfSize.y);
+        float t=MusicMotion.x*MusicMotion.w;
+        float pitch=max(4.6*depth,40.);
+        float2 q=float2(frac(axis.x/pitch+0.5+0.18*sin(t*0.73))-0.5,axis.y/pitch)*pitch;
+        float seed=floor(axis.x/pitch+0.5+0.18*sin(t*0.73));
+        float a=t+seed*2.17;
+        float2 va=q-depth*float2(0.58*sin(a),0.44*cos(a*1.4));
+        float2 vb=q-depth*float2(-0.78*sin(a+0.42),0.49*sin(a*0.8));
+        float da=length(va)-depth*(0.45+0.13*MusicEnergy.x);
+        float db=length(vb)-depth*(0.26+0.12*MusicEnergy.y);
+        float k=max(1.,depth*0.35);
+        float h=saturate(0.5+0.5*(db-da)/k);
+        float sd=lerp(db,da,h)-k*h*(1.-h);
+        float2 dir=lerp(vb/max(length(vb),0.1),va/max(length(va),0.1),h);
+        float2 n=dir*saturate(1.+sd/max(1.,depth*(0.31+0.22*h)));
+        n=PanelHalfSize.x>PanelHalfSize.y?n:n.yx;
+        float3 reflected=SharpBg.SampleLevel(LinearClamp,saturate(i.uv-n*depth*0.86/SurfaceSize),0).rgb;
+        float3 metal=lerp(body,reflected,0.76*hasLiveBg);
+        float shine=exp2(-42.*dot(n+float2(.28,.52),n+float2(.28,.52)));
+        float horizon=smoothstep(-.2,.08,n.y);
+        metal=metal*(.5+.56*horizon)+MusicPalette.rgb*(.22+.34*dot(n,n))+shine*.88;
+        metal+=float3(.65,.84,1.)*.42*exp2(-abs(sd+1.2)*.9);
+        body=lerp(body,metal,(1.-smoothstep(-1.,1.,sd))*saturate(dot(MusicEnergy.xyz,float3(.55,.45,.35))));
+    }
 
     // Subtle internal thickness shadow near bottom rim for real 3D slab depth.
     float innerDepth = smoothstep(-10.0, -1.0, d) * saturate(n2.y * 0.7 + 0.3) * 0.075;
@@ -92,6 +129,7 @@ float4 main(PSIn i) : SV_TARGET
     body += RimColor.rgb * (fresnel * (0.18 + 0.28 * topLight)
         + borderLine * RimColor.a * (0.20 + 0.88 * topLight + bottomBounce) * 0.68
         + borderLine * topLight * (causticWave * 0.18 + cursorSweep * 0.42) * SpecularStrength);
+    body += resonanceTint(light, d);
     body = saturate(applyDither(body * DimFactor, px));
 
     // Delicate 1px outer dark hairline separates the glass capsule cleanly on light and dark backdrops.

@@ -108,6 +108,30 @@ pub fn render_glass_panel_with_icons(
     gpu: &GpuDevice,
     render_engine: &mut PanelRenderEngine,
 ) {
+    render_panel(p, icons, gpu, render_engine, Default::default());
+}
+
+pub fn render_header(
+    p: GlassPanelParams<'_>,
+    rctx: &mut RenderContext,
+    guard: &crate::state::VelorAppState,
+) {
+    render_panel(
+        p,
+        &[],
+        &rctx.gpu,
+        &mut rctx.render_engine,
+        crate::frame_render::resonance::parameters(guard, true),
+    );
+}
+
+fn render_panel(
+    p: GlassPanelParams<'_>,
+    icons: &[IconDrawItem<'_>],
+    gpu: &GpuDevice,
+    render_engine: &mut PanelRenderEngine,
+    resonance: [[f32; 4]; 4],
+) {
     let (sw, sh) = p.dcomp.size();
     let has_bg = p.capture.is_some_and(|c| c.has_valid_frame);
     let bg_srv = has_bg.then(|| p.capture.map(|c| c.srv())).flatten();
@@ -147,6 +171,7 @@ pub fn render_glass_panel_with_icons(
         background_luma: if has_bg { p.background_luma } else { -1.0 },
         dim_factor: p.alpha,
         time_sec: p.time_sec,
+        resonance,
     };
     let frame_params = MaterialFrameParams {
         theme: panel_theme,

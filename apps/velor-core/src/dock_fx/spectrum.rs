@@ -4,12 +4,15 @@
 #[cfg(test)]
 mod gallery;
 mod header_light;
+mod resonance;
 mod styles;
 mod surfaces;
+mod transparent;
 use super::{DockPosition, LayoutFrame, ThemeConfig, VelorAppState, main_dock_island};
 use config::schema::{AnimationPreset, GlowColorMode, SpectrumStyle};
 use render_engine::OverlayDrawCmd as Cmd;
 
+#[derive(Clone, Copy)]
 struct Edge {
     center: [f32; 2],
     position: DockPosition,
@@ -56,7 +59,7 @@ pub(super) fn draw(
     slide: [f32; 2],
     guard: &VelorAppState,
     cmds: &mut Vec<Cmd>,
-) {
+) -> bool {
     let island = main_dock_island(frame, guard.config.layout);
     let sb = frame.surface_bounds;
     let position = guard.config.position;
@@ -80,6 +83,19 @@ pub(super) fn draw(
     };
     let profile = Profile::new(guard, theme, alpha);
     profile.paint_surface(edge, guard, cmds);
+    if guard.config.sound_spill
+        && resonance::supported(&guard.config.sound_surface)
+        && !profile.reduced
+    {
+        // The caller has opened a rounded clip. Close it exactly once, then
+        // draw a narrow halo in the existing margin of the dock host.
+        cmds.push(Cmd::PopClip);
+        let mut full = edge;
+        full.span = width;
+        resonance::Scene::new(&full, &profile, guard).spill(&guard.config.sound_surface, cmds);
+        return true;
+    }
+    false
 }
 
 struct Profile {
@@ -210,12 +226,17 @@ pub(crate) fn header(
     theme: &ThemeConfig,
     scale: f32,
     size: [f32; 2],
+    zones: &[(crate::top_bar::TopZone, f32, f32)],
     cmds: &mut Vec<Cmd>,
 ) {
     if !guard.config.audio_header || guard.audio_peak <= 0.015 {
         return;
     }
     let [w, h] = size;
+    if guard.config.top_bar_transparent {
+        transparent::draw(guard, theme, scale, [w, h], zones, cmds);
+        return;
+    }
     let width = w / scale;
     let span = (width - 910.).clamp(width * 0.18, width * 0.56).min(1080.);
     let edge = Edge {

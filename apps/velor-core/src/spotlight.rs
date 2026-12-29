@@ -252,11 +252,7 @@ impl SpotlightPopup {
         flags[0] = [
             22.0 * self.scale * scale_k,
             0.0,
-            if self.cursor_local.is_some() {
-                1.0
-            } else {
-                0.0
-            },
+            f32::from(self.cursor_local.is_some()),
             0.0,
         ];
         let cursor_px = self
@@ -285,6 +281,7 @@ impl SpotlightPopup {
                 bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
                     sound: rctx.sound,
+                    sound_glass: rctx.sound_glass,
                     surface_size: [sw as f32, sh as f32],
                     count: 1.0,
                     alpha,

@@ -4,6 +4,7 @@ use win_platform::icons::extract_window_icon_styled;
 pub(super) fn ensure_icon_uploaded(
     app: &core_types::AppItem,
     uniform_squircle: bool,
+    peak_px: f32,
     rctx: &mut RenderContext,
 ) {
     let exe_path = &app.exe_path;
@@ -16,12 +17,14 @@ pub(super) fn ensure_icon_uploaded(
         .file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
         && FRAME.replace(app.primary_hwnd) != app.primary_hwnd;
-    if (changed || rctx.icon_cache.get(exe_path).is_none())
+    // Size for the entire spring excursion, not its instantaneous value.
+    let side = if peak_px > 96. { 256 } else { 128 };
+    if (changed || !rctx.icon_cache.touch_at_least(exe_path, side))
         && let Some(extracted) = extract_window_icon_styled(
             exe_path,
             app.primary_hwnd,
             &app.title,
-            128,
+            side,
             uniform_squircle,
         )
     {
@@ -33,4 +36,25 @@ pub(super) fn ensure_icon_uploaded(
             &extracted.pixels_rgba,
         );
     }
+}
+
+pub(super) fn placement(
+    guard: &crate::state::VelorAppState,
+    idx: usize,
+    [px, py]: [f32; 2],
+    sz_dip: f32,
+    base: f32,
+    scale: f32,
+    elevation: f32,
+) -> ([f32; 2], f32) {
+    let size = sz_dip * scale;
+    let stable =
+        (sz_dip - base).abs() < 0.01 && elevation < 0.001 && guard.hide_spring.value.abs() < 0.001;
+    let (pos, size) = if stable {
+        ([px.round(), py.round()], size.round())
+    } else {
+        ([px, py], size)
+    };
+    let pos = crate::sound::icon_position(guard, idx, pos, scale);
+    (pos, size)
 }

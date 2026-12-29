@@ -421,6 +421,7 @@ impl ControlCenterPopup {
                 bg_generation: self.capture.as_ref().map_or(0, |c| c.generation),
                 uniforms: LiquidBubblesUniforms {
                     sound: rctx.sound,
+                    sound_glass: rctx.sound_glass,
                     surface_size: [sw as f32, sh as f32],
                     count: count as f32,
                     alpha,
