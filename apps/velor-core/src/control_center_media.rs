@@ -60,7 +60,9 @@ pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDraw
             32.0 * s,
             s,
             &ctx.guard.audio_bands,
-            ctx.guard.config.audio_header,
+            ctx.guard.config.audio_header
+                && ctx.guard.config.animation_preset
+                    != config::schema::AnimationPreset::ReduceMotion,
             ctx.fg,
             cmds,
         );
@@ -201,113 +203,6 @@ pub fn push_eq_bars(
             border: [0.0; 4],
         });
     }
-}
-
-pub fn push_mixer_panel(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
-    let s = ctx.s;
-    cmds.extend([
-        OverlayDrawCmd::Text {
-            text: ctx.i18n.text("cc-mixer-title"),
-            x: 28.0 * s,
-            y: 264.0 * s,
-            w: 240.0 * s,
-            h: 22.0 * s,
-            color: ctx.fg,
-            size_px: 13.0 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Circle {
-            cx: 320.0 * s,
-            cy: 275.0 * s,
-            r: 12.0 * s,
-            fill: [1.0, 1.0, 1.0, 0.18 * ctx.alpha],
-        },
-        OverlayDrawCmd::Text {
-            text: "✕".to_owned(),
-            x: 308.0 * s,
-            y: 263.0 * s,
-            w: 24.0 * s,
-            h: 24.0 * s,
-            color: ctx.fg,
-            size_px: 11.5 * s,
-            bold: true,
-            align: OverlayTextAlign::Center,
-        },
-    ]);
-    if ctx.sessions.is_empty() {
-        cmds.push(OverlayDrawCmd::Text {
-            text: ctx.i18n.text("cc-mixer-empty"),
-            x: 28.0 * s,
-            y: 342.0 * s,
-            w: 300.0 * s,
-            h: 24.0 * s,
-            color: ctx.sub,
-            size_px: 12.4 * s,
-            bold: false,
-            align: OverlayTextAlign::Center,
-        });
-        return;
-    }
-    for (idx, sess) in ctx.sessions.iter().take(4).enumerate() {
-        push_mixer_row(idx, sess.name.as_str(), sess.volume, sess.muted, ctx, cmds);
-    }
-}
-
-fn push_mixer_row(
-    idx: usize,
-    name: &str,
-    volume: f32,
-    muted: bool,
-    ctx: &CcDrawCtx<'_>,
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    let s = ctx.s;
-    let ry = 296.0 + idx as f32 * 40.0;
-    let ratio = if muted { 0.0 } else { volume };
-    let fill_w = (298.0 * ratio).max(8.0);
-    cmds.extend([
-        OverlayDrawCmd::Text {
-            text: name.to_owned(),
-            x: 30.0 * s,
-            y: ry * s,
-            w: 220.0 * s,
-            h: 16.0 * s,
-            color: ctx.fg,
-            size_px: 11.8 * s,
-            bold: true,
-            align: OverlayTextAlign::Left,
-        },
-        OverlayDrawCmd::Text {
-            text: format!("{:.0}%", ratio * 100.0),
-            x: 256.0 * s,
-            y: ry * s,
-            w: 72.0 * s,
-            h: 16.0 * s,
-            color: ctx.sub,
-            size_px: 11.2 * s,
-            bold: false,
-            align: OverlayTextAlign::Right,
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: 30.0 * s,
-            y: (ry + 20.0) * s,
-            w: 298.0 * s,
-            h: 7.0 * s,
-            radius: 3.5 * s,
-            fill: [1.0, 1.0, 1.0, 0.20 * ctx.alpha],
-            border: [0.0; 4],
-        },
-        OverlayDrawCmd::RoundedPill {
-            x: 30.0 * s,
-            y: (ry + 20.0) * s,
-            w: fill_w * s,
-            h: 7.0 * s,
-            radius: 3.5 * s,
-            fill: [0.98, 0.99, 1.0, 0.95 * ctx.alpha],
-            border: [0.0; 4],
-        },
-    ]);
 }
 
 pub fn sync_album_art_cache(

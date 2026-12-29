@@ -7,7 +7,7 @@ use tray_widgets::media_smtc::{send_media_next, send_media_play_pause, send_medi
 use crate::ipc_handler::load_active_theme;
 use crate::state::VelorAppState;
 
-pub const CC_BUBBLE_COUNT: usize = 13;
+pub const CC_BUBBLE_COUNT: usize = 14;
 
 pub use crate::popup_host::{new_bloom_spring, step_popup_bloom};
 pub struct CcAnimState {
@@ -31,7 +31,15 @@ impl CcAnimState {
         hover_idx: Option<usize>,
         press_idx: Option<usize>,
         mixer_open: bool,
+        reduced: bool,
     ) -> bool {
+        if reduced {
+            let before = (self.hover_vals(), self.press_vals(), self.mixer.value);
+            self.hover = std::array::from_fn(|i| Spring::new(f32::from(hover_idx == Some(i))));
+            self.press = std::array::from_fn(|i| Spring::new(f32::from(press_idx == Some(i))));
+            self.mixer = Spring::new(f32::from(mixer_open));
+            return before != (self.hover_vals(), self.press_vals(), self.mixer.value);
+        }
         let mut active = false;
         let hov_p = SpringParams {
             stiffness: 360.0,
@@ -168,4 +176,21 @@ pub fn build_spot_icon_draws<'a>(
         }
     }
     (draws, rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reduced_motion_settles_controls_and_does_not_queue_more_frames() {
+        let mut a = CcAnimState::new();
+        assert!(a.step(0.016, Some(7), Some(7), true, true));
+        assert_eq!(a.mixer.value, 1.);
+        assert_eq!(a.hover_vals()[7], 1.);
+        assert_eq!(a.press_vals()[7], 1.);
+        assert!(!a.step(0.016, Some(7), Some(7), true, true));
+        assert!(a.step(0.016, None, None, false, true));
+        assert_eq!(a.mixer.value, 0.);
+        assert!(!a.step(0.016, None, None, false, true));
+    }
 }

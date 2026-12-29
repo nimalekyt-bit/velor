@@ -17,29 +17,28 @@ impl ControlCenterPopup {
         let Ok(surface) = self.dcomp.backbuffer_surface() else {
             return;
         };
-        let fg = if dark || guard.background_luma < 0.62 {
+        let fg = if dark {
             [1.0, 1.0, 1.0, 0.98 * alpha]
         } else {
             [0.09, 0.11, 0.16, 0.96 * alpha]
         };
-        let mut cmds = build_control_center_cmds(&CcDrawCtx {
+        let ctx = CcDrawCtx {
             s: self.scale,
             alpha,
             fg,
             sub: [fg[0], fg[1], fg[2], 0.76 * alpha],
-            net_online: self.net_online,
+            wifi: self.devices.wifi,
+            network_ready: self.devices.network_ready,
             desktop_hidden: self.desktop_hidden,
             brightness: self.brightness,
             has_album_art: !self.art_key.is_empty(),
-            volume: self.volume,
-            muted: self.muted,
-            mixer_open: self.mixer_open,
-            sessions: &self.sessions,
             now_playing: self.now_playing.as_ref(),
             i18n,
             guard,
             theme,
-        });
+        };
+        let mut cmds = build_control_center_cmds(&ctx, self.panel.expanded());
+        self.draw_tiles(&ctx, &rctx.icon_cache, &mut cmds);
         let pad_px = FLOATING_SHADOW_PAD * self.scale;
         offset_overlay_cmds(
             &mut cmds,

@@ -1,9 +1,18 @@
+mod bluetooth;
+mod connectivity;
+pub use connectivity::Connectivity;
+mod proxy;
+mod wifi;
+pub use bluetooth::{Accessory, bluetooth_batteries};
+pub use proxy::{ManualProxy, manual_proxy, set_manual_proxy};
+pub use wifi::wifi_connected;
+
 use windows::Win32::Networking::NetworkListManager::{
     INetworkListManager, NLM_CONNECTIVITY_IPV4_INTERNET, NLM_CONNECTIVITY_IPV6_INTERNET,
     NetworkListManager,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,17 +23,7 @@ pub struct NetworkSnapshot {
 
 #[must_use]
 pub fn read_network_status() -> NetworkSnapshot {
-    // SAFETY: Querying Windows INetworkListManager internet connectivity flags via COM.
-    let connected = unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL)
-            .ok()
-            .and_then(|mgr| mgr.GetConnectivity().ok())
-            .is_some_and(|flags| {
-                let mask = NLM_CONNECTIVITY_IPV4_INTERNET.0 | NLM_CONNECTIVITY_IPV6_INTERNET.0;
-                (flags.0 & mask) != 0
-            })
-    };
+    let connected = query_connected().unwrap_or(false);
     NetworkSnapshot {
         connected,
         adapter_name: if connected {
@@ -32,5 +31,23 @@ pub fn read_network_status() -> NetworkSnapshot {
         } else {
             "Offline".to_owned()
         },
+    }
+}
+
+fn query_connected() -> Option<bool> {
+    // SAFETY: Querying Windows INetworkListManager internet connectivity flags via COM.
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let up = CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL)
+            .ok()
+            .and_then(|mgr| mgr.GetConnectivity().ok())
+            .map(|flags| {
+                let mask = NLM_CONNECTIVITY_IPV4_INTERNET.0 | NLM_CONNECTIVITY_IPV6_INTERNET.0;
+                (flags.0 & mask) != 0
+            });
+        if initialized {
+            CoUninitialize();
+        }
+        up
     }
 }
