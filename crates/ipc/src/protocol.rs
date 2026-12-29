@@ -14,6 +14,8 @@ pub enum IpcCommand {
     ToggleHide,
     ToggleWireframe,
     TogglePerfHud,
+    /// Only scalar display data. Never accept commands, paths or window handles here.
+    Activity(ActivityEvent),
     GetStats,
     ExportDiagnosticBundle(String),
     Shutdown,
@@ -62,4 +64,45 @@ pub enum IpcResponse {
     Pong { version: String },
     Stats(RuntimeStatsSnapshot),
     Error(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ActivityEvent {
+    Recording(bool),
+    Download(Option<u8>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn activity_wire_format_is_display_only() {
+        for (wire, event) in [
+            (
+                r#"{"Activity":{"Recording":true}}"#,
+                ActivityEvent::Recording(true),
+            ),
+            (
+                r#"{"Activity":{"Download":37}}"#,
+                ActivityEvent::Download(Some(37)),
+            ),
+            (
+                r#"{"Activity":{"Download":null}}"#,
+                ActivityEvent::Download(None),
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<IpcCommand>(wire).unwrap(),
+                IpcCommand::Activity(event)
+            );
+        }
+        for wire in [
+            r#"{"Activity":{"Download":-1}}"#,
+            r#"{"Activity":{"Recording":"OBS"}}"#,
+            r#"{"Activity":{"Download":90,"Recording":true}}"#,
+        ] {
+            assert!(serde_json::from_str::<IpcCommand>(wire).is_err());
+        }
+    }
 }

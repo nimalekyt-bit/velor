@@ -1,5 +1,5 @@
 use updater::github_release::{GitHubRelease, UpdateCheckResult, parse_github_release};
-use win_platform::http_client::{https_download_file, https_get_text};
+use win_platform::http_client::{download_with_progress, https_get_text};
 const AGENT: &str = concat!("Velor/", env!("CARGO_PKG_VERSION"));
 const API: &str = "https://api.github.com/repos/nimalekyt-bit/velor/releases/latest";
 pub struct Offer {
@@ -58,7 +58,15 @@ pub fn fetch(info: Offer) -> Result<ResultState, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(info.name);
     let tmp = dest.with_extension(format!("{}.part", std::process::id()));
-    https_download_file(&info.url, AGENT, &tmp)?;
+    // Reporting is display-only. Do not block a transfer on the UI or an absent IPC server.
+    let bus = progress_sink(dir.parent().unwrap_or(&dir).join("ipc.endpoint"));
+    let transfer = download_with_progress(&info.url, AGENT, &tmp, |n| {
+        if let Some(tx) = &bus {
+            let _ = tx.try_send(n);
+        }
+    });
+    drop(bus);
+    transfer?;
     let actual = updater::manifest::compute_sha256_hex(&tmp).map_err(|e| e.to_string())?;
     if !actual.eq_ignore_ascii_case(&info.hash) {
         let _ = std::fs::remove_file(tmp);
@@ -78,9 +86,77 @@ pub fn fetch(info: Offer) -> Result<ResultState, String> {
     Ok(ResultState::Opened)
 }
 
+fn progress_sink(endpoint: std::path::PathBuf) -> Option<std::sync::mpsc::SyncSender<u8>> {
+    use ipc::{IpcCommand, IpcResponse, protocol::ActivityEvent};
+    let addr = std::fs::read_to_string(endpoint)
+        .ok()?
+        .trim()
+        .parse::<std::net::SocketAddr>()
+        .ok()?;
+    if !addr.ip().is_loopback() {
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    std::thread::Builder::new()
+        .name("velor-progress".into())
+        .spawn(move || {
+            let send = |n| {
+                matches!(
+                    ipc::client::send_command(
+                        addr,
+                        &IpcCommand::Activity(ActivityEvent::Download(n))
+                    ),
+                    Ok(IpcResponse::Ok)
+                )
+            };
+            publish_progress(rx, std::time::Duration::from_secs(10), send);
+        })
+        .ok()?;
+    Some(tx)
+}
+
+fn publish_progress(
+    rx: std::sync::mpsc::Receiver<u8>,
+    interval: std::time::Duration,
+    mut send: impl FnMut(Option<u8>) -> bool,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let Ok(mut n) = rx.recv() else {
+        return;
+    };
+    while send(Some(n)) {
+        match rx.recv_timeout(interval) {
+            Ok(next) => n = next,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = send(None);
+                break;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_published_transfer_can_renew_and_clear_its_progress() {
+        let (tx, rx) = std::sync::mpsc::channel::<u8>();
+        drop(tx);
+        publish_progress(rx, std::time::Duration::ZERO, |_| panic!("unowned stop"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(37).unwrap();
+        let mut owner = Some(tx);
+        let mut sent = vec![];
+        publish_progress(rx, std::time::Duration::ZERO, |n| {
+            sent.push(n);
+            if sent.len() == 2 {
+                owner.take();
+            }
+            true
+        });
+        assert_eq!(sent, [Some(37), Some(37), None]);
+    }
     #[test]
     fn only_expected_package_with_complete_hash() {
         for portable in [true, false] {

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod activity;
 mod auto_profiles;
 mod autostart;
 mod calendar_popover;

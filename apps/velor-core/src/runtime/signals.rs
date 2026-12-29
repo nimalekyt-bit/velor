@@ -10,6 +10,10 @@ pub(super) fn poll_runtime_signals(
     rctx: &mut RenderContext,
     surfaces: &mut UiSurfaces,
 ) {
+    let sources = guard.config.island_sources && !guard.safe_mode && !guard.session_locked;
+    guard.island_activity = guard
+        .activity
+        .snapshot(sources, now, guard.updater.progress());
     if guard.display_changed {
         let monitors = win_platform::display_topology::enumerate_monitors();
         if !monitors.is_empty() {

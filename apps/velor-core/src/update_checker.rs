@@ -1,7 +1,10 @@
 use config::UpdateChannel;
 use i18n::I18nService;
 use render_engine::OverlayDrawCmd;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU8, Ordering},
+};
 
 use crate::settings_controls::{
     CONTENT_X, ControlAction, ControlRegion, ThemePalette, push_half_action_button,
@@ -27,6 +30,7 @@ pub enum UpdateCheckState {
 #[derive(Clone)]
 pub struct UpdateChecker {
     state: Arc<Mutex<UpdateCheckState>>,
+    progress: Arc<AtomicU8>,
 }
 
 impl Default for UpdateChecker {
@@ -40,6 +44,7 @@ impl UpdateChecker {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(UpdateCheckState::Idle)),
+            progress: Arc::new(AtomicU8::new(u8::MAX)),
         }
     }
 
@@ -56,6 +61,11 @@ impl UpdateChecker {
         self.state() == UpdateCheckState::Launched
     }
 
+    pub fn progress(&self) -> Option<u8> {
+        let n = self.progress.load(Ordering::Acquire);
+        (n <= 100).then_some(n)
+    }
+
     pub fn trigger_install(&self, url: String, sha256: String) {
         {
             let Ok(mut guard) = self.state.lock() else {
@@ -67,14 +77,25 @@ impl UpdateChecker {
             *guard = UpdateCheckState::Downloading;
         }
         let shared = Arc::clone(&self.state);
-        let _ = std::thread::Builder::new()
+        let progress = Arc::clone(&self.progress);
+        if std::thread::Builder::new()
             .name("velor-update-install".to_owned())
             .spawn(move || {
-                let next = run_install(&url, &sha256);
+                let next = run_install(&url, &sha256, |n| {
+                    progress.store(n, Ordering::Release);
+                    win_platform::wake::signal();
+                });
+                progress.store(u8::MAX, Ordering::Release);
                 if let Ok(mut guard) = shared.lock() {
                     *guard = next;
                 }
-            });
+                win_platform::wake::signal();
+            })
+            .is_err()
+            && let Ok(mut g) = self.state.lock()
+        {
+            *g = UpdateCheckState::Failed("Cannot start download".into());
+        }
     }
 
     pub fn trigger_check(&self, channel: UpdateChannel) {
@@ -82,7 +103,10 @@ impl UpdateChecker {
             let Ok(mut guard) = self.state.lock() else {
                 return;
             };
-            if matches!(*guard, UpdateCheckState::Checking) {
+            if matches!(
+                *guard,
+                UpdateCheckState::Checking | UpdateCheckState::Downloading
+            ) {
                 return;
             }
             *guard = UpdateCheckState::Checking;
@@ -99,14 +123,14 @@ impl UpdateChecker {
     }
 }
 
-fn run_install(url: &str, sha256: &str) -> UpdateCheckState {
+fn run_install(url: &str, sha256: &str, progress: impl FnMut(u8)) -> UpdateCheckState {
     use std::os::windows::process::CommandExt;
     let ua = format!("Velor-Updater/{}", env!("CARGO_PKG_VERSION"));
     let dest = std::env::temp_dir()
         .join("velor-update")
         .join("velor-setup.exe");
     let _ = std::fs::remove_file(&dest);
-    if let Err(err) = win_platform::http_client::https_download_file(url, &ua, &dest) {
+    if let Err(err) = win_platform::http_client::download_with_progress(url, &ua, &dest, progress) {
         return UpdateCheckState::Failed(err);
     }
     match updater::manifest::compute_sha256_hex(&dest) {

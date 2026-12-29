@@ -13,6 +13,16 @@ pub fn handle_ipc_command(state: &Arc<Mutex<VelorAppState>>, cmd: IpcCommand) ->
         IpcCommand::Ping => IpcResponse::Pong {
             version: env!("CARGO_PKG_VERSION").to_owned(),
         },
+        IpcCommand::Activity(event) => {
+            if !guard.config.island_sources || guard.safe_mode || guard.session_locked {
+                return IpcResponse::Error("Activity adapters disabled".into());
+            }
+            if guard.activity.apply(event, std::time::Instant::now()) {
+                IpcResponse::Ok
+            } else {
+                IpcResponse::Error("Invalid progress".into())
+            }
+        }
         IpcCommand::OpenSettings => {
             guard.open_settings_requested = true;
             IpcResponse::Ok
