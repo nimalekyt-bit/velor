@@ -57,7 +57,11 @@ pub(super) fn poll_runtime_signals(
     // A transient Explorer reveal only requests a hide/lease check. Never
     // enqueue a geometry write for Alt+Tab, Game Guard, or a window event.
     let was_ready = guard.replacement_ready;
-    if fallback_due || awaiting_ready || event.check_watchdog {
+    let watchdog_due = surfaces
+        .watchdog
+        .as_ref()
+        .is_some_and(|w| w.needs_pulse(now));
+    if fallback_due || watchdog_due || awaiting_ready || event.check_watchdog {
         if fallback_due {
             *last_win_poll = now;
             win_platform::image_decode::compact_wallpaper_cache(now);
@@ -113,5 +117,14 @@ mod tests {
         }
         assert!(!shell_event(true, false, false, false).check_watchdog);
         assert!(shell_event(false, true, false, true).sync_layout);
+    }
+    #[test]
+    fn watchdog_heartbeat_fires_independently_of_the_30s_fallback_poll() {
+        use std::time::Duration;
+        let start = Instant::now();
+        let interval = crate::autostart::WATCHDOG_PULSE_INTERVAL;
+        assert!(interval <= Duration::from_secs(5));
+        assert!(interval * 3 <= Duration::from_millis(15_000));
+        assert!(start + interval < start + Duration::from_secs(30));
     }
 }

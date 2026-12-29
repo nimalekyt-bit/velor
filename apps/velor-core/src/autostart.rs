@@ -227,13 +227,24 @@ fn clamp_all_active_monitors(
     }
 }
 
+pub const WATCHDOG_PULSE_INTERVAL: Duration = Duration::from_secs(4);
+
 pub struct Watchdog {
     child: std::process::Child,
     lease: win_platform::watchdog::Lease,
     retry_hide_after: Option<Instant>,
+    last_pulse: Instant,
 }
 
 impl Watchdog {
+    pub fn next_pulse(&self) -> Instant {
+        self.last_pulse + WATCHDOG_PULSE_INTERVAL
+    }
+
+    pub fn needs_pulse(&self, now: Instant) -> bool {
+        now >= self.next_pulse()
+    }
+
     fn start() -> Option<Self> {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
@@ -257,10 +268,12 @@ impl Watchdog {
             child,
             lease,
             retry_hide_after: None,
+            last_pulse: Instant::now(),
         })
     }
 
     fn status(&mut self) -> win_platform::watchdog::Status {
+        self.last_pulse = Instant::now();
         match self.child.try_wait() {
             Ok(None) => self.lease.pulse(),
             _ => win_platform::watchdog::Status::Failed,

@@ -142,7 +142,7 @@ impl LoopClock {
             delay = delay.min(Duration::from_secs(2));
         }
         if ui.watchdog.is_some() {
-            delay = delay.min(Duration::from_secs(5));
+            delay = delay.min(crate::autostart::WATCHDOG_PULSE_INTERVAL);
         }
         if g.config_dirty && g.next_config_retry.is_none() || g.display_changed {
             return Duration::ZERO;
@@ -159,6 +159,9 @@ impl LoopClock {
                 g.monitor_guard.deadline(),
                 g.activity.deadline(),
                 ui.auto_profiles.deadline(),
+                ui.watchdog
+                    .as_ref()
+                    .map(crate::autostart::Watchdog::next_pulse),
                 g.autohide_deadline,
                 Some(self.last_win_poll + Duration::from_secs(30)),
                 Some(
