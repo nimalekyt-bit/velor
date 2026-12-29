@@ -289,7 +289,8 @@ fn on_external_drag_over(
 ) {
     guard.cursor_local_dip = Some((lx, ly));
     guard.external_drag_active = true;
-    let target = hit_test_dock_visual(guard, current_frame, lx, ly)
+    let hovered = hit_test_dock_visual(guard, current_frame, lx, ly);
+    let target = hovered
         .and_then(|idx| guard.apps.get(idx))
         .and_then(|app| app.primary_hwnd)
         .and_then(|id| {
@@ -299,16 +300,22 @@ fn on_external_drag_over(
                 .find(|w| w.id == id)
                 .map(|w| (id, w.pid))
         });
-    guard.drag_reveal.arm(target, Instant::now());
+    let multiple = hovered
+        .and_then(|i| guard.apps.get(i))
+        .is_some_and(|a| a.window_count > 1);
+    guard
+        .drag_reveal
+        .arm(target.filter(|_| !multiple), Instant::now());
     guard.external_drag_slot = target
         .is_none()
         .then(|| compute_drop_slot(guard, current_frame, lx, ly));
-    guard.hovered_index = None;
+    guard.hovered_index = hovered;
     rctx.scheduler.request_redraw();
 }
 
 fn on_external_drag_leave(guard: &mut VelorAppState, rctx: &mut RenderContext) {
     guard.external_drag_active = false;
+    guard.hovered_index = None;
     guard.drag_reveal = Default::default();
     guard.external_drag_slot = None;
     guard.cursor_local_dip = None;
@@ -411,7 +418,7 @@ pub fn flush_config_and_hot_reload(
         guard.config = new_cfg;
         *i18n = I18nService::new(&guard.config.locale, Some(&paths.locales_dir));
         guard.recycle_bin_title = i18n.text("tray-recycle-bin");
-        guard.downloads_title = i18n.text("stack-downloads");
+        guard.downloads_title = i18n.text("stack-title");
         guard.drop_hint_label = i18n.text("dock-drop-add");
         *theme = load_active_theme(&guard.config, guard.safe_mode);
         *rules = guard.process_rules();

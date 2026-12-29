@@ -321,3 +321,14 @@ cc-proxy-manual = Manual proxy
 clip-back = Back to Spotlight
 clip-unavailable = Clipboard listener unavailable
 spot-preview = Quick Look
+
+stack-screenshots = Screenshots
+stack-desktop = Desktop
+stack-fan = Fan
+stack-grid = Grid
+stack-folder = Folder
+settings-stacks = File stacks
+settings-stack-custom = Custom folders
+settings-stack-paths = Absolute paths, one per line
+
+stack-title = Files

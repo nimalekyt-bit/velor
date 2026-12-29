@@ -18,9 +18,7 @@ pub struct StackEntry {
 
 #[must_use]
 pub fn default_downloads_dir() -> Option<PathBuf> {
-    let profile = std::env::var_os("USERPROFILE")?;
-    let path = PathBuf::from(profile).join("Downloads");
-    path.is_dir().then_some(path)
+    win_platform::stack_files::known_folder(win_platform::stack_files::Folder::Downloads)
 }
 
 #[must_use]

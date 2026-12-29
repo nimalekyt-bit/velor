@@ -145,7 +145,7 @@ impl VelorAppState {
             drop_hint_label: i18n.text("dock-drop-add"),
             recycle_bin_full,
             recycle_bin_title,
-            downloads_title: i18n.text("stack-downloads"),
+            downloads_title: i18n.text("stack-title"),
             hidden_by_user: false,
             auto_hidden: false,
             safe_mode,
@@ -237,7 +237,11 @@ impl VelorAppState {
             .collect();
         let (mut merged, pinned_count) =
             merge_pinned_and_running_stable(&self.config.pinned_apps, running, &prev_order);
-        append_downloads_stack(&mut merged, &self.downloads_title);
+        append_downloads_stack(
+            &mut merged,
+            &self.downloads_title,
+            !self.config.stacks.folders.is_empty(),
+        );
         append_recycle_bin(&mut merged, &self.recycle_bin_title, self.recycle_bin_full);
         if merged == self.apps && pinned_count == self.pinned_count {
             return false;
@@ -437,7 +441,11 @@ fn load_initial_state(
     let recycle_bin_full = win_platform::recycle_bin::query_recycle_bin_count() > 0;
     let recycle_bin_title = i18n.text("tray-recycle-bin");
     let (mut apps, pinned_count) = merge_pinned_and_running(&config.pinned_apps, running);
-    append_downloads_stack(&mut apps, &i18n.text("stack-downloads"));
+    append_downloads_stack(
+        &mut apps,
+        &i18n.text("stack-title"),
+        !config.stacks.folders.is_empty(),
+    );
     append_recycle_bin(&mut apps, &recycle_bin_title, recycle_bin_full);
     (
         monitors,

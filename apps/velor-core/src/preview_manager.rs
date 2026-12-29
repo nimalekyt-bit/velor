@@ -46,9 +46,8 @@ impl PreviewManager {
         rctx: &mut RenderContext,
     ) -> bool {
         let blocked = smoke_test
-            || !guard.config.window_previews_enabled
+            || (!guard.config.window_previews_enabled && !guard.external_drag_active)
             || guard.dragging_index.is_some()
-            || guard.external_drag_active
             || guard.hidden_by_user
             || guard.auto_hidden
             || guard.game_guard_paused;
@@ -77,11 +76,7 @@ impl PreviewManager {
         guard: &mut VelorAppState,
         rctx: &RenderContext,
     ) {
-        let cand = guard
-            .hovered_index
-            .and_then(|i| guard.apps.get(i))
-            .filter(|a| a.window_count > 0 && a.id != "velor:recycle_bin")
-            .map(|a| a.exe_path.clone());
+        let cand = hover_candidate(guard);
         let inside_popup = self.active.as_ref().is_some_and(|p| p.cursor_inside);
 
         if let Some(exe_path) = cand {
@@ -101,7 +96,13 @@ impl PreviewManager {
                 self.pending_key = Some(exe_path.clone());
                 self.hover_since = Some(Instant::now());
             }
-            let delay_ms = if self.active.is_some() { 70 } else { 170 };
+            let delay_ms = if guard.external_drag_active {
+                520
+            } else if self.active.is_some() {
+                70
+            } else {
+                170
+            };
             let ready = self
                 .hover_since
                 .is_some_and(|t| t.elapsed().as_millis() >= delay_ms);
@@ -198,4 +199,16 @@ fn dip_to_padded_bounds(target_px: DipRect, scale: f32) -> PhysicalRect {
         right: (target_px.x + target_px.width).round() as i32 + pad,
         bottom: (target_px.y + target_px.height).round() as i32 + pad,
     }
+}
+
+fn hover_candidate(guard: &VelorAppState) -> Option<String> {
+    guard
+        .hovered_index
+        .and_then(|i| guard.apps.get(i))
+        .filter(|a| {
+            a.window_count > 0
+                && (!guard.external_drag_active || a.window_count > 1)
+                && a.id != "velor:recycle_bin"
+        })
+        .map(|a| a.exe_path.clone())
 }

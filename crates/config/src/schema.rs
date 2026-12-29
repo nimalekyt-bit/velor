@@ -1,5 +1,7 @@
 use core_types::{DockPosition, LayoutMode, QualityTier, TaskbarMode, WinKeyAction};
 use serde::{Deserialize, Serialize};
+mod stacks;
+pub use stacks::{StackFolder, StackSettings, StackView};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -240,6 +242,8 @@ impl Default for GameGuardConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VelorConfig {
+    #[serde(default)]
+    pub stacks: StackSettings,
     pub schema_version: u32,
     pub locale: String,
     pub active_theme: String,

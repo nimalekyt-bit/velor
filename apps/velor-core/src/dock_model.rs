@@ -69,8 +69,8 @@ pub fn merge_pinned_and_running_stable(
     (result, pinned_count)
 }
 
-pub fn append_downloads_stack(apps: &mut Vec<AppItem>, title: &str) {
-    if tray_widgets::stacks::default_downloads_dir().is_some() {
+pub fn append_downloads_stack(apps: &mut Vec<AppItem>, title: &str, enabled: bool) {
+    if enabled {
         apps.push(AppItem {
             id: "velor:stack_downloads".to_owned(),
             title: title.to_owned(),

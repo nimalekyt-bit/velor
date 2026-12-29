@@ -16,7 +16,7 @@ impl Dwell {
     pub fn over_window(&self) -> bool {
         self.candidate.is_some()
     }
-    fn due(&mut self, now: Instant) -> Option<(WindowId, u32)> {
+    pub(crate) fn due(&mut self, now: Instant) -> Option<(WindowId, u32)> {
         let (w, p, since) = self.candidate?;
         if self.revealed || now.saturating_duration_since(since) < Duration::from_millis(520) {
             return None;

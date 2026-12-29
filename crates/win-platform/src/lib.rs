@@ -21,6 +21,7 @@ pub mod quick_file;
 pub mod recycle_bin;
 pub mod session_watcher;
 pub mod shell_owner;
+pub mod stack_files;
 pub mod system_commands;
 pub mod taskbar_hider;
 pub mod taskbar_pins;

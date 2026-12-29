@@ -33,6 +33,7 @@ pub fn serve_asset(path: &str) -> (Vec<u8>, &'static str) {
         "icons.js" => ui!("icons.js", JS),
         "live-stage.js" => ui!("live-stage.js", JS),
         "model.js" => ui!("model.js", JS),
+        "stacks.js" => ui!("stacks.js", JS),
         "pages.js" => ui!("pages.js", JS),
         "prism.js" => ui!("prism.js", JS),
         "sound.js" => ui!("sound.js", JS),

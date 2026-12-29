@@ -329,7 +329,7 @@ impl OnboardingWindow {
             guard.config.locale = loc.to_owned();
             *i18n = I18nService::new(loc, Some(locales_dir));
             guard.recycle_bin_title = i18n.text("tray-recycle-bin");
-            guard.downloads_title = i18n.text("stack-downloads");
+            guard.downloads_title = i18n.text("stack-title");
             guard.drop_hint_label = i18n.text("dock-drop-add");
             guard.refresh_apps();
             guard.config_dirty = true;

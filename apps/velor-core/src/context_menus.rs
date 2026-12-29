@@ -28,7 +28,7 @@ pub fn build_context_popup_items(
     if let Some(idx) = hit_test_dock_visual(guard, frame, local_x, local_y)
         && let Some(app) = guard.apps.get(idx)
     {
-        return build_app_items(i18n, idx, app);
+        return build_app_items(i18n, idx, app, &guard.config.stacks.folders);
     }
     build_dock_items(i18n, guard)
 }
@@ -165,13 +165,22 @@ pub fn build_windows_popup_items(i18n: &I18nService, guard: &VelorAppState) -> V
     items
 }
 
-fn build_app_items(i18n: &I18nService, idx: usize, app: &core_types::AppItem) -> Vec<PopupItem> {
+fn build_app_items(
+    i18n: &I18nService,
+    idx: usize,
+    app: &core_types::AppItem,
+    folders: &[config::schema::StackFolder],
+) -> Vec<PopupItem> {
     if app.id == "velor:stack_downloads" {
         let mut items = Vec::new();
-        if let Some(dir) = tray_widgets::stacks::default_downloads_dir() {
+        for (label, dir) in crate::stack_popover::layout::resolve_folders(folders) {
             items.push(act(
                 PopupAction::OpenPath(dir.to_string_lossy().into_owned()),
-                i18n.text("stack-open-folder"),
+                if label.starts_with("stack-") {
+                    i18n.text(&label)
+                } else {
+                    label
+                },
                 "",
                 false,
             ));

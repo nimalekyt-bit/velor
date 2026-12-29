@@ -322,3 +322,14 @@ cc-proxy-manual = Ручной прокси
 clip-back = Назад в Spotlight
 clip-unavailable = Буфер обмена недоступен
 spot-preview = Быстрый просмотр
+
+stack-screenshots = Снимки экрана
+stack-desktop = Рабочий стол
+stack-fan = Веер
+stack-grid = Сетка
+stack-folder = Папка
+settings-stacks = Файловые стеки
+settings-stack-custom = Пользовательские папки
+settings-stack-paths = Абсолютные пути, по одному на строку
+
+stack-title = Файлы

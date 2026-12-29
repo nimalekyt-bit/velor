@@ -21,6 +21,7 @@ pub const CARD_GAP: f32 = 10.0;
 pub const OUTER_PAD: f32 = 8.0;
 const HEADER_H: f32 = 28.0;
 const CLOSE_SZ: f32 = 18.0;
+mod drag;
 mod paging;
 
 struct PreviewSlot {
@@ -33,6 +34,7 @@ struct PreviewSlot {
 }
 
 pub struct WindowPreviewPopup {
+    drag_dwell: crate::drag_reveal::Dwell,
     exe_path: String,
     host: HostWindow,
     ev_rx: Receiver<HostWindowEvent>,
@@ -77,7 +79,7 @@ impl WindowPreviewPopup {
         rctx: &RenderContext,
     ) -> Result<Self, String> {
         let (tx, ev_rx) = std::sync::mpsc::channel();
-        let host = HostWindow::create_no_activate(bounds, rctx.use_capture, tx)?;
+        let host = HostWindow::create(bounds, rctx.use_capture, tx)?;
         let dcomp = DCompSurface::create(&rctx.gpu.device, host.hwnd(), bounds)?;
         let mut capture = DesktopCaptureRoi::new(
             &rctx.gpu.device,
@@ -104,6 +106,7 @@ impl WindowPreviewPopup {
         let pages = paging::Pages::new(entries, capacity);
         let slots = build_slots(pages.visible(), card_w, bounds, scale);
         let pop = Self {
+            drag_dwell: Default::default(),
             exe_path: exe_path.to_owned(),
             host,
             ev_rx,
@@ -138,7 +141,7 @@ impl WindowPreviewPopup {
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) -> bool {
-        if self.process_events() {
+        if self.process_events(guard) {
             return true;
         }
         if self.closing {
@@ -164,8 +167,11 @@ impl WindowPreviewPopup {
         false
     }
 
-    fn process_events(&mut self) -> bool {
+    fn process_events(&mut self, guard: &VelorAppState) -> bool {
         while let Ok(ev) = self.ev_rx.try_recv() {
+            if self.handle_drag(&ev, guard) {
+                continue;
+            }
             match ev {
                 HostWindowEvent::CursorMoved(px, py) => {
                     self.cursor_inside = true;
@@ -221,6 +227,7 @@ impl WindowPreviewPopup {
                 _ => {}
             }
         }
+        self.tick_drag(guard);
         false
     }
 
