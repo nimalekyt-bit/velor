@@ -66,6 +66,7 @@ pub struct UiSurfaces {
     pub work_area: WorkAreaReservation,
     pub work_schedule: crate::autostart::WorkAreaSchedule,
     pub retry_work_area: bool,
+    pub last_work_guard: Option<std::time::Instant>,
     pub prev_work_sig: Option<WorkAreaSignature>,
     pub watchdog: Option<crate::autostart::Watchdog>,
 }
@@ -142,6 +143,7 @@ impl UiSurfaces {
             work_area: WorkAreaReservation::default(),
             work_schedule: Default::default(),
             retry_work_area: false,
+            last_work_guard: None,
             prev_work_sig: None,
             watchdog: None,
         }

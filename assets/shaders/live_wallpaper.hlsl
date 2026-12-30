@@ -4,6 +4,8 @@ Texture2D RainBackdrop : register(t0);
 Texture2D SakuraBackdrop : register(t1);
 Texture2D WinterBackdrop : register(t2);
 Texture2D SakuraPetals : register(t3);
+Texture2D AuroraBackdrop : register(t4);
+Texture2D SpaceBackdrop : register(t5);
 SamplerState LinearClamp : register(s0);
 
 cbuffer LiveWallpaperParams : register(b0)
@@ -210,41 +212,63 @@ void eval_ripples(float2 vUv, float speedMul, out float2 disp, out float ringGlo
     ringGlow = saturate(ringGlow);
 }
 
-// The head and tail are evaluated in screen heights to keep the coma round
-// across bezel boundaries. The two jets drift apart as the dust cools.
+// Cinema-grade shooting star / meteor: razor-sharp glowing white-blue head,
+// smooth tapering ionized plasma trail (NO zebra banding!), faint cooling amber dust
+// fade, and graceful high-aspect diagonal flight across multi-monitor canvases.
 float3 shooting_star(float2 vUv, float t, float seed)
 {
-    float cycle = t * (0.057 + 0.008 * frac(seed)) + seed;
+    float rate = 0.145 + 0.032 * frac(seed * 1.73);
+    float cycle = t * rate + seed;
     float age = frac(cycle);
     float3 comet = 0.0;
-    [branch] if (age < 0.185)
+    [branch] if (age < 0.34)
     {
         float id = floor(cycle);
         float n = hash21(float2(id, seed * 3.51));
         float m = hash21(float2(seed + 8.62, id * 1.16));
-        float side = n > 0.49 ? 1.0 : -1.0;
-        float aspect = max(VirtualAspect, 0.2);
-        float2 origin = float2((m - 0.5) * aspect * 0.68 - side * min(aspect * 0.23, 0.42), -0.45 + n * 0.27);
-        float2 direction = normalize(float2(side, 0.23 + m * 0.39));
-        float2 crossJet = float2(-direction.y, direction.x);
-        float d = age * (3.9 + 1.67 * m);
-        float2 delta = to_world(vUv) - origin - direction * d;
-        float back = -dot(delta,direction);
-        float lateral = dot(delta, crossJet);
-        [branch] if (back >= -0.052 && back <= 0.35 && abs(lateral) <= 0.062)
+        float side = n > 0.48 ? 1.0 : -1.0;
+        float aspect = max(VirtualAspect, 0.5);
+        float2 origin = float2((m - 0.5) * aspect * 0.72 - side * min(aspect * 0.30, 0.54), -0.46 + n * 0.32);
+        float slope = 0.24 + m * 0.34;
+        float2 dir = normalize(float2(side, slope));
+        float2 perp = float2(-dir.y, dir.x);
+        float distTravel = age * (2.65 + 1.15 * m);
+        float2 head = origin + dir * distTravel;
+        float2 delta = to_world(vUv) - head;
+        float back = -dot(delta, dir);
+        float lat = dot(delta, perp);
+        float tailLen = 0.38 + 0.18 * m;
+        // Generous bounds + smooth edge feather so the coma glow NEVER clips into a hard rectangle!
+        [branch] if (back >= -0.14 && back <= tailLen + 0.08 && abs(lat) <= 0.14)
         {
-            float px = max(0.00041,MonitorRect.w / max(1.0,SurfaceSize.y));
-            float tail = saturate(back / 0.325);
-            float gate = smoothstep(0.0,0.026,age) * ss_down(0.098,0.185,age);
-            float ion = lateral / (px * 0.77 + 0.0009 + tail * 0.0047);
-            float dust = (lateral - side * tail * tail * 0.022) / (0.0022 + 0.019 * tail);
-            float fade = smoothstep(-px,px,back) * (1.0-tail) * (1.0-tail);
-            float3 jet = float3(0.30,0.66,1.0) * (exp2(-ion*ion) * 1.44);
-            jet += float3(1.0,0.62,0.31) * exp2(-dust*dust) * (0.28 + 0.14 * sin(231.0 * d - 191.0 * back));
-            float r2 = dot(delta,delta);
-            float core = exp2(-r2 / (0.000005 + px*px)) * 4.0;
-            float coma = exp2(-r2 * 6100.0) + exp2(-r2 * 880.0) * 0.17;
-            comet = (jet * fade + float3(0.40,0.74,1.0) * coma + core) * gate;
+            float px = max(0.00045, MonitorRect.w / max(1.0, SurfaceSize.y));
+            float u = saturate(back / tailLen);
+            float env = smoothstep(0.0, 0.045, age) * (1.0 - smoothstep(0.18, 0.34, age));
+            float boxFade = smoothstep(-0.14, -0.055, back)
+                          * smoothstep(tailLen + 0.08, tailLen - 0.02, back)
+                          * smoothstep(0.14, 0.065, abs(lat));
+            // Smooth hairline ion core + wider soft outer plasma sheath + faint curved dust wake.
+            float coreW = lerp(px * 0.92, px * 0.30, u);
+            float sheathW = 0.0017 + u * 0.0052;
+            float ionCore = exp2(-(lat * lat) / max(coreW * coreW * 2.1, 1e-8));
+            float ionSheath = exp2(-(lat * lat) / max(sheathW * sheathW, 1e-7));
+            float dustLat = lat - side * u * u * 0.0092;
+            float dustW = 0.0032 + u * 0.011;
+            float dustGlow = exp2(-(dustLat * dustLat) / max(dustW * dustW, 1e-7));
+            // Natural continuous taper + subtle organic shimmer (zero artificial sine stripes).
+            float taper = (1.0 - u) * (1.0 - u) * smoothstep(-px * 1.5, px * 2.0, back);
+            float shimmer = 0.88 + 0.12 * noise2(float2(back * 28.0 - t * 6.0, seed * 7.1));
+            float3 headCol = lerp(float3(0.84, 0.94, 1.00), float3(1.00, 0.96, 0.86), m);
+            float3 ionCol  = lerp(float3(0.32, 0.72, 1.00), float3(0.68, 0.92, 1.00), 1.0 - u);
+            float3 dustCol = float3(1.00, 0.62, 0.32);
+            float3 tail = (ionCol * (ionCore * 1.05 + ionSheath * 0.44) + dustCol * dustGlow * u * 0.32) * taper * shimmer;
+            float r2 = dot(delta, delta);
+            float headCore = exp2(-r2 / max(px * px * 2.6, 1e-7)) * 1.75;
+            float headComa = exp2(-r2 * 4400.0) * 0.56 + exp2(-r2 * 1050.0) * 0.12 + exp2(-r2 * 320.0) * 0.025;
+            // Delicate feathered diffraction cross on bright bolide heads.
+            float2 hq = float2(back, lat);
+            float glint = (exp2(-abs(hq.y) * 950.0 - abs(hq.x) * 78.0) + exp2(-abs(hq.x) * 950.0 - abs(hq.y) * 78.0)) * 0.28;
+            comet = (tail + headCol * (headCore + headComa + glint)) * env * boxFade;
         }
     }
     return comet;
@@ -403,17 +427,22 @@ float3 scene_liquid_mesh(float2 vUv, float2 wPos, float t, float audio, float2 r
     float focalLine = farPos.y + 0.18 - 0.12 * sin(farPos.x * 3.6 + slow);
     col += lerp(orchid, ice, belly) * exp2(-abs(focalLine) * 11.0) * (0.064 + 0.046 * Bloom);
     col = mesh_glass(col, farSheet, farPos.x, slow * 0.92 + 1.2, cobalt, orchid, 0.66, px, detail);
-    col = mesh_glass(col, middle, middlePos.x, -slow * 1.14, ice, opal, 0.95, px, detail);
-    col += crystal_thread(middle, middlePos.x, -slow * 1.15, px, orchid, detail) * (0.70 + 0.95 * energy.y);
-    col = mesh_glass(col, front, p.x, slow * 1.32 + 2.1, cobalt, ice, 0.91, px, detail);
-    col += crystal_thread(front, p.x, slow * 1.33 + 2.1, px, ice, detail) * (0.87 + 0.84 * energy.x);
+    col = mesh_glass(col, middle, middlePos.x, -slow * 1.14, ice, opal, 1.04, px, detail);
+    col += crystal_thread(middle, middlePos.x, -slow * 1.15, px, orchid, detail) * (0.85 + 1.05 * energy.y);
+    col = mesh_glass(col, front, p.x, slow * 1.32 + 2.1, cobalt, ice, 1.02, px, detail);
+    col += crystal_thread(front, p.x, slow * 1.33 + 2.1, px, ice, detail) * (1.02 + 0.92 * energy.x);
+    // Subtle iridescent optical rim under cursor pressure (mirrors liquid mercury under glass).
+    col += lerp(ice, opal, 0.45) * catchLight * 0.16;
     float caustic = exp2(-abs(abs(front.x) - 0.91) * 12.0);
     float reflection = exp2(-abs(abs(middle.x) - 0.86) * 9.0);
     float flash = 0.5 + 0.5 * cos(11.7 * p.x - slow * 7.1 + 2.3 * front.z);
     float gleam = energy.z * (0.12 + 0.28 * flash) + energy.w * 0.37 * flash * flash;
     col += (ice * caustic + opal * reflection * 0.7) *
-           (catchLight * 0.83 + ripGlow * 0.36 + gleam) * (0.4 + 0.6 * Bloom);
-    col += ice * (0.041 * pressure + 0.21 * ripGlow + 0.10 * selMask + 0.28 * selBorder);
+           (catchLight * 0.88 + ripGlow * 0.38 + gleam) * (0.45 + 0.65 * Bloom);
+    // Subtle velvety dark rim vignette so the sculpted glass ribbons pop like Apple Pro Display wallpaper.
+    float meshVig = 1.0 - 0.22 * smoothstep(0.45, 1.15, length((vUv - 0.5) * float2(1.15, 1.05)));
+    col *= meshVig;
+    col += ice * (0.048 * pressure + 0.22 * ripGlow + 0.10 * selMask + 0.28 * selBorder);
     return col;
 }
 
@@ -528,6 +557,8 @@ float3 glacial_moon(float2 offset, float px)
     return float3(0.51,0.75,1.0) * (halo + lit * (0.044 + phase * 1.31));
 }
 
+#include "common/aurora.hlsl"
+
 float3 scene_aurora_wave(float2 vUv, float2 wPos, float t, float audio, float2 ripDisp, float ripGlow, float selMask, float selBorder)
 {
     float2 par = (CursorUv - 0.5) * Interactive;
@@ -581,8 +612,11 @@ float3 scene_aurora_wave(float2 vUv, float2 wPos, float t, float audio, float2 r
     float warpX = q.x + (q.y - 0.52) * (0.16 - q.x * 0.31) + 0.037 * sin(q.x*6.1 + t*0.18);
     float beam = saturate(0.48 + 0.31 * sin(87.3 * warpX + t * 0.9) + 0.21 * sin(173.0 * warpX - t * 0.74));
     float ray = beam * beam * beam * saturate(Detail) * ss_down(0.003,0.015,px);
-    float3 emission = aurora * (0.88 + 0.18 * drift + energy.x * 0.17)
-                    + back * float3(0.79,0.49,0.77) * (0.87 + energy.y * 0.54);
+    float3 emission = aurora * (0.96 + 0.22 * drift + energy.x * 0.18)
+                    + back * float3(0.76, 0.42, 0.92) * (1.04 + energy.y * 0.56);
+    // Real Icelandic aurora vertical gradient: luminous emerald base rising into soft violet crown.
+    emission += float3(0.10, 0.68, 0.44) * back * smoothstep(0.62, 0.34, q.y) * 0.18;
+    emission += float3(0.42, 0.14, 0.66) * aurora * smoothstep(0.44, 0.18, q.y) * 0.22;
     emission += aurora.bgr * float3(0.25,0.04,0.43) * energy.y;
     emission *= 1.0 + rayTint * gust * (0.25 + 0.48 * speed)
               + ray * (0.25 + energy.z * 0.76 + energy.w * 0.34);
@@ -624,6 +658,12 @@ float3 scene_aurora_wave(float2 vUv, float2 wPos, float t, float audio, float2 r
     float shaft = exp2(-abs(moon.x) / (0.012 + waterY * 0.5));
     surface += (float3(0.012, 0.044, 0.056) + float3(0.41,0.65,1.0) * shaft) * glint * (0.65 + energy.z * 0.37);
     surface += float3(0.09, 0.28, 0.34) * max(wake, 0.0) * (0.35 + Bloom * 0.65);
+    uint aw, ah;
+    AuroraBackdrop.GetDimensions(aw, ah);
+    if (aw > 16)
+    {
+        return scene_aurora_photo(vUv, wPos, t, par, delta, v, speed, gust, chop, fine, wake, selMask, selBorder, energy);
+    }
     col = lerp(col, surface, lake);
     col += float3(0.14, 0.62, 0.57) * (ripGlow * 0.30 + selMask * 0.08 + selBorder * 0.32);
     return col;
@@ -945,11 +985,98 @@ float3 scene_star_parallax(float2 vUv, float2 wPos, float t, float audio, float2
     float2 swirl = tangent * (force * (0.14*speed+0.19*torque));
     float2 warp = -delta * ((0.24 + 0.09*energy.x) * force)
                 + swirl + ripDisp * 0.75;
-    // A dragged region becomes a shallow magnifying lens. The glass rim
-    // refracts the foreground harder than the nebula and background stars.
     float2 focus = to_world((DragRect.xy+DragRect.zw)*0.5);
     float2 lens = (focus-wPos)*min(0.16,0.19*selMask);
     warp += lens;
+
+    // When the real JWST deep-space nebula plate (register t5) is bound, composite
+    // true optical gravitational lensing around the cursor, subtle cosmic drift,
+    // parallax foreground stars, and rare meteors right over the real photograph!
+    uint sw, sh;
+    SpaceBackdrop.GetDimensions(sw, sh);
+    if (sw > 16)
+    {
+        float cropS = min(1.0, 1.77778 / max(VirtualAspect, 0.5));
+        float edgeS = smoothstep(0.0, 0.09, vUv.x) * smoothstep(1.0, 0.91, vUv.x)
+                    * smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+        // Smooth optical Einstein-ring gravitational click shockwave (NO flat blue circle!).
+        float2 shockDisp = 0.0;
+        float shockRing = 0.0;
+        float shockFlash = 0.0;
+        [branch] if (Interactive > 0.005 && (Ripples[0].w + Ripples[1].w + Ripples[2].w + Ripples[3].w) > 0.5)
+        {
+            [unroll] for (int i = 0; i < 4; ++i)
+            {
+                float4 ev = Ripples[i];
+                [branch] if (ev.w < 0.5) continue;
+                float age = max(0.0, ev.z);
+                if (age > 2.4) continue;
+                float2 sd = wPos - to_world(ev.xy);
+                float dist = sqrt(dot(sd, sd) + 0.0002);
+                float rad = 0.02 + 0.48 * (1.0 - exp2(-age * 1.65));
+                float dR = dist - rad;
+                float env = min(1.3, Interactive) * smoothstep(0.0, 0.06, age) * ss_down(1.25, 2.4, age) * exp2(-age * 1.15);
+                float ring = exp2(-dR * dR * 240.0) * env;
+                shockDisp += (sd / dist) * ring * 0.024;
+                shockRing += ring;
+                shockFlash += exp2(-dot(sd, sd) * 280.0) * exp2(-age * 5.2) * env;
+            }
+        }
+        // Livelier serene deep-space camera drift so the cosmos noticeably breathes & travels!
+        float2 driftS = float2(sin(t * 0.13) * 0.018, cos(t * 0.10) * 0.011);
+        float2 lensShift = (warp * 0.18 + shockDisp - par * float2(0.018, 0.012) + driftS) * edgeS;
+        float2 sUv = 0.028 + 0.944 * saturate(vUv + lensShift);
+        sUv.y = 0.50 + (sUv.y - 0.50) * cropS;
+        float3 neb = SpaceBackdrop.SampleLevel(LinearClamp, sUv, 0).rgb;
+        // Subtle chromatic gravitational-lens dispersion around BOTH pointer lens & click shockwave!
+        float distP = length(delta);
+        float lensRing = exp2(-pow((distP - 0.092) * 22.0, 2.0)) * force;
+        float lensInside = exp2(-distP * distP * 85.0) * force;
+        float2 lRad = delta / max(distP, 1e-4);
+        float dispAmt = saturate(lensRing * 0.85 + shockRing * 0.95);
+        neb.r = lerp(neb.r, SpaceBackdrop.SampleLevel(LinearClamp, saturate(sUv + lRad * (0.010 * lensRing) + shockDisp * 0.55), 0).r, dispAmt);
+        neb.b = lerp(neb.b, SpaceBackdrop.SampleLevel(LinearClamp, saturate(sUv - lRad * (0.010 * lensRing) - shockDisp * 0.55), 0).b, dispAmt);
+        // Two counter-drifting volumetric cosmic gas layers so the nebula visibly flows in 3D!
+        float dust1 = fbm3(float2(wPos.x * 1.45 - t * 0.042, wPos.y * 1.25 + t * 0.026));
+        float dust2 = fbm3(float2(wPos.x * 2.25 + t * 0.028 + 5.3, wPos.y * 1.85 - t * 0.020));
+        float3 haze1 = lerp(float3(0.03, 0.17, 0.25), float3(0.32, 0.17, 0.07), smoothstep(0.36, 0.72, dust1));
+        float3 haze2 = lerp(float3(0.06, 0.10, 0.26), float3(0.24, 0.12, 0.20), smoothstep(0.34, 0.76, dust2));
+        // Gentle breathing of the amber star-forming core + faint ionization rim pulse on bass.
+        float coreDist = length((sUv - float2(0.583, 0.455)) * float2(1.77778, 1.0));
+        float coreGlow = exp2(-coreDist * coreDist * 9.0) * (0.05 + 0.22 * energy.x + 0.12 * energy.w);
+        float corePulse = 1.0 + 0.08 * sin(t * 0.75) + 0.14 * energy.x;
+        float3 spCol = pow(max(neb, 0.0), 1.06) * corePulse;
+        spCol += float3(1.00, 0.76, 0.48) * coreGlow;
+        spCol += (haze1 * smoothstep(0.34, 0.84, dust1) * 0.17 + haze2 * smoothstep(0.38, 0.86, dust2) * 0.12) * (0.85 + 0.45 * Bloom);
+        // Orbital stardust motes dancing around the cursor's gravity well!
+        float angP = atan2(delta.y, delta.x) - t * 1.2;
+        float orbitDust = exp2(-pow((distP - 0.095) * 48.0, 2.0)) * (0.35 + 0.65 * sin(angP * 5.0 + t * 2.4)) * force;
+        spCol += float3(0.42, 0.76, 1.00) * (lensRing * (0.24 + 0.26 * speed + 0.22 * energy.w) + orbitDust * 0.22 + lensInside * 0.032 + shockRing * 0.16);
+        spCol += float3(0.92, 0.96, 1.00) * shockFlash * 0.55;
+        // Pixel-locked diffraction twinkle flares blended delicately onto the real brightest JWST stars in sUv!
+        float2 st1 = (sUv - float2(0.583, 0.418)) * float2(1.77778, 1.0);
+        float2 st2 = (sUv - float2(0.705, 0.772)) * float2(1.77778, 1.0);
+        float f1 = (exp2(-abs(st1.y) * 520.0 - abs(st1.x) * 38.0) + exp2(-abs(st1.x) * 520.0 - abs(st1.y) * 38.0))
+                 * (0.14 + 0.12 * sin(t * 2.4) + 0.22 * energy.z);
+        float f2 = (exp2(-abs(st2.y) * 560.0 - abs(st2.x) * 44.0) + exp2(-abs(st2.x) * 560.0 - abs(st2.y) * 44.0))
+                 * (0.11 + 0.10 * cos(t * 1.9 + 1.4) + 0.16 * energy.z);
+        spCol += float3(0.96, 0.88, 0.76) * f1 + float3(0.78, 0.90, 1.00) * f2;
+        // 3 continuously drifting parallax starfield depth planes + faint foreground dust motes.
+        float2 farP  = wPos + float2(-t * 0.0045, t * 0.0018) - par * 0.018 + warp * 0.22;
+        float2 midP  = wPos + float2(-t * 0.0105, t * 0.0042) - par * 0.048 + warp * 0.56;
+        float2 nearP = wPos + float2(-t * 0.0220, t * 0.0085) - par * 0.088 + warp * 1.05;
+        float2 dustP = wPos + float2(-t * 0.0310, t * 0.0120) - par * 0.118 + warp * 1.25;
+        spCol += star_layer(farP,  92.0, t, 27.71, energy.z * 0.28) * 0.42;
+        spCol += star_layer(midP,  46.0, t, 6.73,  shockRing * 0.35 + energy.z * 0.40) * 0.68;
+        spCol += star_layer(nearP, 21.0, t, 61.1,  shockRing * 0.50 + force * 0.78) * 0.62;
+        spCol += star_layer(dustP, 14.0, t, 91.7,  energy.z * 0.35) * 0.28;
+        // 3 staggered realistic meteor streams (a silky meteor streaks across every ~2-3 seconds!).
+        spCol += shooting_star(vUv, t, 0.12) * (0.88 + 0.30 * saturate(Detail));
+        spCol += shooting_star(vUv, t, 0.49) * (0.72 + 0.25 * saturate(Detail));
+        spCol += shooting_star(vUv, t, 0.83) * (0.58 + 0.25 * saturate(Detail));
+        spCol += float3(0.32, 0.66, 1.00) * (selMask * 0.06 + selBorder * 0.28);
+        return spCol;
+    }
     float2 p = wPos - par * 0.024 + warp;
     // A small expansion of the gas around its luminous core on bass attacks.
     float2 outflow = p - float2(0.20,-0.07);
@@ -974,9 +1101,9 @@ float3 scene_star_parallax(float2 vUv, float2 wPos, float t, float audio, float2
     float absorption = (1.0 - dust) * (1.0 - 0.51 * masking * band);
 
     // A warm ionization front meets cool oxygen emission along a warped lane.
-    float3 cold = lerp(float3(0.016,0.163,0.31), float3(0.041,0.59,0.59), filaments);
-    float3 warm = lerp(float3(0.30,0.046,0.127), float3(0.73,0.224,0.124), filaments);
-    float3 gasColor = lerp(cold, warm, smoothstep(-0.20, 0.12, lane + curl.y * 0.24));
+    float3 cold = lerp(float3(0.014,0.19,0.36), float3(0.045,0.68,0.66), filaments);
+    float3 warm = lerp(float3(0.36,0.048,0.15), float3(0.86,0.26,0.14), filaments);
+    float3 gasColor = lerp(cold, warm, smoothstep(-0.18, 0.12, lane + curl.y * 0.24));
     float2 cluster = (gp - float2(0.21, 0.022)) * float2(1.28, 2.10);
     float centerGlow = exp(-dot(cluster,cluster) * 4.4);
     float rim = exp(-abs(shadow + 0.11 * micro - 0.51) * 27.0) * wisps * density;
@@ -1037,6 +1164,7 @@ float3 scene_star_parallax(float2 vUv, float2 wPos, float t, float audio, float2
     return col;
 }
 
+#include "common/waves.hlsl"
 #include "common/sakura.hlsl"
 #include "common/winter.hlsl"
 
@@ -1059,7 +1187,7 @@ float4 main(PSIn i) : SV_TARGET
     float3 col;
     if (Mode < 0.5)
     {
-        col = scene_liquid_mesh(vUv, wPos, t, a, ripDisp, ripGlow, selMask, selBorder);
+        col = scene_fluid_waves(vUv, wPos, t, a, ripDisp, ripGlow, selMask, selBorder);
     }
     else if (Mode < 1.5)
     {

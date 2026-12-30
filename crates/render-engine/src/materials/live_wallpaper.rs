@@ -47,6 +47,8 @@ pub struct LiveWallpaperRenderer {
     sakura_srv: Option<ID3D11ShaderResourceView>,
     winter_srv: Option<ID3D11ShaderResourceView>,
     sakura_petals_srv: Option<ID3D11ShaderResourceView>,
+    aurora_srv: Option<ID3D11ShaderResourceView>,
+    space_srv: Option<ID3D11ShaderResourceView>,
 }
 
 impl LiveWallpaperRenderer {
@@ -80,6 +82,8 @@ impl LiveWallpaperRenderer {
                 sakura_srv: None,
                 winter_srv: None,
                 sakura_petals_srv: None,
+                aurora_srv: None,
+                space_srv: None,
             })
         }
     }
@@ -180,6 +184,30 @@ impl LiveWallpaperRenderer {
         }
     }
 
+    pub fn set_aurora_backdrop_rgba(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if let Some(srv) = Self::create_backdrop_srv(device, width, height, rgba) {
+            self.aurora_srv = Some(srv);
+        }
+    }
+
+    pub fn set_space_backdrop_rgba(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if let Some(srv) = Self::create_backdrop_srv(device, width, height, rgba) {
+            self.space_srv = Some(srv);
+        }
+    }
+
     pub fn render(
         &self,
         context: &ID3D11DeviceContext,
@@ -208,15 +236,18 @@ impl LiveWallpaperRenderer {
             context.PSSetShader(&self.ps, None);
             context.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
             context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-            let srvs: [Option<ID3D11ShaderResourceView>; 4] = [
+            let srvs: [Option<ID3D11ShaderResourceView>; 6] = [
                 self.rain_srv.clone(),
                 self.sakura_srv.clone(),
                 self.winter_srv.clone(),
                 self.sakura_petals_srv.clone(),
+                self.aurora_srv.clone(),
+                self.space_srv.clone(),
             ];
             context.PSSetShaderResources(0, Some(&srvs));
             context.Draw(3, 0);
-            let null_srv: [Option<ID3D11ShaderResourceView>; 4] = [None, None, None, None];
+            let null_srv: [Option<ID3D11ShaderResourceView>; 6] =
+                [None, None, None, None, None, None];
             context.PSSetShaderResources(0, Some(&null_srv));
         }
     }

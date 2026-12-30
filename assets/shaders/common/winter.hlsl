@@ -211,10 +211,66 @@ float3 scene_winter_glow(float2 vUv, float2 wPos, float t, float audio,
     // Anchor sway cleanly at all edges so pine forest borders never stretch or smear.
     float edgeLock = smoothstep(0.0, 0.10, vUv.x) * smoothstep(1.0, 0.90, vUv.x) * smoothstep(0.0, 0.07, vUv.y);
     float upperMask = smoothstep(0.68, 0.12, vUv.y);
-    float treeSway = (sin(t * 0.75 + vUv.x * 5.2) * 0.0028 + sin(t * 1.6 + vUv.x * 9.0) * 0.0010)
-                   * upperMask * (0.75 + 0.45 * energy.x) * edgeLock;
-    float2 uv = vUv - par * float2(0.012, 0.007) * edgeLock + float2(treeSway, 0.0) + clickAir * 0.45 * edgeLock;
+    float treeSway = (sin(t * 0.55) * 0.0018 + sin(t * 0.24 + 1.1) * 0.0009)
+                   * upperMask * (0.75 + 0.35 * energy.x) * edgeLock;
+    float2 uv = vUv - par * float2(0.011, 0.006) * edgeLock + float2(treeSway, 0.0) + clickAir * 0.38 * edgeLock;
+
+    // Continuous capsule wipe along Finger[i]->Finger[i+1] segments (ZERO circle stamps!).
+    float wipeTrail = 0.0;
+    float wipeDistMin = 10.0;
+    float meltEdge = 0.0;
+    [branch] if (Interactive > 0.005 && Finger[0].w > 0.5)
+    {
+        float bestAge = 1.0;
+        [loop] for (int f = 0; f < 11; ++f)
+        {
+            float4 a = Finger[f];
+            if (a.w < 0.5) break;
+            float2 pa = to_world(a.xy);
+            float4 b = Finger[f + 1];
+            float2 pb = (b.w > 0.5) ? to_world(b.xy) : pa;
+            float2 ab = pb - pa;
+            float ab2 = dot(ab, ab);
+            float segT = ab2 > 1e-6 ? saturate(dot(wPos - pa, ab) / ab2) : 0.0;
+            float d = length(wPos - (pa + ab * segT));
+            float life = ss_down(0.45, 1.4, lerp(a.z, b.z, segT * b.w)) * exp2(-a.z * 0.95) * Interactive;
+            if (life > 0.01 && d < wipeDistMin)
+            {
+                wipeDistMin = d;
+                bestAge = life;
+            }
+            if (b.w < 0.5) break;
+        }
+        float organic = (noise2(wPos * 24.0) - 0.5) * 0.052
+                      + (noise2(wPos * 68.0 + 3.1) - 0.5) * 0.024;
+        wipeTrail = (1.0 - smoothstep(0.048, 0.178, wipeDistMin + organic)) * bestAge;
+        meltEdge = exp2(-pow((wipeDistMin + organic - 0.125) * 24.0, 2.0)) * bestAge;
+    }
+    float cursorClear = exp2(-dot(delta, delta) * 18.0) * Interactive;
+    float clearFrost = saturate(max(max(cursorClear * 0.85, wipeTrail * 1.08), mistPart * 0.95) + selMask * 0.65);
+    float paneDist = length((vUv - float2(0.50, 0.54)) * float2(1.18, 1.32));
+    float icePattern = noise2(wPos * 46.0) * 0.55 + noise2(wPos * 112.0 + 3.7) * 0.45;
+    // Richer frosted window pane across edges & upper frame so wiping gives the exact glass_rain WOW!
+    float frostMask = smoothstep(0.28, 0.92, paneDist + (icePattern - 0.5) * 0.24) * (1.0 - clearFrost);
+
+    // 10-tap golden-angle frosted glass blur where frost sits vs razor-sharp needles where wiped!
     float3 col = win_sample_plate(uv);
+    [branch] if (frostMask > 0.04)
+    {
+        float blurR = frostMask * 0.0056;
+        float2 aspectR = float2(blurR * 1.77778 / max(VirtualAspect, 1.0), blurR * 1.65);
+        float3 bCol = col * 0.16;
+        float wSum = 0.16;
+        [unroll] for (int k = 0; k < 10; ++k)
+        {
+            float fk = (float)k;
+            float ang = fk * 2.3999632 + 0.4;
+            float rad = sqrt((fk + 0.5) / 10.0);
+            bCol += win_sample_plate(uv + float2(cos(ang), sin(ang)) * rad * aspectR);
+            wSum += 1.0;
+        }
+        col = lerp(col, bCol / wSum, saturate(frostMask * 1.08));
+    }
 
     // Preserve the rich native contrast & crisp frost texture of the user's HD forest plate.
     float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
@@ -224,6 +280,25 @@ float3 scene_winter_glow(float2 vUv, float2 wPos, float t, float audio,
     float3 graded = lerp(deepShadow, midSlate, smoothstep(0.06, 0.42, lum));
     graded = lerp(graded, mistLight, smoothstep(0.42, 0.88, lum));
     col = lerp(col * float3(0.93, 0.97, 1.01), graded, 0.22);
+
+    // Subtle crepuscular cold light shafts sweeping slowly through upper misty treetops!
+    float shaftCoord = wPos.x * 1.65 + vUv.y * 0.55 - t * 0.015;
+    float shafts = smoothstep(0.42, 0.88, fbm3(float2(shaftCoord, 0.35 + t * 0.008)))
+                 * smoothstep(0.68, 0.05, vUv.y) * smoothstep(0.0, 0.22, vUv.x) * smoothstep(1.0, 0.78, vUv.x);
+    col += float3(0.70, 0.80, 0.86) * shafts * (0.065 + 0.04 * Bloom + 0.05 * energy.y);
+
+    // Subtle distant warm Nordic cabin / lantern lights flickering faintly deep among the spruces
+    // (blurred softly through frost & revealed crisp when you wipe the glass — just like glass_rain!).
+    float2 lan1 = (vUv - float2(0.325, 0.742)) * float2(VirtualAspect, 1.0);
+    float2 lan2 = (vUv - float2(0.692, 0.718)) * float2(VirtualAspect, 1.0);
+    float flk1 = 0.78 + 0.22 * sin(t * 1.7 + sin(t * 0.53) * 2.0);
+    float flk2 = 0.82 + 0.18 * cos(t * 1.3 + 1.4);
+    float clarity = lerp(0.38, 1.18, saturate(clearFrost * 1.15));
+    float lHalo1 = exp2(-dot(lan1, lan1) * lerp(280.0, 920.0, clearFrost)) * 0.22 * flk1 * clarity;
+    float lCore1 = exp2(-dot(lan1, lan1) * lerp(2200.0, 12000.0, clearFrost)) * 0.52 * flk1 * clarity;
+    float lHalo2 = exp2(-dot(lan2, lan2) * lerp(360.0, 1150.0, clearFrost)) * 0.17 * flk2 * clarity;
+    float lCore2 = exp2(-dot(lan2, lan2) * lerp(2600.0, 14000.0, clearFrost)) * 0.42 * flk2 * clarity;
+    col += float3(1.00, 0.66, 0.30) * (lHalo1 + lCore1 + lHalo2 + lCore2) * (1.0 + 0.28 * energy.x);
 
     // Subtle upper atmospheric glow pool filtering through the fog.
     float2 lightPool = (vUv - float2(0.46 + 0.05 * sin(t * 0.18), 0.12)) * float2(0.95, 1.45);
@@ -253,15 +328,15 @@ float3 scene_winter_glow(float2 vUv, float2 wPos, float t, float audio,
     float f2 = fbm3(fogUv2);
     float mistBandUpper = smoothstep(0.68, 0.10, vUv.y);
     float mistBandMid   = exp2(-pow((vUv.y - 0.48) * 3.4, 2.0));
-    float mistDensity = (smoothstep(0.32, 0.82, f1) * mistBandUpper * 0.20
-                       + smoothstep(0.38, 0.86, f2) * mistBandMid * 0.14) * clearFactor;
-    float3 fogCol = lerp(float3(0.36, 0.45, 0.50), float3(0.74, 0.80, 0.84), mistBandUpper);
+    float mistDensity = (smoothstep(0.32, 0.82, f1) * mistBandUpper * 0.14
+                       + smoothstep(0.38, 0.86, f2) * mistBandMid * 0.11) * clearFactor;
+    float3 fogCol = lerp(float3(0.34, 0.43, 0.49), float3(0.68, 0.75, 0.80), mistBandUpper);
     col = lerp(col, fogCol, saturate(mistDensity));
 
-    // Gentle dark-slate bottom & side depth so frosted dock & white icons pop cleanly.
-    col = pow(max(col, 0.0), 1.04);
-    col *= 1.0 - 0.26 * smoothstep(0.65, 1.0, vUv.y);
-    col *= 1.0 - 0.12 * smoothstep(0.55, 1.20, length((vUv - 0.5) * float2(1.1, 1.0)));
+    // Gentle dark-slate bottom & side depth + richer wet-glass contrast inside wiped path!
+    col = pow(max(col, 0.0), 1.04 + clearFrost * 0.14);
+    col *= 1.0 - 0.28 * smoothstep(0.64, 1.0, vUv.y);
+    col *= 1.0 - 0.14 * smoothstep(0.55, 1.20, length((vUv - 0.5) * float2(1.1, 1.0)));
 
     float bgLum = dot(col, float3(0.2126, 0.7152, 0.0722));
 
@@ -294,8 +369,24 @@ float3 scene_winter_glow(float2 vUv, float2 wPos, float t, float audio,
     float2 fgPos = wPos - breeze * 1.25 - clickAir * 1.25;
     col += win_flake_layer(fgPos, t, 4.6, 0.125, 0.018, 53.9, 0.935, 0.024, 0.048, 0.68, 0.24, bgLum, cursorField, energy.z, true);
 
-    // Subtle icy shimmer left by finger/cursor trail + click gust bursts.
-    col += float3(0.82, 0.92, 1.00) * (fingerDust.x * 0.05 + fingerDust.y * 0.24);
+    // Subtle wind-blown snow-powder gust brushing across snowy pine treetops (also lifted on bass hits!).
+    float gustCycle = saturate(pow(saturate(sin(t * 0.34 - wPos.x * 0.85)), 4.0) + energy.x * 0.28);
+    float gustZone = smoothstep(0.32, 0.62, vUv.y) * smoothstep(0.95, 0.62, vUv.y);
+    float gustNoise = fbm3(float2(wPos.x * 3.8 - t * 0.22, vUv.y * 2.8 + t * 0.04));
+    float snowDrift = smoothstep(0.38, 0.82, gustNoise) * gustCycle * gustZone * 0.20;
+    col = lerp(col, float3(0.78, 0.85, 0.90), snowDrift);
+
+    // Subtle crisp frost-clearing shimmer near resting cursor so hovering feels physically tactile.
+    float breathHalo = exp2(-dot(delta, delta) * 14.0) * Interactive * 0.045;
+    col += float3(0.84, 0.92, 1.00) * breathHalo;
+
+    // Delicate crystalline hoarfrost fern tint on frosted border (subtle rim, NEVER a white chalk outline!).
+    float frostCrystal = smoothstep(0.58, 0.95, noise2(wPos * 95.0) * 0.58 + noise2(wPos * 210.0 + 4.1) * 0.42) * frostMask;
+    col = lerp(col, col * 0.82 + float3(0.18, 0.25, 0.32), frostMask * 0.56);
+    col += float3(0.86, 0.95, 1.00) * (frostCrystal * 0.18 + meltEdge * 0.032 * (0.45 + 0.55 * icePattern));
+
+    // Subtle icy breath (remove discrete white circle stamps from fingerDust.y!).
+    col += float3(0.82, 0.92, 1.00) * (fingerDust.x * 0.025);
     col += burst;
     col += float3(0.76, 0.90, 1.00) * (ringGlow + selMask * 0.07 + selBorder * 0.28);
     return col;

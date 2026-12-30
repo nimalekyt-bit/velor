@@ -42,6 +42,9 @@ pub(super) fn poll_runtime_signals(
     if (events_dirty || fallback_due) && guard.refresh_apps() {
         rctx.scheduler.request_redraw();
     }
+    if events_dirty {
+        guard_maximized_windows(smoke_test, now, guard, surfaces);
+    }
     let layout_changed = !smoke_test
         && !guard.session_locked
         && !guard.game_guard_paused
@@ -94,11 +97,49 @@ struct ShellEvent {
     check_watchdog: bool,
     sync_layout: bool,
 }
+fn guard_maximized_windows(
+    smoke_test: bool,
+    now: Instant,
+    guard: &VelorAppState,
+    surfaces: &mut UiSurfaces,
+) {
+    if smoke_test
+        || guard.session_locked
+        || guard.game_guard_paused
+        || guard.config.layout != core_types::LayoutMode::DualBar
+        || guard.hidden_by_user
+        || (guard.config.taskbar_mode == core_types::TaskbarMode::ReplaceWindows
+            && !guard.replacement_ready)
+        || surfaces
+            .last_work_guard
+            .is_some_and(|t| now.duration_since(t).as_millis() < 1_200)
+    {
+        return;
+    }
+    surfaces.last_work_guard = Some(now);
+    let monitors = win_platform::display_topology::enumerate_monitors();
+    if monitors_lost_top(&monitors, guard) {
+        surfaces.work_schedule.retry();
+        return;
+    }
+    // Catch maximized framed apps (e.g. AyuGram / Telegram / Qt6) that slip
+    // above rcWork.top even when Windows did not reset rcWork itself.
+    for m in &monitors {
+        let on_display = m.is_primary || guard.config.display.multi_monitor_bars;
+        if on_display && !guard.fullscreen_on(m.id) && m.work_area.top > m.bounds.top {
+            win_platform::window_tracker::clamp_windows_to_work_area(m.work_area, m.bounds);
+        }
+    }
+}
+
 fn work_area_lost(guard: &VelorAppState) -> bool {
     if guard.config.layout != core_types::LayoutMode::DualBar || guard.hidden_by_user {
         return false;
     }
     let monitors = win_platform::display_topology::enumerate_monitors();
+    monitors_lost_top(&monitors, guard)
+}
+fn monitors_lost_top(monitors: &[core_types::MonitorInfo], guard: &VelorAppState) -> bool {
     monitors.iter().any(|m| {
         let on_display = m.is_primary || guard.config.display.multi_monitor_bars;
         on_display && !guard.fullscreen_on(m.id) && m.work_area.top <= m.bounds.top

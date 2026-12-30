@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
     GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_CAPTION, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 struct ClampCtx {
@@ -214,9 +214,11 @@ fn can_adjust_frame(
     outer: PhysicalRect,
     mon: PhysicalRect,
 ) -> bool {
-    // Some browsers and games keep WS_MAXIMIZE while switching to a
-    // borderless fullscreen popup. IsZoomed alone is insufficient.
-    if style & WS_POPUP.0 != 0 || style & WS_CAPTION.0 != WS_CAPTION.0 || outer == mon {
+    // Borderless popups (games, splash screens, video fullscreen) are never moved.
+    // Framed WS_POPUP | WS_CAPTION windows (AyuGram, Telegram, Discord, Qt6 custom
+    // titlebars) are ordinary maximized app windows and MUST stay below the top bar.
+    let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
+    if !has_caption || outer == mon {
         return false;
     }
     // Ignore spanning windows and stale DWM frames sampled mid-animation.
@@ -294,6 +296,7 @@ fn placement(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::WS_POPUP;
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> PhysicalRect {
         PhysicalRect {
             left,
@@ -318,6 +321,8 @@ mod tests {
         assert!(!can_adjust_frame(caption, mon, mon, mon));
         assert!(!can_adjust_frame(0, mon, mon, mon));
         assert!(!can_adjust_frame(caption | WS_POPUP.0, mon, mon, mon));
+        // AyuGram / Telegram / Qt6 framed maximized window: WS_POPUP | WS_CAPTION with outer != mon.
+        assert!(can_adjust_frame(0x97CF_0000, mon, outer, mon));
         let spanning = rect(-500, 0, 1850, 1080);
         assert!(!can_adjust_frame(caption, spanning, spanning, mon));
         assert!(!can_adjust_frame(caption, area().work, outer, mon));

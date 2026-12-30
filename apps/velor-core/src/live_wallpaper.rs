@@ -556,6 +556,18 @@ impl LiveWallpaperController {
         {
             renderer.set_sakura_petals_rgba(&rctx.gpu.device, 1024, 1024, &rgba);
         }
+        const AURORA_JPG: &[u8] = include_bytes!("../../../assets/previews/aurora_bg.jpg");
+        if let Some(rgba) =
+            win_platform::image_decode::decode_bytes_scaled_rgba(AURORA_JPG, 1920, 1080)
+        {
+            renderer.set_aurora_backdrop_rgba(&rctx.gpu.device, 1920, 1080, &rgba);
+        }
+        const SPACE_JPG: &[u8] = include_bytes!("../../../assets/previews/space_bg.jpg");
+        if let Some(rgba) =
+            win_platform::image_decode::decode_bytes_scaled_rgba(SPACE_JPG, 1920, 1080)
+        {
+            renderer.set_space_backdrop_rgba(&rctx.gpu.device, 1920, 1080, &rgba);
+        }
         let min_l = monitors.iter().map(|m| m.bounds.left).min().unwrap_or(0);
         let min_t = monitors.iter().map(|m| m.bounds.top).min().unwrap_or(0);
         let max_r = monitors
