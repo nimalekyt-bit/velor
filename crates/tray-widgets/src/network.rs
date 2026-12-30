@@ -5,7 +5,7 @@ mod proxy;
 mod wifi;
 pub use bluetooth::{Accessory, bluetooth_batteries};
 pub use proxy::{ManualProxy, manual_proxy, set_manual_proxy};
-pub use wifi::wifi_connected;
+pub use wifi::{ConnectionKind, active_connection_kind, wifi_connected};
 
 use windows::Win32::Networking::NetworkListManager::{
     INetworkListManager, NLM_CONNECTIVITY_IPV4_INTERNET, NLM_CONNECTIVITY_IPV6_INTERNET,

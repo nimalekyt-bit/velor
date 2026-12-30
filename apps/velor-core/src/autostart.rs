@@ -200,9 +200,9 @@ pub fn sync_work_area(smoke_test: bool, guard: &VelorAppState, surfaces: &mut Ui
         monitors=guard.monitors.len(), "sync_work_area");
     surfaces.prev_work_sig = Some(signature);
     surfaces.work_schedule = WorkAreaSchedule::default();
-    // A topology change or retry may require repairing rcWork. In
-    // those cases Windows already owns the placement transition for open apps.
-    if changed && layout_changed {
+    // Reflow maximized windows whenever rcWork was newly applied or repaired
+    // (including initial startup, recovery after fullscreen, or Explorer reset).
+    if changed {
         clamp_all_active_monitors(&surfaces.work_area, guard);
     }
 }

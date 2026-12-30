@@ -1,4 +1,5 @@
 use super::*;
+use tray_widgets::keyboard_layout::read_keyboard_layout_cached;
 use tray_widgets::media_smtc::media_change;
 use win_platform::keyboard_hook::caps_lock;
 use win_platform::power_monitor::{BrightnessWatch, brightness_percent};
@@ -7,6 +8,10 @@ pub(super) struct Feed {
     _brightness: Option<BrightnessWatch>,
     level: Option<u8>,
     caps: bool,
+    last_hkl: isize,
+    layout_checked: Instant,
+    on_battery: Option<bool>,
+    warned_low: bool,
     revision: u64,
 }
 impl Feed {
@@ -15,6 +20,10 @@ impl Feed {
             _brightness: watch.then(BrightnessWatch::subscribe).flatten(),
             level: brightness_percent(),
             caps: caps_lock(),
+            last_hkl: 0,
+            layout_checked: Instant::now(),
+            on_battery: None,
+            warned_low: false,
             revision: 0,
         }
     }
@@ -82,6 +91,25 @@ impl TopBarController {
             self.feed.caps = caps;
             self.island.notify(Notice::Caps(caps), now);
         }
+        // HSHELL_LANGUAGE does not fire reliably for Alt+Shift / Win+Space in
+        // Electron/Chrome/UWP apps, so run a zero-alloc HKL poll every 300ms.
+        if now.saturating_duration_since(self.feed.layout_checked)
+            >= std::time::Duration::from_millis(300)
+        {
+            self.feed.layout_checked = now;
+            let was_init = self.feed.last_hkl != 0;
+            if let Some(snap) = read_keyboard_layout_cached(&mut self.feed.last_hkl)
+                && snap.short_tag != self.layout_tag
+            {
+                let tag = snap.short_tag;
+                if was_init && !self.layout_tag.is_empty() {
+                    self.island.notify(Notice::Layout(tag.clone()), now);
+                }
+                self.layout_tag = tag;
+                self.compute_zones();
+                self.needs_redraw = true;
+            }
+        }
     }
     pub fn island_deadline(&self) -> Option<Instant> {
         self.island
@@ -89,6 +117,9 @@ impl TopBarController {
             .into_iter()
             .chain(self.popup.as_ref().and_then(|p| p.deadline()))
             .chain(Some(self.widget_deadline))
+            .chain(Some(
+                self.feed.layout_checked + std::time::Duration::from_millis(350),
+            ))
             .min()
             .filter(|_| self.visible)
     }
@@ -102,10 +133,39 @@ impl TopBarController {
             g.island_activity.download_percent,
             g.island_activity.recording,
         );
+        self.island
+            .set_privacy(g.privacy.camera, g.privacy.microphone);
+        if let Some(pct) = self.battery_pct {
+            let prev = self.feed.on_battery.replace(g.on_battery);
+            if prev.is_some() && prev != Some(g.on_battery) && !g.on_battery {
+                self.island.notify(
+                    Notice::Battery {
+                        pct,
+                        charging: true,
+                    },
+                    now,
+                );
+                self.feed.warned_low = false;
+            } else if g.on_battery && pct <= 20 && !self.feed.warned_low {
+                self.island.notify(
+                    Notice::Battery {
+                        pct,
+                        charging: false,
+                    },
+                    now,
+                );
+                self.feed.warned_low = true;
+            } else if !g.on_battery || pct > 25 {
+                self.feed.warned_low = false;
+            }
+        }
         self.island.set_battery(g.on_battery);
         let slot = self.island_slot(g.config.perf_hud_enabled);
         self.needs_redraw |= self
             .island
             .tick(now, dt, reduced, slot, self.scale, &g.audio_bands);
+        if self.island.take_chime() {
+            win_platform::live_desktop::play_alert_chime();
+        }
     }
 }

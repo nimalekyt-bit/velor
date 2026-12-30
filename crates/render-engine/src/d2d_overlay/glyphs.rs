@@ -5,6 +5,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_QUADRATIC_BEZIER_SEGMENT, ID2D1GeometrySink, ID2D1PathGeometry,
 };
 pub(super) struct Glyphs {
+    play: ID2D1PathGeometry,
     arrows: ID2D1PathGeometry,
     shield: ID2D1PathGeometry,
     gear: ID2D1PathGeometry,
@@ -50,11 +51,24 @@ fn circle(s: &ID2D1GeometrySink, r: f32) {
 impl Glyphs {
     pub fn create(factory: &ID2D1Factory1) -> windows::core::Result<Self> {
         Ok(Self {
+            play: path(factory, play)?,
             arrows: path(factory, arrows)?,
             shield: path(factory, shield)?,
             gear: path(factory, gear)?,
             sun: path(factory, sun)?,
         })
+    }
+}
+fn play(s: &ID2D1GeometrySink) {
+    // Optically centered filled rounded triangle matching SF Symbols play.fill.
+    unsafe {
+        s.BeginFigure(p(-3.8, -5.8), D2D1_FIGURE_BEGIN_FILLED);
+        s.AddBezier(&bez([-3.8, -6.5], [-3.2, -6.8], [-2.5, -6.4]));
+        s.AddLine(p(5.2, -1.0));
+        s.AddBezier(&bez([5.9, -0.4], [5.9, 0.4], [5.2, 1.0]));
+        s.AddLine(p(-2.5, 6.4));
+        s.AddBezier(&bez([-3.2, 6.8], [-3.8, 6.5], [-3.8, 5.8]));
+        s.EndFigure(D2D1_FIGURE_END_CLOSED);
     }
 }
 fn arrows(s: &ID2D1GeometrySink) {
@@ -127,6 +141,7 @@ pub(super) fn draw(
     }
     let glyphs = &renderer.glyphs;
     let geometry = match kind {
+        OverlayGlyph::MediaPlay => &glyphs.play,
         OverlayGlyph::MediaPrevious | OverlayGlyph::MediaNext => &glyphs.arrows,
         OverlayGlyph::Shield => &glyphs.shield,
         OverlayGlyph::Gear => &glyphs.gear,
@@ -148,7 +163,10 @@ pub(super) fn draw(
             M32: cy,
         });
         let brush = renderer.set_brush(color);
-        if matches!(kind, OverlayGlyph::MediaPrevious | OverlayGlyph::MediaNext) {
+        if matches!(
+            kind,
+            OverlayGlyph::MediaPlay | OverlayGlyph::MediaPrevious | OverlayGlyph::MediaNext
+        ) {
             renderer.ctx.FillGeometry(geometry, brush, None);
         } else {
             renderer
@@ -171,6 +189,12 @@ mod tests {
                 let r = path.GetWidenedBounds(1.4, None, None, 0.1).unwrap();
                 assert!(r.left >= -8. && r.right <= 8. && r.top >= -8. && r.bottom <= 8.);
             }
+            assert!(
+                g.play
+                    .FillContainsPoint(p(0., 0.), None, 0.1)
+                    .unwrap()
+                    .as_bool()
+            );
             assert!(
                 g.arrows
                     .FillContainsPoint(p(-3., 0.), None, 0.1)

@@ -39,6 +39,8 @@ window.VelorStage = (() => {
     aurora_wave: ["assets/previews/live_aurora.png", "Aurora Wave"],
     glass_rain: ["assets/previews/live_rain.png", "Glass Rain"],
     star_parallax: ["assets/previews/live_stars.png", "Deep Cosmos"],
+    sakura_bloom: ["assets/previews/live_sakura.png", "Sakura Twilight"],
+    winter_glow: ["assets/previews/live_winter.png", "Winter Snow"],
   };
 
   const audio = stageAudio({
@@ -173,10 +175,11 @@ window.VelorStage = (() => {
     needsLayout = true;
     if (theme && theme.tint) {
       const src = cfg.dock_tint_enabled && cfg.dock_tint_color ? cfg.dock_tint_color : theme.tint;
-      const r = Math.round(src[0] * 255);
-      const g = Math.round(src[1] * 255);
-      const b = Math.round(src[2] * 255);
-      document.documentElement.style.setProperty("--glass-tint", `${r}, ${g}, ${b}`);
+      const tintVal = `${Math.round(src[0] * 255)}, ${Math.round(src[1] * 255)}, ${Math.round(src[2] * 255)}`;
+      if (document.documentElement.dataset.glassTint !== tintVal) {
+        document.documentElement.dataset.glassTint = tintVal;
+        document.documentElement.style.setProperty("--glass-tint", tintVal);
+      }
     }
     // Dock appearance sliders reflected live inside the preview capsule.
     const finish=cfg.finish||"theme";
@@ -216,11 +219,18 @@ window.VelorStage = (() => {
     g.addColorStop(1, "rgba(0,0,0,0)");
     fxCtx.fillStyle = g;
     fxCtx.fillRect(0, 0, fw, fh);
-    if (stage.dataset.wall === "star_parallax" || stage.dataset.wall === "aurora_wave") {
+    if (stage.dataset.wall === "star_parallax" || stage.dataset.wall === "aurora_wave" || stage.dataset.wall === "winter_glow") {
       for (let i = 1; i <= 42*(sample.live_wallpaper_detail ?? 1); i++) {
         fxCtx.fillStyle = "rgba(255,255,255,"+(0.36+0.33*Math.sin(t*1.2+i*18))+")";
         fxCtx.beginPath();
         fxCtx.arc((fw*(i*0.618%1)+t*(1+i%3))%fw,fh*(i*0.413%1),i%6 ? 0.75 : 1.4,0,Math.PI*2);
+        fxCtx.fill();
+      }
+    } else if (stage.dataset.wall === "sakura_bloom") {
+      for (let i = 1; i <= 26*(sample.live_wallpaper_detail ?? 1); i++) {
+        fxCtx.fillStyle = "rgba(255,190,215,"+(0.34+0.30*Math.sin(t*1.1+i*9))+")";
+        fxCtx.beginPath();
+        fxCtx.ellipse((fw*(i*0.573%1)+t*(6+i%4))%fw,(fh*(i*0.389%1)+t*(9+i%5))%fh,2.4,1.3,t*.8+i,0,Math.PI*2);
         fxCtx.fill();
       }
     }
@@ -262,7 +272,7 @@ window.VelorStage = (() => {
       args.push(...audio.energy.map(x=>cfg.live_wallpaper_audio?Math.min(1,x*(cfg.spectrum_strength??1)):0));
       for(const [x,y,at] of contacts)if(now-at<1400)args.push(x,y,Math.max(0,now-at)*.001,1);
     }
-    inFlight=true;nextRender=now+1000/30-1;
+    inFlight=true;nextRender=now+1000/20-1;
     fetch("/scene.rgba?"+(custom?"custom,":"")+args.map(n=>Number(n??1).toFixed(4)).join(","),{cache:"no-store",signal:AbortSignal.timeout(4500)})
       .then(r=>{if(!r.ok)throw Error("preview");return r.arrayBuffer()})
       .then(data=>{
@@ -366,6 +376,7 @@ window.VelorStage = (() => {
   new ResizeObserver(()=>{if(stage.clientWidth && getCfg && sample)sync(sample,lastTheme);}).observe(stage);
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) invalidate(); }).observe(stage);
   bg.onerror = () => { if (bg.getAttribute("src") !== "assets/sonoma.jpg") bg.src = "assets/sonoma.jpg"; };
+  let panRaf = 0, panX = 0, panY = 0;
   stage.addEventListener("pointermove", ev => {
     if (stage.classList.contains("reduced")) return;
     const box = stage.getBoundingClientRect();
@@ -375,14 +386,21 @@ window.VelorStage = (() => {
     if(contacts.length && now-contacts[0][2]>350)contacts.length=0;
     if(!contacts.length||now-contacts[0][2]>=60){contacts.unshift([...pointer,now]);contacts.length=Math.min(12,contacts.length);}
     const strength = sample?.live_wallpaper_interactive ?? 1;
-    stage.style.setProperty("--pan-x", (0.5-(ev.clientX-box.left)/box.width)*12*strength+"px");
-    stage.style.setProperty("--pan-y", (0.5-(ev.clientY-box.top)/box.height)*8*strength+"px");
-  });
+    panX = (0.5 - pointer[0]) * 12 * strength;
+    panY = (0.5 - pointer[1]) * 8 * strength;
+    if (!panRaf) {
+      panRaf = requestAnimationFrame(() => {
+        panRaf = 0;
+        stage.style.setProperty("--pan-x", panX.toFixed(1) + "px");
+        stage.style.setProperty("--pan-y", panY.toFixed(1) + "px");
+      });
+    }
+  }, { passive: true });
   capsule.addEventListener("mousemove", (ev) => {
     const r = stage.getBoundingClientRect();
-    invalidate();
     hoverX = ["left","right"].includes(stage.dataset.edge)?ev.clientY-r.top:ev.clientX-r.left;
-  });
+    invalidate();
+  }, { passive: true });
   capsule.addEventListener("mouseleave", () => { hoverX = null; hoveredIdx = -1; tooltip.classList.remove("show"); invalidate(); });
   window.addEventListener("resize", () => { needsLayout = true; invalidate(); }, { passive: true });
 

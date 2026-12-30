@@ -44,6 +44,9 @@ pub struct LiveWallpaperRenderer {
     cb: ID3D11Buffer,
     sampler: ID3D11SamplerState,
     rain_srv: Option<ID3D11ShaderResourceView>,
+    sakura_srv: Option<ID3D11ShaderResourceView>,
+    winter_srv: Option<ID3D11ShaderResourceView>,
+    sakura_petals_srv: Option<ID3D11ShaderResourceView>,
 }
 
 impl LiveWallpaperRenderer {
@@ -74,19 +77,21 @@ impl LiveWallpaperRenderer {
                 cb,
                 sampler,
                 rain_srv: None,
+                sakura_srv: None,
+                winter_srv: None,
+                sakura_petals_srv: None,
             })
         }
     }
 
-    pub fn set_rain_backdrop_rgba(
-        &mut self,
+    fn create_backdrop_srv(
         device: &ID3D11Device,
         width: u32,
         height: u32,
         rgba: &[u8],
-    ) {
+    ) -> Option<ID3D11ShaderResourceView> {
         if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
-            return;
+            return None;
         }
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
@@ -107,7 +112,7 @@ impl LiveWallpaperRenderer {
             SysMemPitch: width * 4,
             SysMemSlicePitch: 0,
         };
-        // SAFETY: Uploading caller-owned RGBA8 backdrop texture for GlassRain refraction sampling.
+        // SAFETY: Uploading caller-owned RGBA8 backdrop texture for live wallpaper shader sampling.
         unsafe {
             let mut tex = None;
             if device
@@ -120,9 +125,58 @@ impl LiveWallpaperRenderer {
                     .CreateShaderResourceView(&t, None, Some(&mut srv))
                     .is_ok()
                 {
-                    self.rain_srv = srv;
+                    return srv;
                 }
             }
+        }
+        None
+    }
+
+    pub fn set_rain_backdrop_rgba(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if let Some(srv) = Self::create_backdrop_srv(device, width, height, rgba) {
+            self.rain_srv = Some(srv);
+        }
+    }
+
+    pub fn set_sakura_backdrop_rgba(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if let Some(srv) = Self::create_backdrop_srv(device, width, height, rgba) {
+            self.sakura_srv = Some(srv);
+        }
+    }
+
+    pub fn set_winter_backdrop_rgba(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if let Some(srv) = Self::create_backdrop_srv(device, width, height, rgba) {
+            self.winter_srv = Some(srv);
+        }
+    }
+
+    pub fn set_sakura_petals_rgba(
+        &mut self,
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        if let Some(srv) = Self::create_backdrop_srv(device, width, height, rgba) {
+            self.sakura_petals_srv = Some(srv);
         }
     }
 
@@ -154,11 +208,15 @@ impl LiveWallpaperRenderer {
             context.PSSetShader(&self.ps, None);
             context.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
             context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-            if let Some(ref srv) = self.rain_srv {
-                context.PSSetShaderResources(0, Some(&[Some(srv.clone())]));
-            }
+            let srvs: [Option<ID3D11ShaderResourceView>; 4] = [
+                self.rain_srv.clone(),
+                self.sakura_srv.clone(),
+                self.winter_srv.clone(),
+                self.sakura_petals_srv.clone(),
+            ];
+            context.PSSetShaderResources(0, Some(&srvs));
             context.Draw(3, 0);
-            let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
+            let null_srv: [Option<ID3D11ShaderResourceView>; 4] = [None, None, None, None];
             context.PSSetShaderResources(0, Some(&null_srv));
         }
     }

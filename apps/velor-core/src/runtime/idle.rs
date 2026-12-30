@@ -14,6 +14,9 @@ pub(super) struct LoopClock {
     last_tick: Instant,
     pub last_win_poll: Instant,
     pub last_idle_glow: Instant,
+    pub last_capture_change: Instant,
+    pub last_frame_at: Instant,
+    pub capture_watch: win_platform::capture_watch::CaptureToolWatch,
     pub battery: bool,
     power_checked: Instant,
     power_watch: Option<win_platform::power_monitor::state_watch::Watch>,
@@ -30,6 +33,9 @@ impl LoopClock {
             last_tick: now,
             last_win_poll: now,
             last_idle_glow: now,
+            last_capture_change: now,
+            last_frame_at: now,
+            capture_watch: win_platform::capture_watch::CaptureToolWatch::default(),
             battery: super::query_power_state().on_battery,
             power_checked: now,
             power_watch: win_platform::power_monitor::state_watch::Watch::subscribe(),
@@ -117,9 +123,10 @@ impl LoopClock {
             || g.dragging_index.is_some()
             || ui.top_bar.as_ref().is_some_and(|bar| bar.hovering)
             || ui.multi_mon.animating()
-            || (g.audio_peak > 0.015 && !g.session_locked && !g.game_guard_paused)
         {
             delay = delay.min(Duration::from_millis(8));
+        } else if let Some(audio_dt) = audio_interval(g, ui) {
+            delay = delay.min(audio_dt);
         }
         self.sync_edges(g);
         // F11 may change the frame in place without changing the foreground
@@ -184,6 +191,66 @@ impl LoopClock {
         )
     }
 }
+fn audio_interval(g: &VelorAppState, ui: &UiSurfaces) -> Option<Duration> {
+    if g.audio_peak <= 0.015 || g.session_locked || g.game_guard_paused {
+        return None;
+    }
+    let dock_audio = (!g.hidden_by_user && !g.auto_hidden)
+        && (g.config.audio_reactive_dock || g.config.audio_light);
+    let bar_audio = ui.top_bar.is_some() && g.config.audio_header;
+    let wp_audio = g.config.live_wallpaper_audio
+        && g.config.live_wallpaper_mode != config::schema::LiveWallpaperMode::Off;
+    if !dock_audio && !bar_audio && !wp_audio {
+        return None;
+    }
+    let hz = g
+        .monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .map_or(60, |m| m.refresh_hz)
+        .clamp(60, 120);
+    Some(Duration::from_micros(1_000_000 / u64::from(hz)))
+}
+
+impl LoopClock {
+    pub(super) fn sync_capture(
+        &mut self,
+        args: &crate::cli::CliArgs,
+        now: Instant,
+        host: &win_platform::window_host::HostWindow,
+        theme: &config::ThemeConfig,
+        guard: &mut VelorAppState,
+        rctx: &mut crate::frame_render::RenderContext,
+    ) {
+        if args.smoke_test || args.live_backdrop {
+            return;
+        }
+        let changed = self.capture_watch.poll(now);
+        let friendly = guard.config.screenshot_friendly || self.capture_watch.is_active();
+        let next = crate::event_dispatch::should_use_capture(
+            theme.material,
+            args.live_backdrop,
+            friendly,
+            rctx.capture_allowed,
+        );
+        if next != rctx.use_capture {
+            rctx.use_capture = next;
+            host.set_exclude_from_capture(next);
+            guard.backdrop_refresh_requested = true;
+            if let Some(ref mut cap) = rctx.capture {
+                cap.invalidate();
+            }
+            rctx.scheduler.request_redraw();
+            tracing::info!(
+                capture_tool_active = self.capture_watch.is_active(),
+                live_capture = next,
+                changed,
+                "auto-adjusted capture affinity"
+            );
+        }
+    }
+}
+
 pub(crate) fn minute_delay() -> Duration {
     let elapsed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

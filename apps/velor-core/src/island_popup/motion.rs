@@ -7,31 +7,46 @@ pub(super) struct Motion {
     pub art: Spring,
     pub content: Spring,
     pub accent: [Spring; 3],
-    pub hover: [Spring; 9],
-    pub press: [Spring; 9],
+    pub hover: [Spring; 13],
+    pub press: [Spring; 13],
 }
-fn step(s: &mut Spring, target: f32, dt: f32, reduced: bool, shape: bool) -> bool {
+fn step_spring(s: &mut Spring, target: f32, dt: f32, reduced: bool, params: SpringParams) -> bool {
     let old = *s;
     if reduced {
         *s = Spring::new(target);
     } else {
         s.set_target(target);
-        s.step(
-            dt,
-            if shape {
-                SpringParams {
-                    stiffness: 440.,
-                    damping: 38.,
-                }
-            } else {
-                SpringParams {
-                    stiffness: 320.,
-                    damping: 36.,
-                }
-            },
-        );
+        s.step(dt, params);
     }
     old != *s
+}
+fn step_shape(s: &mut Spring, target: f32, dt: f32, reduced: bool, closing: bool) -> bool {
+    // Asymmetric Apple iOS ProMotion spring physics:
+    // lively elastic open (~0.40s feel) and crisper, tighter close (~0.30s feel).
+    let params = if closing {
+        SpringParams {
+            stiffness: 560.,
+            damping: 46.,
+        }
+    } else {
+        SpringParams {
+            stiffness: 400.,
+            damping: 32.,
+        }
+    };
+    step_spring(s, target, dt, reduced, params)
+}
+fn step(s: &mut Spring, target: f32, dt: f32, reduced: bool, _shape: bool) -> bool {
+    step_spring(
+        s,
+        target,
+        dt,
+        reduced,
+        SpringParams {
+            stiffness: 320.,
+            damping: 36.,
+        },
+    )
 }
 impl Motion {
     pub fn new(width: f32, accent: [f32; 3]) -> Self {
@@ -42,8 +57,8 @@ impl Motion {
             art: Spring::new(0.90),
             content: Spring::new(0.),
             accent: accent.map(Spring::new),
-            hover: [Spring::new(0.); 9],
-            press: [Spring::new(0.); 9],
+            hover: [Spring::new(0.); 13],
+            press: [Spring::new(0.); 13],
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -59,26 +74,26 @@ impl Motion {
         hover: Option<usize>,
         press: Option<usize>,
     ) -> bool {
-        let mut dirty = step(
+        let mut dirty = step_shape(
             &mut self.width,
             if closing { 88. } else { width },
             dt,
             reduced,
-            true,
+            closing,
         );
-        dirty |= step(
+        dirty |= step_shape(
             &mut self.height,
             if closing { 22. } else { height },
             dt,
             reduced,
-            true,
+            closing,
         );
-        dirty |= step(
+        dirty |= step_shape(
             &mut self.radius,
             if closing { 11. } else { 20. },
             dt,
             reduced,
-            true,
+            closing,
         );
         dirty |= step(
             &mut self.art,
@@ -88,12 +103,21 @@ impl Motion {
             false,
         );
         let ready =
-            !closing && self.width.value >= width * 0.8 && self.height.value >= height * 0.70;
-        dirty |= step(&mut self.content, f32::from(ready), dt, reduced, false);
+            !closing && self.width.value >= width * 0.68 && self.height.value >= height * 0.58;
+        dirty |= step_spring(
+            &mut self.content,
+            f32::from(ready),
+            dt,
+            reduced,
+            SpringParams {
+                stiffness: 620.,
+                damping: 44.,
+            },
+        );
         for (s, t) in self.accent.iter_mut().zip(accent) {
             dirty |= step(s, t, dt, reduced, false);
         }
-        for i in 0..9 {
+        for i in 0..13 {
             dirty |= step(
                 &mut self.hover[i],
                 f32::from(!closing && hover == Some(i)),

@@ -127,6 +127,7 @@ pub fn push_indicator_preview_cards(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn push_live_bg_cards(
     y: f32,
     active_mode: LiveWallpaperMode,
@@ -167,9 +168,21 @@ pub fn push_live_bg_cards(
             [0.22, 0.20, 0.48],
             [0.05, 0.06, 0.14],
         ),
+        (
+            i18n.text("live-bg-sakura"),
+            LiveWallpaperMode::SakuraBloom,
+            [0.94, 0.56, 0.72],
+            [0.26, 0.10, 0.22],
+        ),
+        (
+            i18n.text("live-bg-winter"),
+            LiveWallpaperMode::WinterGlow,
+            [0.34, 0.58, 0.88],
+            [0.06, 0.12, 0.24],
+        ),
     ];
-    let gap = 10.0;
-    let w = (CONTENT_W - gap * 4.0) / 5.0;
+    let gap = 8.0;
+    let w = (CONTENT_W - gap * 6.0) / 7.0;
     let h = 64.0;
 
     for (i, (label, mode, top, bot)) in modes.into_iter().enumerate() {
@@ -213,6 +226,7 @@ pub fn push_live_bg_cards(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn push_scene_motif(
     mode: LiveWallpaperMode,
     cx: f32,
@@ -268,6 +282,36 @@ fn push_scene_motif(
                 (2.0, -7.0, 2.5),
                 (16.0, 3.0, 1.5),
                 (-6.0, 6.0, 1.2),
+            ] {
+                cmds.push(OverlayDrawCmd::Circle {
+                    cx: (cx + dx) * s,
+                    cy: (cy + dy) * s,
+                    r: r * s,
+                    fill: white,
+                });
+            }
+        }
+        LiveWallpaperMode::SakuraBloom => {
+            for (dx, dy, r) in [
+                (-14.0_f32, -4.0_f32, 2.6_f32),
+                (0.0, 2.0, 3.0),
+                (14.0, -5.0, 2.2),
+                (7.0, 6.0, 1.8),
+            ] {
+                cmds.push(OverlayDrawCmd::Circle {
+                    cx: (cx + dx) * s,
+                    cy: (cy + dy) * s,
+                    r: r * s,
+                    fill: [1.0, 0.78, 0.88, 0.88 * a],
+                });
+            }
+        }
+        LiveWallpaperMode::WinterGlow => {
+            for (dx, dy, r) in [
+                (-14.0_f32, -5.0_f32, 2.0_f32),
+                (-2.0, 5.0, 1.6),
+                (11.0, -4.0, 2.3),
+                (14.0, 6.0, 1.4),
             ] {
                 cmds.push(OverlayDrawCmd::Circle {
                     cx: (cx + dx) * s,

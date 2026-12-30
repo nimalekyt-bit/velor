@@ -117,6 +117,7 @@ pub enum OverlayDrawCmd {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayGlyph {
+    MediaPlay,
     MediaPrevious,
     MediaNext,
     Shield,

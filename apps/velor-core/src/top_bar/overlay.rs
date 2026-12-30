@@ -16,6 +16,7 @@ fn notification_icon(rect: [f32; 4], s: f32, fg: [f32; 4], cmds: &mut Vec<Overla
 #[derive(Default)]
 pub(super) struct LocalInk {
     pub(super) map: ContrastMap,
+    bar: Contrast,
     text: [Contrast; 18],
     tint: [f32; 4],
     fallback: f32,
@@ -23,6 +24,7 @@ pub(super) struct LocalInk {
     dt: f32,
     last: Option<Instant>,
     uncertain: bool,
+    scrim_enabled: bool,
 }
 impl LocalInk {
     pub fn prepare(
@@ -45,11 +47,23 @@ impl LocalInk {
             tint
         };
         self.fallback = g.background_luma;
+        self.scrim_enabled = g.config.top_bar_scrim;
         // With desktop duplication off, a fully transparent bar may have a
         // window instead of the sampled wallpaper behind it. Protect both extremes.
         self.uncertain = g.config.top_bar_transparent && cap.is_none_or(|c| !c.desktop_frame);
     }
-    fn resolve(&mut self, index: usize, rect: [f32; 4]) -> Ink {
+    fn resolve_bar(&mut self, sw: f32, sh: f32) -> Ink {
+        let mut sample = self.map.sample([0., 0., sw, sh], self.fallback);
+        if self.uncertain {
+            sample = Sample {
+                low: 0.,
+                high: 1.,
+                ..sample
+            };
+        }
+        self.bar.resolve(sample, self.tint, self.dt, self.reduced)
+    }
+    fn resolve(&mut self, index: usize, rect: [f32; 4], unified_fg: [f32; 4]) -> Ink {
         let mut sample = self.map.sample(rect, self.fallback);
         if self.uncertain {
             sample = Sample {
@@ -58,7 +72,24 @@ impl LocalInk {
                 ..sample
             };
         }
-        self.text[index].resolve(sample, self.tint, self.dt, self.reduced)
+        let local = self.text[index].resolve(sample, self.tint, self.dt, self.reduced);
+        // Keep one cohesive macOS-style ink color across the whole bar.
+        // Only apply a subtle protective scrim when enabled and a single zone clashes.
+        let scrim = if !self.scrim_enabled {
+            [0.; 4]
+        } else if (local.fg[0] - unified_fg[0]).abs() > 0.35 && !self.uncertain {
+            if unified_fg[0] > 0.5 {
+                [0.05, 0.08, 0.14, 0.34]
+            } else {
+                [0.95, 0.97, 1.0, 0.36]
+            }
+        } else {
+            local.scrim
+        };
+        Ink {
+            fg: unified_fg,
+            scrim,
+        }
     }
 }
 fn scrim(cmds: &mut Vec<OverlayDrawCmd>, rect: [f32; 4], fill: [f32; 4], scale: f32) {
@@ -87,9 +118,10 @@ impl TopBarController {
         } else {
             theme.rim_color
         };
+        let bar_fg = self.contrast.resolve_bar(sw as f32, h).fg;
         let app_w = (self.active_app.chars().take(18).count() as f32 * 7.6 + 18.).clamp(64., 155.);
         let rect = [5. * s, 0., (37. + app_w) * s, h];
-        let ink = self.contrast.resolve(16, rect);
+        let ink = self.contrast.resolve(16, rect, bar_fg);
         scrim(&mut layers, rect, ink.scrim, s);
         let mut cmds = self.build_header_cmds(s, sw as f32, h, ink.fg, rim);
         let (vol, muted) = self
@@ -100,7 +132,7 @@ impl TopBarController {
                 continue;
             }
             let rect = [x1 * s, 0., (x2 - x1) * s, h];
-            let ink = self.contrast.resolve(zone as usize, rect);
+            let ink = self.contrast.resolve(zone as usize, rect, bar_fg);
             scrim(&mut layers, rect, ink.scrim, s);
             if matches!(zone, TopZone::File | TopZone::View | TopZone::Windows) {
                 for c in &mut cmds {
@@ -137,7 +169,7 @@ impl TopBarController {
                 privacy::decorate(zone, self.privacy, rect, s, first, &mut cmds);
             }
         }
-        self.hud(guard, theme, &mut layers, &mut cmds);
+        self.hud(guard, theme, bar_fg, &mut layers, &mut cmds);
         layers.append(&mut cmds);
         crate::dock_fx::spectrum::header(guard, theme, s, [sw as f32, h], &self.zones, &mut layers);
         layers
@@ -147,6 +179,7 @@ impl TopBarController {
         &mut self,
         guard: &VelorAppState,
         theme: &ThemeConfig,
+        bar_fg: [f32; 4],
         layers: &mut Vec<OverlayDrawCmd>,
         cmds: &mut Vec<OverlayDrawCmd>,
     ) {
@@ -156,7 +189,7 @@ impl TopBarController {
             && let Some(&(_, tx1, _)) = self.zones.iter().find(|&&(z, _, _)| z == TopZone::Tray)
         {
             let rect = [(tx1 - 174.) * s, 0., 166. * s, h];
-            let ink = self.contrast.resolve(17, rect);
+            let ink = self.contrast.resolve(17, rect, bar_fg);
             scrim(layers, rect, ink.scrim, s);
             let snap = guard.snapshot(theme.material);
             push_perf_hud_pill(
@@ -222,8 +255,17 @@ impl TopBarController {
         if let Some(art) = self.island.art_icon()
             && let Some(area) = self.island.art_rect()
         {
+            let radius = if self.island.orb()[2] > 0.
+                && area[0]
+                    > self.island.rect().unwrap_or([0.; 4])[0]
+                        + self.island.rect().unwrap_or([0.; 4])[2] * 0.5
+            {
+                area[2] * 0.5
+            } else {
+                3.5 * self.scale
+            };
             rctx.render_engine
-                .draw_cover(ctx, target, art.srv, area, 4. * self.scale, 1.);
+                .draw_cover(ctx, target, art.srv, area, radius, 1.);
         }
         cmds.clear();
         self.island.draw(&mut cmds, [0.986, 0.993, 1., 1.], i18n);

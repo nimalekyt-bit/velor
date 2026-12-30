@@ -254,6 +254,7 @@ fn run_event_loop(
         if guard.shutdown_requested {
             break;
         }
+        clock.sync_capture(args, now, host, theme, &mut guard, rctx);
         crate::device_recovery::sync_shortcut(args.smoke_test, host, &mut guard);
         switcher.tick(&mut guard, &mon, theme, rctx, dt);
         let Some(delay) = step_frame_and_surfaces(
@@ -371,6 +372,9 @@ fn step_frame_and_surfaces(
         rctx.scheduler.request_redraw();
     }
     let active = spring_active || icon_spring_active || theme_morphing || fx_active;
+    if dirty > 0 || active || guard.cursor_local_dip.is_some() {
+        clock.last_capture_change = now;
+    }
     let delay = tick_render_or_sleep(
         args.smoke_test && args.smoke_idle_seconds.is_none(),
         paused_frozen,
@@ -386,6 +390,8 @@ fn step_frame_and_surfaces(
         dt,
         time_sec,
         &mut clock.last_idle_glow,
+        &mut clock.last_frame_at,
+        clock.last_capture_change,
         mon,
         latest_frame,
         guard,
@@ -422,6 +428,8 @@ fn tick_render_or_sleep(
     dt: f32,
     time_sec: f32,
     last_idle_glow: &mut Instant,
+    last_frame_at: &mut Instant,
+    last_capture_change: Instant,
     mon: &MonitorInfo,
     latest_frame: &LayoutFrame,
     guard: &mut VelorAppState,
@@ -437,25 +445,53 @@ fn tick_render_or_sleep(
     let glow = (*last_idle_glow + Duration::from_millis(33)).saturating_duration_since(now);
     let idle_glow_due = animated && glow.is_zero();
     let active = !smoke_test && !guard.game_guard_paused && (interactive_active || idle_glow_due);
-    if !paused_frozen
+    let hz = guard
+        .config
+        .display
+        .fps_cap
+        .unwrap_or(mon.refresh_hz)
+        .min(mon.refresh_hz)
+        .clamp(30, 144);
+    let frame_interval = Duration::from_micros(1_000_000 / u64::from(hz));
+    let since_frame = now.saturating_duration_since(*last_frame_at);
+    let wants_render = !paused_frozen
         && (smoke_test
             || rctx.scheduler.update_activity(
                 active,
                 dirty,
                 guard.cursor_local_dip.is_some(),
                 guard.game_guard_paused,
-            ))
-    {
+            ));
+    if wants_render {
+        if !smoke_test && since_frame < frame_interval && dirty == 0 {
+            // Pace continuous frames to the monitor's refresh rate instead of busy-spinning.
+            rctx.scheduler.request_redraw();
+            return frame_interval - since_frame;
+        }
         if idle_glow_due && !interactive_active {
             *last_idle_glow = now;
         }
         render_single_frame(mon, latest_frame, theme, time_sec, dt, guard, rctx);
-        return Duration::ZERO;
+        *last_frame_at = now;
+        return if smoke_test {
+            Duration::ZERO
+        } else {
+            frame_interval
+        };
     }
     let mut delay = Duration::from_secs(60);
-    if !paused_frozen && rctx.use_capture {
-        // DXGI has no window message for a changed desktop image.
-        delay = delay.min(Duration::from_millis(33));
+    if !paused_frozen && rctx.use_capture && !guard.auto_hidden && !guard.hidden_by_user {
+        // DXGI has no window message for a changed desktop image; keep 20 FPS
+        // while the desktop is actively updating and back off gently when idle.
+        let idle_for = now.saturating_duration_since(last_capture_change);
+        let interval = if idle_for < Duration::from_millis(500) {
+            Duration::from_millis(50)
+        } else if idle_for < Duration::from_secs(2) {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_millis(160)
+        };
+        delay = delay.min(interval);
     }
     if animated {
         delay = delay.min(glow);

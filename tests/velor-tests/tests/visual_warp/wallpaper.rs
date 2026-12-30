@@ -117,4 +117,39 @@ fn live_scenes_animate_and_match_a_single_panorama() {
             }
         }
     }
+    if let Some(dir) = std::env::var_os("VELOR_WINTER_FRAME").map(PathBuf::from) {
+        let wjpg = include_bytes!("../../../../assets/previews/winter_bg.jpg");
+        let wrgba = win_platform::image_decode::decode_bytes_scaled_rgba(wjpg, 1920, 1080).unwrap();
+        renderer.set_winter_backdrop_rgba(&gpu.device, 1920, 1080, &wrgba);
+        let idle = draw(&gpu, &renderer, 1920, 1080, full, 5, 7.0);
+        std::fs::write(dir.join("winter_new_idle.bgra"), idle).unwrap();
+        let (tex, rtv, staging) = create_warp_targets(&gpu, 1920, 1080);
+        let theme = ThemeConfig::builtin("liquid_glass_dark").unwrap();
+        let uniforms = LiveWallpaperUniforms {
+            surface_size: [1920., 1080.],
+            cursor_uv: [0.42, 0.52],
+            cursor_vel: [1.8, 0.4],
+            drag_active: 0.,
+            virtual_aspect: 16. / 9.,
+            monitor_rect: full,
+            drag_rect: [0.; 4],
+            ripples: [[0.; 4]; 4],
+            primary_color: [0.3, 0.45, 0.65, 1.],
+            accent_color: theme.accent_color,
+            base_color: [0.05, 0.08, 0.12, 1.],
+            time_sec: 7.4,
+            audio_level: 0.,
+            sound: [0.; 4],
+            finger: [[0.; 4]; 12],
+            mode: 5.,
+            speed: 1.,
+            intensity: 1.,
+            interactive: 1.,
+            bloom: 1.,
+            detail: 1.,
+        };
+        renderer.render(&gpu.context, &rtv, 1920, 1080, &uniforms);
+        let swirl = read_pixels(&gpu, &tex, &staging, 1920, 1080);
+        std::fs::write(dir.join("winter_new_swirl.bgra"), swirl).unwrap();
+    }
 }

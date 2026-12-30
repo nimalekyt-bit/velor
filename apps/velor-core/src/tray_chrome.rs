@@ -115,7 +115,7 @@ pub fn build_tray_chrome_cmds(p: TrayChromeParams<'_>) -> Vec<Cmd> {
         bold: true,
         align: Align::Left,
     });
-    cmds.push(Cmd::Text {
+    cmds.push(Cmd::TabularText {
         text: p.count.to_string(),
         x: (POP_W - 104.) * s,
         y: 12. * s,
@@ -146,7 +146,7 @@ pub fn build_tray_chrome_cmds(p: TrayChromeParams<'_>) -> Vec<Cmd> {
         y1: y * s,
         x2: (POP_W - 21.) * s,
         y2: y * s,
-        width: 1.,
+        width: s,
         color: p.ink(0.15),
     });
     cmds.push(Cmd::Text {

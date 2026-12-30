@@ -5,12 +5,13 @@ use render_engine::materials::MAX_GLASS_BUBBLES;
 use render_engine::{OverlayDrawCmd, OverlayTextAlign};
 
 use tray_widgets::media_smtc::MediaNowPlaying;
+use tray_widgets::network::ConnectionKind;
 
 use crate::control_center_media::push_theme_studio_content;
 use crate::macos_icons::{
-    push_autohide_icon, push_desktop_clean_icon, push_dock_bar_icon, push_gear_icon,
-    push_shield_icon, push_sun_icon, push_terminal_icon, push_tray_chevron_icon, push_wifi_icon,
-    push_windows_preview_icon,
+    push_autohide_icon, push_desktop_clean_icon, push_dock_bar_icon, push_ethernet_icon,
+    push_gear_icon, push_shield_icon, push_sun_icon, push_terminal_icon, push_tray_chevron_icon,
+    push_wifi_icon, push_windows_preview_icon,
 };
 use crate::state::VelorAppState;
 
@@ -23,6 +24,7 @@ pub struct CcDrawCtx<'a> {
     pub fg: [f32; 4],
     pub sub: [f32; 4],
     pub wifi: Option<bool>,
+    pub net_kind: Option<ConnectionKind>,
     pub network_ready: bool,
     pub desktop_hidden: bool,
     pub brightness: Option<f32>,
@@ -172,9 +174,20 @@ fn push_top_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let active_badge = if ctx.fg[0] > 0.5 {
         [0.11, 0.48, 0.93, 0.24 * ctx.alpha]
     } else {
-        [0.98, 0.99, 1.0, 0.96 * ctx.alpha]
+        [0.04, 0.46, 0.98, 0.16 * ctx.alpha]
     };
-    let dim_badge = [1.0, 1.0, 1.0, 0.18 * ctx.alpha];
+    let dim_badge = if ctx.fg[0] > 0.5 {
+        [1.0, 1.0, 1.0, 0.18 * ctx.alpha]
+    } else {
+        [0.08, 0.12, 0.20, 0.08 * ctx.alpha]
+    };
+    let is_eth = ctx.net_kind == Some(ConnectionKind::Ethernet);
+    let title = match ctx.net_kind {
+        Some(ConnectionKind::Ethernet) => "Ethernet  ›",
+        Some(ConnectionKind::Wifi) => "Wi-Fi  ›",
+        Some(ConnectionKind::Other) => "Network  ›",
+        Some(ConnectionKind::Offline) | None => "Wi-Fi  ›",
+    };
     cmds.extend([
         OverlayDrawCmd::Circle {
             cx: 44.0 * s,
@@ -187,7 +200,7 @@ fn push_top_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             },
         },
         OverlayDrawCmd::Text {
-            text: "Wi-Fi  ›".into(),
+            text: title.into(),
             x: 74.0 * s,
             y: 23.0 * s,
             w: 94.0 * s,
@@ -215,14 +228,18 @@ fn push_top_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
         },
     ]);
     let wf_col = if ctx.wifi == Some(true) { blue } else { ctx.fg };
-    push_wifi_icon(
-        44.0 * s,
-        44.0 * s,
-        s * 1.22,
-        ctx.wifi != Some(false),
-        wf_col,
-        cmds,
-    );
+    if is_eth {
+        push_ethernet_icon(44.0 * s, 44.0 * s, s * 1.15, true, wf_col, cmds);
+    } else {
+        push_wifi_icon(
+            44.0 * s,
+            44.0 * s,
+            s * 1.22,
+            ctx.wifi != Some(false),
+            wf_col,
+            cmds,
+        );
+    }
 
     let gg_col = toggle_ink(ctx, 1, ctx.guard.config.game_guard.enabled, cmds);
     let rep_col = toggle_ink(
@@ -241,9 +258,11 @@ fn push_middle_row(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
     let desk_badge = if ctx.desktop_hidden && ctx.fg[0] > 0.5 {
         [0.11, 0.48, 0.93, 0.24 * ctx.alpha]
     } else if ctx.desktop_hidden {
-        [0.98, 0.99, 1.0, 0.96 * ctx.alpha]
-    } else {
+        [0.04, 0.46, 0.98, 0.16 * ctx.alpha]
+    } else if ctx.fg[0] > 0.5 {
         [1.0, 1.0, 1.0, 0.18 * ctx.alpha]
+    } else {
+        [0.08, 0.12, 0.20, 0.08 * ctx.alpha]
     };
     let desk_icon_col = if ctx.desktop_hidden { blue } else { ctx.fg };
     cmds.extend([
@@ -298,7 +317,7 @@ fn push_glow_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
             bold: true,
             align: OverlayTextAlign::Left,
         },
-        OverlayDrawCmd::Text {
+        OverlayDrawCmd::TabularText {
             text: format!("{:.0}%", ratio * 100.0),
             x: 250.0 * s,
             y: 262.0 * s,
@@ -330,8 +349,24 @@ fn push_glow_slider(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDrawCmd>) {
         OverlayDrawCmd::Circle {
             cx: (track_x + fill_w).clamp(track_x + 5.0 * s, track_x + track_w - 5.0 * s),
             cy: 295.5 * s,
-            r: 5.5 * s,
+            r: 5.6 * s,
             fill: [1.0, 1.0, 1.0, ctx.alpha],
+        },
+        OverlayDrawCmd::StrokeCircle {
+            cx: (track_x + fill_w).clamp(track_x + 5.0 * s, track_x + track_w - 5.0 * s),
+            cy: 295.5 * s,
+            r: 5.6 * s,
+            width: 0.9 * s,
+            color: [
+                0.08,
+                0.12,
+                0.20,
+                if ctx.fg[0] > 0.5 {
+                    0.0
+                } else {
+                    0.24 * ctx.alpha
+                },
+            ],
         },
     ]);
     push_sun_icon(36.0 * s, 295.5 * s, s * 0.82, ctx.fg, cmds);

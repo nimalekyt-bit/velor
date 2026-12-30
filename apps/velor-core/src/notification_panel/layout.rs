@@ -2,8 +2,8 @@ use super::*;
 
 pub(super) const MIN_H: f32 = 272.;
 pub(super) const MAX_H: f32 = 588.;
-pub(super) const LIST_Y: f32 = 182.;
-pub(super) const ROW_H: f32 = 86.;
+pub(super) const LIST_Y: f32 = 178.;
+pub(super) const ROW_H: f32 = 74.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Layout {
     pub height: f32,

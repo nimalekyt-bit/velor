@@ -42,6 +42,29 @@ pub fn read_keyboard_layout() -> InputLayoutSnapshot {
     }
 }
 
+/// Zero-allocation HKL poll: returns `Some` only when the foreground thread's
+/// active keyboard layout actually changed since `last_hkl`.
+pub fn read_keyboard_layout_cached(last_hkl: &mut isize) -> Option<InputLayoutSnapshot> {
+    // SAFETY: Querying foreground window's active HKL; only resolves tag on change.
+    unsafe {
+        let fg = GetForegroundWindow();
+        let tid = if fg.is_invalid() {
+            0
+        } else {
+            GetWindowThreadProcessId(fg, None)
+        };
+        let hkl = GetKeyboardLayout(tid);
+        let raw = hkl.0 as isize;
+        if raw == 0 || raw == *last_hkl {
+            return None;
+        }
+        *last_hkl = raw;
+        Some(InputLayoutSnapshot {
+            short_tag: hkl_to_tag(hkl),
+        })
+    }
+}
+
 /// Switches the active input layout to the next installed HKL using explicit
 /// `WM_INPUTLANGCHANGEREQUEST` (avoiding Win11 double-toggle bugs with Alt+Shift).
 /// Returns the target short ISO tag (e.g. `"EN"` / `"RU"`) for instant UI feedback.

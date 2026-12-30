@@ -20,6 +20,7 @@ fn populate(p: &mut ControlCenterPopup, ctx: &mut RenderContext) {
         network_ready: true,
         mixer_ready: true,
         wifi: Some(true),
+        net_kind: Some(tray_widgets::network::ConnectionKind::Wifi),
         proxy: Some(ManualProxy {
             configured: true,
             enabled: true,

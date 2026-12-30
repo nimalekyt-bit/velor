@@ -1,6 +1,9 @@
 #include "common/color_space.hlsl"
 
 Texture2D RainBackdrop : register(t0);
+Texture2D SakuraBackdrop : register(t1);
+Texture2D WinterBackdrop : register(t2);
+Texture2D SakuraPetals : register(t3);
 SamplerState LinearClamp : register(s0);
 
 cbuffer LiveWallpaperParams : register(b0)
@@ -18,7 +21,7 @@ cbuffer LiveWallpaperParams : register(b0)
     float4 BaseColor;
     float TimeSec;
     float AudioLevel;
-    float Mode;           // 0: LiquidMesh, 1: AuroraWave, 2: GlassRain, 3: StarParallax
+    float Mode;           // 0: LiquidMesh, 1: AuroraWave, 2: GlassRain, 3: StarParallax, 4: SakuraBloom, 5: WinterGlow
     float Speed;
     float Intensity;      // Exposure / vibrancy 0.3..2.2
     float Interactive;    // Cursor / ripple / drag influence 0..1.6
@@ -143,7 +146,7 @@ void eval_ripples(float2 vUv, float speedMul, out float2 disp, out float ringGlo
 {
     disp = 0.0;
     ringGlow = 0.0;
-    if (Interactive < 0.005) return;
+    if (Interactive < 0.005 || Mode > 3.5) return;
     // The leading capillary crest travels faster than the trailing swell.
     // The packet spreads and loses contrast over its measured lifetime.
     float rate = lerp(0.75, 1.32, saturate((speedMul-0.1)/2.0));
@@ -1034,6 +1037,9 @@ float3 scene_star_parallax(float2 vUv, float2 wPos, float t, float audio, float2
     return col;
 }
 
+#include "common/sakura.hlsl"
+#include "common/winter.hlsl"
+
 float4 main(PSIn i) : SV_TARGET
 {
     float2 vUv = MonitorRect.xy + i.uv * MonitorRect.zw;
@@ -1063,9 +1069,17 @@ float4 main(PSIn i) : SV_TARGET
     {
         col = scene_glass_rain(vUv, wPos, t, a, ripDisp, ripGlow, selMask, selBorder);
     }
-    else
+    else if (Mode < 3.5)
     {
         col = scene_star_parallax(vUv, wPos, t, a, ripDisp, ripGlow, selMask, selBorder);
+    }
+    else if (Mode < 4.5)
+    {
+        col = scene_sakura_bloom(vUv, wPos, t, a, ripDisp, ripGlow, selMask, selBorder);
+    }
+    else
+    {
+        col = scene_winter_glow(vUv, wPos, t, a, ripDisp, ripGlow, selMask, selBorder);
     }
 
     // Luminous bloom lift: bright regions bleed a soft halo into the surrounding dark glass.

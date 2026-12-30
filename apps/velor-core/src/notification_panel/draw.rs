@@ -159,17 +159,36 @@ impl Canvas<'_> {
         let right = W - 43.;
         self.text(
             self.i18n.text(key),
-            [53., y + 6., right - status_w - 63., 28.],
+            [53., y + 6., right - status_w - 72., 28.],
             12.,
             true,
         );
-        self.text_aligned(
-            state,
-            [right - status_w, y + 6., status_w, 28.],
-            11.,
-            false,
-            OverlayTextAlign::Right,
-        );
+        if value == Some(true) {
+            self.out.push(OverlayDrawCmd::RoundedPill {
+                x: (right - status_w - 10.) * self.s,
+                y: (y + 10.) * self.s,
+                w: (status_w + 14.) * self.s,
+                h: 20. * self.s,
+                radius: 10. * self.s,
+                fill: [0.22, 0.56, 0.94, 0.30 * self.alpha],
+                border: [0.45, 0.78, 1., 0.32 * self.alpha],
+            });
+            self.text_aligned(
+                state,
+                [right - status_w - 10., y + 6., status_w + 14., 28.],
+                10.5,
+                true,
+                OverlayTextAlign::Center,
+            );
+        } else {
+            self.text_aligned(
+                state,
+                [right - status_w, y + 6., status_w, 28.],
+                11.,
+                false,
+                OverlayTextAlign::Right,
+            );
+        }
         icons::chevron(
             &mut self.out,
             [(W - 27.) * self.s, (y + 20.) * self.s],
@@ -261,18 +280,24 @@ impl Canvas<'_> {
                 x: 12. * s,
                 y: y * s,
                 w: (W - 24.) * s,
-                h: 80. * s,
-                radius: 10. * s,
-                fill: [fg[0], fg[1], fg[2], 0.06 * self.alpha],
-                border: [0.; 4],
+                h: 66. * s,
+                radius: 11. * s,
+                fill: [fg[0], fg[1], fg[2], 0.065 * self.alpha],
+                border: [fg[0], fg[1], fg[2], 0.09 * self.alpha],
+            });
+            self.out.push(OverlayDrawCmd::Circle {
+                cx: 23. * s,
+                cy: (y + 18.) * s,
+                r: 2.8 * s,
+                fill: [0.36, 0.72, 1., 0.92 * self.alpha],
             });
             self.text(
                 caption(&entry.app, &entry.title),
-                [22., y + 4., W - 44., 22.],
+                [32., y + 7., W - 54., 22.],
                 12.,
                 true,
             );
-            self.wrapped(&entry.body, [22., y + 29., W - 44., 44.], 11., false);
+            self.wrapped(&entry.body, [22., y + 30., W - 44., 32.], 11., false);
         }
     }
     fn footer(&mut self, access: Access) {
@@ -291,11 +316,12 @@ impl Canvas<'_> {
         .enumerate()
         {
             self.button([x, self.layout.footer(), W / 2. - 16., 34.], i + 2);
-            self.text(
+            self.text_aligned(
                 self.i18n.text(key),
-                [x + 12., self.layout.footer() + 3., W / 2. - 40., 28.],
+                [x + 6., self.layout.footer() + 3., W / 2. - 28., 28.],
                 11.,
                 true,
+                OverlayTextAlign::Center,
             );
         }
     }

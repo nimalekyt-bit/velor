@@ -141,26 +141,36 @@ impl StackPopover {
     }
 
     fn header(&self, style: Style, i18n: &I18nService, cmds: &mut Vec<OverlayDrawCmd>) {
-        let Style { s, fg, .. } = style;
+        let Style { s, alpha, fg, .. } = style;
         let label = &self.folders[self.folder_index].0;
         let title = if label.starts_with("stack-") {
             i18n.text(label)
         } else {
             label.clone()
         };
-        let mut text = |text: String, x: f32, y: f32, w: f32, h: f32, bold: bool, align| {
-            cmds.push(OverlayDrawCmd::Text {
-                text,
-                x: x * s,
-                y: y * s,
-                w: w * s,
-                h: h * s,
-                color: fg,
-                size_px: 12. * s,
-                bold,
-                align,
-            })
-        };
+        cmds.push(OverlayDrawCmd::RoundedPill {
+            x: (STACK_W - 82.) * s,
+            y: 10. * s,
+            w: 70. * s,
+            h: 22. * s,
+            radius: 7. * s,
+            fill: [fg[0], fg[1], fg[2], 0.11 * alpha],
+            border: [1., 1., 1., 0.16 * alpha],
+        });
+        let mut text =
+            |text: String, x: f32, y: f32, w: f32, h: f32, size: f32, bold: bool, align| {
+                cmds.push(OverlayDrawCmd::Text {
+                    text,
+                    x: x * s,
+                    y: y * s,
+                    w: w * s,
+                    h: h * s,
+                    color: fg,
+                    size_px: size * s,
+                    bold,
+                    align,
+                })
+            };
         text(
             format!(
                 "{}  {}/{}  ▾",
@@ -168,10 +178,11 @@ impl StackPopover {
                 self.folder_index + 1,
                 self.folders.len()
             ),
-            16.,
-            10.,
-            STACK_W - 110.,
+            14.,
+            9.,
+            STACK_W - 104.,
             24.,
+            12.5,
             true,
             OverlayTextAlign::Left,
         );
@@ -181,12 +192,13 @@ impl StackPopover {
             } else {
                 "stack-grid"
             }),
-            STACK_W - 86.,
+            STACK_W - 82.,
             10.,
-            72.,
-            24.,
+            70.,
+            22.,
+            10.8,
             true,
-            OverlayTextAlign::Right,
+            OverlayTextAlign::Center,
         );
     }
     fn rows(&self, style: Style, i18n: &I18nService, cmds: &mut Vec<OverlayDrawCmd>) {

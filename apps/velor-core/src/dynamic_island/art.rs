@@ -18,22 +18,34 @@ impl Cover {
 
 impl Island {
     pub fn art_rect(&self) -> Option<[f32; 4]> {
-        let [x, y, _, h] = self.rect()?;
-        if self.page() != Page::Player {
-            return None;
+        if self.page() == Page::Player {
+            let [x, y, _, h] = self.rect()?;
+            let side = (h - self.scale * 6.).round().max(1.);
+            return Some([
+                (x + self.scale * 5.).round(),
+                (y + (h - side) * 0.5).round(),
+                side,
+                side,
+            ]);
         }
-        let side = (h - self.scale * 6.).round().max(1.);
-        Some([
-            (x + self.scale * 6.).round(),
-            (y + (h - side) * 0.5).round(),
-            side,
-            side,
-        ])
+        if self.secondary().0 == 1 {
+            let [ox, oy, r, _] = self.orb();
+            if r > 0. {
+                let side = (r * 1.38).round().max(1.);
+                return Some([
+                    (ox - side * 0.5).round(),
+                    (oy - side * 0.5).round(),
+                    side,
+                    side,
+                ]);
+            }
+        }
+        None
     }
 
     /// Upload once per artwork change, on the render thread that owns this bar.
     pub fn sync_art(&mut self, gpu: &GpuDevice) {
-        if self.art.loaded || self.page() != Page::Player {
+        if self.art.loaded || (self.page() != Page::Player && self.secondary().0 != 1) {
             return;
         }
         self.art.loaded = true;

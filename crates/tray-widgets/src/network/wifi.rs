@@ -1,8 +1,40 @@
+use windows::Networking::Connectivity::NetworkInformation;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::WiFi::{
     WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory, WlanOpenHandle,
     wlan_interface_state_connected,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionKind {
+    Ethernet,
+    Wifi,
+    Other,
+    Offline,
+}
+
+/// Auto-detects the active internet interface (Ethernet vs Wi-Fi vs other vs offline)
+/// using Windows `NetworkInformation::GetInternetConnectionProfile`.
+#[must_use]
+pub fn active_connection_kind() -> Option<ConnectionKind> {
+    if let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() {
+        if let Ok(adapter) = profile.NetworkAdapter()
+            && let Ok(iana) = adapter.IanaInterfaceType()
+        {
+            return Some(match iana {
+                6 | 26 | 62 | 69 | 117 => ConnectionKind::Ethernet,
+                71 => ConnectionKind::Wifi,
+                _ => ConnectionKind::Other,
+            });
+        }
+        return Some(ConnectionKind::Other);
+    }
+    match wifi_connected() {
+        Some(true) => Some(ConnectionKind::Wifi),
+        Some(false) => Some(ConnectionKind::Offline),
+        None => None,
+    }
+}
 
 /// Adapter link state only. No SSID, location consent request, scan or internet probe.
 #[must_use]

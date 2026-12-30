@@ -53,11 +53,9 @@ pub enum PopupItem {
     Separator,
 }
 
-struct RowRect {
-    y: f32,
-    h: f32,
-    action: Option<PopupAction>,
-}
+#[path = "glass_popup/rows.rs"]
+mod rows;
+use rows::{RowRect, measure_popup_rows, push_popup_row};
 
 pub struct GlassPopupMenu {
     host: HostWindow,
@@ -94,7 +92,10 @@ impl GlassPopupMenu {
         let w_px = (w_dip * scale).round() as i32;
         let h_px = (h_dip * scale).round() as i32;
         let pad_px = (FLOATING_SHADOW_PAD * scale).round() as i32;
-        let inner_left = screen_x.clamp(mon.bounds.left + 8, (mon.bounds.right - w_px - 8).max(8));
+        let inner_left = screen_x.clamp(
+            mon.bounds.left + 8,
+            (mon.bounds.right - w_px - 8).max(mon.bounds.left + 8),
+        );
         let inner_top = if screen_y + h_px + 8 <= mon.bounds.bottom {
             screen_y
         } else {
@@ -206,9 +207,24 @@ impl GlassPopupMenu {
                     self.closing = true;
                     self.needs_redraw = true;
                 }
-                HostWindowEvent::FocusLost | HostWindowEvent::Closed => {
+                HostWindowEvent::KeyDown(27)
+                | HostWindowEvent::FocusLost
+                | HostWindowEvent::Closed => {
                     self.closing = true;
                     self.needs_redraw = true;
+                }
+                HostWindowEvent::KeyDown(38 | 40) => {
+                    self.move_focus(matches!(ev, HostWindowEvent::KeyDown(40)));
+                }
+                HostWindowEvent::KeyDown(13) => {
+                    if let Some(idx) = self.hovered_row
+                        && let Some(row) = self.rows.get(idx)
+                        && row.action.is_some()
+                    {
+                        chosen = row.action.clone();
+                        self.closing = true;
+                        self.needs_redraw = true;
+                    }
                 }
                 _ => {}
             }
@@ -233,6 +249,31 @@ impl GlassPopupMenu {
             self.render(time_sec, theme, guard, rctx);
         }
         (chosen, false)
+    }
+
+    fn move_focus(&mut self, down: bool) {
+        let actionable: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| r.action.as_ref().map(|_| i))
+            .collect();
+        if actionable.is_empty() {
+            return;
+        }
+        let pos = self
+            .hovered_row
+            .and_then(|cur| actionable.iter().position(|&i| i == cur));
+        let next_pos = match (pos, down) {
+            (None, true) => 0,
+            (None, false) => actionable.len() - 1,
+            (Some(i), true) => (i + 1) % actionable.len(),
+            (Some(i), false) => (i + actionable.len() - 1) % actionable.len(),
+        };
+        let next = Some(actionable[next_pos]);
+        self.hovered_row = next;
+        self.set_hover_target(next);
+        self.needs_redraw = true;
     }
 
     fn set_hover_target(&mut self, next: Option<usize>) {
@@ -277,7 +318,7 @@ impl GlassPopupMenu {
         rctx: &mut RenderContext,
     ) {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
-        let dark = theme.tint_color[0] < 0.45;
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
         let tint = if dark {
             [0.09, 0.11, 0.16, 0.84]
         } else {
@@ -318,7 +359,7 @@ impl GlassPopupMenu {
         };
         let s = self.scale;
         let inner_w_px = self.inner_w_dip * s;
-        let dark = theme.tint_color[0] < 0.45;
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
         let text_col = if dark {
             [0.96, 0.97, 1.0, alpha]
         } else {
@@ -339,14 +380,20 @@ impl GlassPopupMenu {
                 border: [1.0, 1.0, 1.0, 0.22 * ha * alpha],
             });
         }
+        let ac = theme.accent_color;
+        let accent_light = 0.2126 * ac[0] + 0.7152 * ac[1] + 0.0722 * ac[2] > 0.60;
         for (idx, (item, row)) in self.items.iter().zip(self.rows.iter()).enumerate() {
             let is_hov = self.hovered_row == Some(idx) && ha > 0.35;
-            let row_fg = if is_hov && !dark {
+            let row_fg = if is_hov && accent_light {
+                [0.06, 0.08, 0.12, alpha]
+            } else if is_hov {
                 [0.98, 0.99, 1.0, alpha]
             } else {
                 text_col
             };
-            let row_hint = if is_hov && !dark {
+            let row_hint = if is_hov && accent_light {
+                [0.06, 0.08, 0.12, 0.72 * alpha]
+            } else if is_hov {
                 [0.98, 0.99, 1.0, 0.72 * alpha]
             } else {
                 hint_col
@@ -367,124 +414,5 @@ impl GlassPopupMenu {
         let slide_y = -(1.0 - alpha) * 8.0 * s;
         offset_overlay_cmds(&mut cmds, pad_px, pad_px + slide_y);
         overlay.draw_on_surface(&surface, &cmds);
-    }
-}
-
-fn measure_popup_rows(
-    items: &[PopupItem],
-    scale: f32,
-    overlay: Option<&render_engine::D2DOverlayRenderer>,
-) -> (f32, f32, Vec<RowRect>) {
-    let max_w = items
-        .iter()
-        .filter_map(|i| match i {
-            PopupItem::Action {
-                label, shortcut, ..
-            } => {
-                let lbl_w = overlay
-                    .and_then(|ov| ov.measure_text_width(label, 13.0 * scale, false))
-                    .map(|px| px / scale)
-                    .unwrap_or_else(|| label.chars().count() as f32 * 7.6);
-                let sc_w = if shortcut.is_empty() { 0.0 } else { 62.0 };
-                Some(lbl_w + sc_w + 52.0)
-            }
-            PopupItem::Separator => None,
-        })
-        .fold(0.0_f32, f32::max);
-    let w_dip = max_w.clamp(240.0, 380.0);
-    let mut h_dip = 14.0_f32;
-    let mut rows = Vec::with_capacity(items.len());
-    let mut cur_y = 7.0_f32;
-    for item in items {
-        match item {
-            PopupItem::Separator => {
-                rows.push(RowRect {
-                    y: cur_y,
-                    h: 9.0,
-                    action: None,
-                });
-                cur_y += 9.0;
-                h_dip += 9.0;
-            }
-            PopupItem::Action { action, .. } => {
-                rows.push(RowRect {
-                    y: cur_y,
-                    h: 28.0,
-                    action: Some(action.clone()),
-                });
-                cur_y += 28.0;
-                h_dip += 28.0;
-            }
-        }
-    }
-    (w_dip, h_dip, rows)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_popup_row(
-    item: &PopupItem,
-    y: f32,
-    h: f32,
-    sw: f32,
-    s: f32,
-    alpha: f32,
-    text_col: [f32; 4],
-    hint_col: [f32; 4],
-    cmds: &mut Vec<OverlayDrawCmd>,
-) {
-    match item {
-        PopupItem::Separator => cmds.push(OverlayDrawCmd::Line {
-            x1: 12.0 * s,
-            y1: y + h * 0.5,
-            x2: sw - 12.0 * s,
-            y2: y + h * 0.5,
-            width: 1.0,
-            color: [1.0, 1.0, 1.0, 0.14 * alpha],
-        }),
-        PopupItem::Action {
-            label,
-            shortcut,
-            checked,
-            ..
-        } => {
-            if *checked {
-                cmds.push(OverlayDrawCmd::Text {
-                    text: "✓".to_owned(),
-                    x: 10.0 * s,
-                    y,
-                    w: 18.0 * s,
-                    h,
-                    color: text_col,
-                    size_px: 12.5 * s,
-                    bold: true,
-                    align: OverlayTextAlign::Center,
-                });
-            }
-            let hint_w = if shortcut.is_empty() { 0.0 } else { 58.0 * s };
-            cmds.push(OverlayDrawCmd::Text {
-                text: label.clone(),
-                x: 28.0 * s,
-                y,
-                w: sw - 38.0 * s - hint_w,
-                h,
-                color: text_col,
-                size_px: 13.0 * s,
-                bold: false,
-                align: OverlayTextAlign::Left,
-            });
-            if !shortcut.is_empty() {
-                cmds.push(OverlayDrawCmd::Text {
-                    text: (*shortcut).to_owned(),
-                    x: sw - 14.0 * s - hint_w,
-                    y,
-                    w: hint_w,
-                    h,
-                    color: hint_col,
-                    size_px: 11.5 * s,
-                    bold: false,
-                    align: OverlayTextAlign::Right,
-                });
-            }
-        }
     }
 }

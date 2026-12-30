@@ -3,6 +3,8 @@
 :root[data-material=glass_rain]{--art:url("assets/previews/live_rain.png")}
 :root[data-material=aurora_wave]{--art:url("assets/previews/live_aurora.png")}
 :root[data-material=star_parallax]{--art:url("assets/previews/live_stars.png")}
+:root[data-material=sakura_bloom]{--art:url("assets/previews/live_sakura.png")}
+:root[data-material=winter_glow]{--art:url("assets/previews/live_winter.png")}
 .shell{clip-path:none;border-radius:0;border:0;background:linear-gradient(118deg,#080f22b8,#071124b0 50%,#090b1dbb);box-shadow:inset 0 1px #ffffff20}
 .shell:before{background:radial-gradient(440px circle at var(--lx,30%) var(--ly,0%),#d9f5ff20,transparent 95%);z-index:0}
 .workspace{background:transparent;gap:0;padding:0 0 12px 12px;min-height:0}

@@ -28,6 +28,7 @@ impl ControlCenterPopup {
             fg,
             sub: [fg[0], fg[1], fg[2], 0.76 * alpha],
             wifi: self.devices.wifi,
+            net_kind: self.devices.net_kind,
             network_ready: self.devices.network_ready,
             desktop_hidden: self.desktop_hidden,
             brightness: self.brightness,

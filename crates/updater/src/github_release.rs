@@ -39,6 +39,7 @@ pub enum UpdateCheckResult {
         manifest_url: Option<String>,
         signature_url: Option<String>,
         zip_url: Option<String>,
+        zip_sha256: Option<String>,
         installer_url: Option<String>,
         installer_sha256: Option<String>,
     },
@@ -72,6 +73,14 @@ pub fn parse_github_release(
             .find(|a| pred(&a.name.to_lowercase()))
             .map(|a| a.browser_download_url.clone())
     };
+    let zip_asset = release.assets.iter().find(|a| {
+        let n = a.name.to_lowercase();
+        n.starts_with("velor-v") && n.ends_with(".zip")
+    });
+    let zip_sha256 = zip_asset
+        .and_then(|a| a.digest.as_deref())
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .map(str::to_owned);
     let installer = release.assets.iter().find(|a| {
         let n = a.name.to_lowercase();
         n.starts_with("velor-setup") && n.ends_with(".exe")
@@ -87,7 +96,10 @@ pub fn parse_github_release(
         notes: release.body,
         manifest_url: find_asset(&|n| n == "manifest.json"),
         signature_url: find_asset(&|n| n == "manifest.sig"),
-        zip_url: find_asset(&|n| n.ends_with(".zip")),
+        zip_url: zip_asset
+            .map(|a| a.browser_download_url.clone())
+            .or_else(|| find_asset(&|n| n.ends_with(".zip"))),
+        zip_sha256,
         installer_url,
         installer_sha256,
     })

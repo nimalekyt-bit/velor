@@ -12,143 +12,9 @@ use win_platform::wallpaper::{
     query_current_wallpaper,
 };
 
-const I18N_KEYS: &[&str] = &[
-    "app-name",
-    "settings-search",
-    "settings-search-empty",
-    "settings-tab-appearance",
-    "settings-tab-wallpapers",
-    "settings-tab-dock",
-    "settings-tab-animations",
-    "settings-tab-display",
-    "settings-tab-system",
-    "settings-live-badge",
-    "settings-offline-badge",
-    "settings-saved-badge",
-    "settings-preview-hint",
-    "vibes-heading",
-    "vibes-desc",
-    "vibe-tahoe",
-    "vibe-cyber",
-    "vibe-rain",
-    "vibe-studio",
-    "themes-heading",
-    "settings-uniform-icons",
-    "settings-auto-day-night",
-    "live-bg-heading",
-    "live-bg-desc",
-    "live-bg-off",
-    "live-bg-mesh",
-    "live-bg-aurora",
-    "live-bg-rain",
-    "live-bg-stars",
-    "live-bg-audio",
-    "settings-live-speed",
-    "wallpaper-section-desc",
-    "wallpaper-pick-custom",
-    "wallpaper-restore",
-    "settings-clipboard",
-    "settings-clipboard-detail",
-    "settings-sources",
-    "settings-sources-detail",
-    "settings-wheel",
-    "settings-wheel-bar",
-    "settings-wheel-pill",
-    "settings-wheel-volume",
-    "settings-wheel-desktops",
-    "settings-wheel-track",
-    "settings-wheel-off",
-    "settings-dock-layout-row",
-    "layout-short-dual-bar",
-    "layout-short-floating-dock",
-    "layout-short-split-islands",
-    "layout-short-full-taskbar",
-    "settings-dock-pos-row",
-    "pos-bottom",
-    "pos-top",
-    "pos-left",
-    "pos-right",
-    "menu-taskbar-mode",
-    "taskbar-mode-keep",
-    "taskbar-mode-replace",
-    "settings-win-key",
-    "win-key-native",
-    "win-key-velor",
-    "settings-dock-section",
-    "settings-icon-size",
-    "settings-spacing",
-    "settings-magnification",
-    "settings-mag-radius",
-    "ind-heading",
-    "ind-desc",
-    "ind-pill",
-    "ind-dot",
-    "ind-line",
-    "ind-ring",
-    "ind-glow",
-    "settings-smart-autohide",
-    "settings-window-previews",
-    "settings-topbar-transparent",
-    "settings-section-motion",
-    "settings-section-glow",
-    "glow-auto",
-    "glow-bloom",
-    "glow-flow",
-    "glow-neon",
-    "glow-prism",
-    "glow-pulse",
-    "glow-off",
-    "glow-color-theme",
-    "glow-color-icon",
-    "glow-color-custom",
-    "settings-glow-color",
-    "settings-glow-intensity",
-    "settings-glow-radius",
-    "settings-glow-speed",
-    "settings-glow-idle-flow",
-    "click-fx-heading",
-    "click-fx-desc",
-    "click-fx-ripple",
-    "click-fx-pulse",
-    "click-fx-spark",
-    "settings-audio-dock",
-    "settings-click-ripple",
-    "settings-screenshot-friendly",
-    "settings-section-monitors",
-    "settings-multi-monitor",
-    "settings-all-monitor-windows",
-    "settings-virtual-desktops",
-    "cc-game-guard",
-    "settings-per-monitor-guard",
-    "settings-section-oled",
-    "settings-oled-care",
-    "settings-oled-dim",
-    "settings-perf-hud",
-    "settings-telemetry",
-    "settings-language",
-    "settings-update-channel",
-    "settings-section-tools",
-    "settings-open-config",
-    "settings-reset-defaults",
-    "settings-reset-confirm",
-    "settings-nav-visual",
-    "settings-nav-behavior",
-    "settings-nav-system",
-    "settings-glass-section",
-    "settings-dock-opacity",
-    "settings-dock-blur",
-    "settings-dock-radius",
-    "settings-glass-refraction",
-    "settings-glass-chromatic",
-    "settings-glass-specular",
-    "settings-dock-tint",
-    "settings-dock-tint-color",
-    "settings-opt-auto",
-    "live-bg-intensity",
-    "live-bg-interactive",
-    "live-bg-bloom",
-    "live-bg-detail",
-];
+#[path = "i18n_keys.rs"]
+mod i18n_keys;
+use i18n_keys::I18N_KEYS;
 
 #[derive(Serialize)]
 struct ThemeDto {
@@ -418,6 +284,64 @@ mod tests {
             for lang in ["ru", "en"] {
                 assert_ne!(I18nService::new(lang, None).text(key), key);
             }
+        }
+    }
+
+    #[test]
+    fn all_settings_ui_keys_are_exported_and_localized() {
+        let ui_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut required: Vec<String> = [
+            "auto-day",
+            "auto-night",
+            "auto-day-hour",
+            "auto-night-hour",
+            "stack-downloads",
+            "stack-screenshots",
+            "stack-desktop",
+            "settings-snap-overlay",
+            "settings-desktop-pill",
+            "settings-notifications-button",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        for entry in std::fs::read_dir(&ui_dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("js") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            let mut rest = src.as_str();
+            while let Some(pos) = rest.find("t(\"") {
+                let after = &rest[pos + 3..];
+                if let Some(end) = after.find('"') {
+                    let prev_ok = pos == 0
+                        || !rest.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                            && rest.as_bytes()[pos - 1] != b'_';
+                    let key = &after[..end];
+                    if prev_ok
+                        && !key.is_empty()
+                        && key
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                    {
+                        required.push(key.to_owned());
+                    }
+                }
+                rest = after;
+            }
+        }
+        required.sort();
+        required.dedup();
+        let ru = I18nService::new("ru", None);
+        let en = I18nService::new("en", None);
+        for key in required {
+            assert!(
+                I18N_KEYS.contains(&key.as_str()),
+                "missing from I18N_KEYS: {key}"
+            );
+            assert_ne!(ru.text(&key), key, "missing ru translation: {key}");
+            assert_ne!(en.text(&key), key, "missing en translation: {key}");
         }
     }
 

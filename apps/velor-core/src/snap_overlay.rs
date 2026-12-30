@@ -196,12 +196,17 @@ impl Surface {
                     count: 1.,
                     alpha: 0.38,
                     tint_color: [
-                        theme.tint_color[0],
-                        theme.tint_color[1],
-                        theme.tint_color[2],
-                        0.12,
+                        theme.tint_color[0] * 0.55 + theme.accent_color[0] * 0.45,
+                        theme.tint_color[1] * 0.55 + theme.accent_color[1] * 0.45,
+                        theme.tint_color[2] * 0.55 + theme.accent_color[2] * 0.45,
+                        0.18,
                     ],
-                    rim_color: [0.90, 0.95, 1., 1.],
+                    rim_color: [
+                        theme.accent_color[0] * 0.4 + 0.6,
+                        theme.accent_color[1] * 0.4 + 0.6,
+                        theme.accent_color[2] * 0.4 + 0.6,
+                        1.,
+                    ],
                     time_sec: 0.,
                     has_live_bg: if background.is_some() { 1. } else { 0. },
                     cursor_px: [-10000.; 2],
@@ -211,25 +216,43 @@ impl Surface {
                 icons: &[],
             },
         );
-        if let Some(overlay) = &rctx.overlay
-            && let Ok(surface) = self.dcomp.backbuffer_surface()
-        {
-            overlay.draw_on_surface(
-                &surface,
-                &[OverlayDrawCmd::RoundedPill {
+        self.draw_border(w, h, theme, rctx);
+        #[cfg(all(test, debug_assertions))]
+        crate::popup_frames::capture(&self.dcomp, rctx);
+        let _ = self.dcomp.present_immediate();
+    }
+
+    fn draw_border(&self, w: u32, h: u32, theme: &ThemeConfig, rctx: &RenderContext) {
+        let Some(overlay) = &rctx.overlay else {
+            return;
+        };
+        let Ok(surface) = self.dcomp.backbuffer_surface() else {
+            return;
+        };
+        let a = theme.accent_color;
+        overlay.draw_on_surface(
+            &surface,
+            &[
+                OverlayDrawCmd::RoundedPill {
                     x: 2.,
                     y: 2.,
                     w: w as f32 - 4.,
                     h: h as f32 - 4.,
                     radius: 20. * self.scale,
+                    fill: [a[0], a[1], a[2], 0.04],
+                    border: [0.90, 0.95, 1., 0.72],
+                },
+                OverlayDrawCmd::RoundedPill {
+                    x: 4.,
+                    y: 4.,
+                    w: w as f32 - 8.,
+                    h: h as f32 - 8.,
+                    radius: 18. * self.scale,
                     fill: [0.; 4],
-                    border: [0.90, 0.95, 1., 0.62],
-                }],
-            );
-        }
-        #[cfg(all(test, debug_assertions))]
-        crate::popup_frames::capture(&self.dcomp, rctx);
-        let _ = self.dcomp.present_immediate();
+                    border: [a[0], a[1], a[2], 0.38],
+                },
+            ],
+        );
     }
 }
 
@@ -269,7 +292,7 @@ mod tests {
             .unwrap();
             let alpha = pixels[(360 * 640 + 320) * 4 + 3];
             assert!(
-                (80..=110).contains(&alpha),
+                (80..=125).contains(&alpha),
                 "Snap preview became opaque: {alpha}"
             );
         }

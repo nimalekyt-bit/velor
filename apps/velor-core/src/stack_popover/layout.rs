@@ -36,15 +36,7 @@ pub(crate) fn resolve_folders(folders: &[StackFolder]) -> Vec<(String, PathBuf)>
 
 pub(super) fn item_rect(view: StackView, i: usize) -> [f32; 4] {
     match view {
-        StackView::Fan => {
-            let x = 10. + (i as f32).powi(2) * 0.7;
-            [
-                x,
-                HEADER_H + i as f32 * ROW_H,
-                STACK_W - x - 10.,
-                ROW_H - 2.,
-            ]
-        }
+        StackView::Fan => [12., HEADER_H + i as f32 * ROW_H, STACK_W - 24., ROW_H - 4.],
         StackView::Grid => [
             12. + (i % 3) as f32 * 100.,
             HEADER_H + (i / 3) as f32 * 116.,

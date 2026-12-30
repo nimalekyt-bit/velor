@@ -6,7 +6,8 @@ use tray_widgets::audio_mixer::{
     Endpoint, Flow, endpoints, list_audio_sessions, select_endpoint, set_session_volume,
 };
 use tray_widgets::network::{
-    Accessory, ManualProxy, bluetooth_batteries, manual_proxy, set_manual_proxy, wifi_connected,
+    Accessory, ConnectionKind, ManualProxy, active_connection_kind, bluetooth_batteries,
+    manual_proxy, set_manual_proxy,
 };
 
 #[derive(Default)]
@@ -16,6 +17,7 @@ pub(super) struct Devices {
     pub sessions: Vec<AppAudioSession>,
     pub accessories: Vec<Accessory>,
     pub wifi: Option<bool>,
+    pub net_kind: Option<ConnectionKind>,
     pub proxy: Option<ManualProxy>,
     pub audio_ready: bool,
     pub network_ready: bool,
@@ -55,7 +57,7 @@ enum Reply {
         Vec<Endpoint>,
         Option<tray_widgets::audio_mixer::AudioEndpointSnapshot>,
     ),
-    Network(Option<bool>, Option<ManualProxy>, Vec<Accessory>),
+    Network(Option<ConnectionKind>, Option<ManualProxy>, Vec<Accessory>),
     Mixer(Vec<AppAudioSession>),
     Settings(&'static str),
     Error,
@@ -140,7 +142,11 @@ fn audio() -> Reply {
 }
 
 fn network() -> Reply {
-    Reply::Network(wifi_connected(), manual_proxy(), bluetooth_batteries())
+    Reply::Network(
+        active_connection_kind(),
+        manual_proxy(),
+        bluetooth_batteries(),
+    )
 }
 
 impl ControlCenterPopup {
@@ -174,10 +180,11 @@ impl ControlCenterPopup {
                     self.devices.inputs = input;
                     self.apply_audio(level);
                 }
-                Reply::Network(wifi, proxy, bt) => {
+                Reply::Network(kind, proxy, bt) => {
                     self.worker.last_network = Instant::now();
                     self.devices.network_ready = true;
-                    self.devices.wifi = wifi;
+                    self.devices.net_kind = kind;
+                    self.devices.wifi = kind.map(|k| k != ConnectionKind::Offline);
                     self.devices.proxy = proxy;
                     self.devices.accessories = bt;
                 }

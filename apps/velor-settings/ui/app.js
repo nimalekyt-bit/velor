@@ -52,7 +52,7 @@ const NAV_GROUPS = [
 ];
 const NAV_FLAT = NAV_GROUPS.flatMap((g) => g.items);
 
-const LIVE_NAMES = { off: "Static", liquid_mesh: "Mesh", aurora_wave: "Aurora", glass_rain: "Rain", star_parallax: "Cosmos" };
+const LIVE_NAMES = { off: "Static", liquid_mesh: "Mesh", aurora_wave: "Aurora", glass_rain: "Rain", star_parallax: "Cosmos", sakura_bloom: "Sakura", winter_glow: "Winter" };
 
 const { buildAppearance, buildWallpapers } = appearancePages({ scheduleSave, openSection, renderPage, send });
 const { buildDock, buildAnimations, buildDisplay, buildSystem } =
@@ -91,7 +91,7 @@ function applyAccent() {
   const profile=$("activeProfile");
   profile.style.setProperty("--profile-art","url("+window.VelorStage.artwork(cfg)+")");
   profile.style.setProperty("--profile-accent",acc.join(","));
-  const scene=tr({off:"Статичный фон",liquid_mesh:"Волны",aurora_wave:"Сияние",glass_rain:"Городской дождь",star_parallax:"Космос"}[cfg.live_wallpaper_mode]||"Статичный фон",LIVE_NAMES[cfg.live_wallpaper_mode]||"Wallpaper");
+  const scene=tr({off:"Статичный фон",liquid_mesh:"Волны",aurora_wave:"Сияние",glass_rain:"Городской дождь",star_parallax:"Космос",sakura_bloom:"Сакура",winter_glow:"Зимний вечер"}[cfg.live_wallpaper_mode]||"Статичный фон",LIVE_NAMES[cfg.live_wallpaper_mode]||"Wallpaper");
   $("apTheme").textContent=th.name||cfg.active_theme;
   $("apMeta").textContent=scene;
   profile.title=tr("Выбрать тему","Choose theme")+" · "+$("apTheme").textContent+" · "+scene;
@@ -292,7 +292,11 @@ function renderPage(noAnim) {
   const body = document.getElementById("tabBody");
   const stageWrap = document.getElementById("stageWrap");
   const head = document.getElementById("pageHead");
-  if (!noAnim) { body.style.animation = "none"; void body.offsetWidth; body.style.animation = ""; }
+  if (!noAnim) {
+    // Compositor-only tab transition without forced synchronous reflow (offsetWidth).
+    body.classList.remove("tab-enter");
+    requestAnimationFrame(() => body.classList.add("tab-enter"));
+  }
   body.innerHTML = "";
 
   {

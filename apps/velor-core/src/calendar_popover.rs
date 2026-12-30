@@ -176,10 +176,7 @@ impl CalendarPopover {
         rctx: &mut RenderContext,
     ) {
         let alpha = self.open_spring.value.clamp(0.0, 1.0);
-        let dark = 0.2126 * theme.tint_color[0]
-            + 0.7152 * theme.tint_color[1]
-            + 0.0722 * theme.tint_color[2]
-            < 0.46;
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
         let tint = if dark {
             [0.09, 0.11, 0.16, 0.22]
         } else {
@@ -290,7 +287,15 @@ impl CalendarPopover {
         let hm = format!("{:02}:{:02}:{:02}", now.hour, now.minute, now.second);
         let t_a = if today_hov { 0.26 } else { 0.14 } * alpha;
         let sub_c = [fg[0], fg[1], fg[2], 0.65 * alpha];
-        cmds.push(cal_txt(hm, [20., 14., 180., 32.], s, fg, 26., true, false));
+        cmds.push(cal_tabular(
+            hm,
+            [20., 14., 180., 32.],
+            s,
+            fg,
+            26.,
+            true,
+            false,
+        ));
         cmds.push(cal_txt(
             now.format_date_full(is_ru),
             [20., 48., 190., 18.],
@@ -307,7 +312,7 @@ impl CalendarPopover {
             h: 24. * s,
             radius: 12. * s,
             fill: [fg[0], fg[1], fg[2], t_a],
-            border: [1., 1., 1., 0.16 * alpha],
+            border: [fg[0], fg[1], fg[2], 0.18 * alpha],
         });
         cmds.push(cal_txt(
             i18n.text("cal-today"),
@@ -427,7 +432,7 @@ impl CalendarPopover {
             } else {
                 [sub[0], sub[1], sub[2], 0.36 * alpha]
             };
-            cmds.push(cal_txt(
+            cmds.push(cal_tabular(
                 num.to_string(),
                 [x, y, col_w, 26.],
                 s,
@@ -437,6 +442,32 @@ impl CalendarPopover {
                 true,
             ));
         }
+    }
+}
+
+fn cal_tabular(
+    text: String,
+    r: [f32; 4],
+    s: f32,
+    color: [f32; 4],
+    size_px: f32,
+    bold: bool,
+    center: bool,
+) -> OverlayDrawCmd {
+    OverlayDrawCmd::TabularText {
+        text,
+        x: r[0] * s,
+        y: r[1] * s,
+        w: r[2] * s,
+        h: r[3] * s,
+        color,
+        size_px: size_px * s,
+        bold,
+        align: if center {
+            OverlayTextAlign::Center
+        } else {
+            OverlayTextAlign::Left
+        },
     }
 }
 

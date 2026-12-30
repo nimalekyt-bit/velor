@@ -1,4 +1,5 @@
 pub mod appbar;
+pub mod capture_watch;
 pub mod clipboard;
 pub mod context_menu;
 pub mod desktop_icons;

@@ -336,7 +336,7 @@ html.starting .shell *,html.starting .shell *::before,html.starting .shell *::af
 .tc-kind { font-size: 8.6px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); padding: 1px 4px; border-radius: 3px; background: rgba(255,255,255,0.06); }
 
 /* Wallpapers & Indicators */
-.live-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.live-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
 .wp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .media-card { display: flex; flex-direction: column; gap: 6px; border: 0; background: transparent; cursor: pointer; font-family: inherit; color: var(--text-2); }
 .media-thumb { position: relative; width: 100%; aspect-ratio: 16/10; border-radius: 12px; overflow: hidden; border: 1px solid var(--border-glass); background: var(--bg-well); display: grid; place-items: center; }
@@ -445,7 +445,7 @@ button:focus-visible,input:focus-visible {outline:2px solid #a0cfff!important;ou
 .dock-slot:hover{z-index:3}.dock-tooltip{font-size:12px;padding:5px 10px}
 .sec-row {margin:19px 0 11px}.sec-title {font-size:16.5px;font-weight:620;letter-spacing:-.25px}
 .sec-meta {font-size:12px;border:0;background:none;padding:0}
-.styles {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
+.styles {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
 .style-option {font:inherit;font-size:13px;font-weight:560;background:none;border:none;color:var(--text-1);cursor:pointer;display:grid;gap:8px;text-align:left}
 .swatch {position:relative;display:block;height:clamp(58px,10vh,108px);border-radius:11px;transition:transform .22s var(--spring);overflow:hidden}
 .swatch img{width:100%;height:100%;object-fit:cover}.swatch:before{position:absolute;inset:0;content:"";border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff26}
@@ -526,6 +526,8 @@ button:focus-visible,input:focus-visible {outline:2px solid #a0cfff!important;ou
 .stage[data-wall="aurora_wave"] .dock-capsule {box-shadow:inset 0 1px 2px #fff8,0 10px 25px #0005,0 0 34px rgba(var(--accent-rgb),calc(.07 + var(--sound-level,0)*.2))}
 .stage[data-wall="glass_rain"] .dock-capsule {box-shadow:inset 0 1px 2px #ffffff70,inset 0 -3px 5px #ffffff22,0 12px 27px #0006}
 .stage[data-wall="star_parallax"] .dock-capsule {box-shadow:inset 0 1px 2px #ffffff50,0 12px 27px #0008,0 0 26px rgba(var(--accent-rgb),.13)}
+.stage[data-wall="sakura_bloom"] .dock-capsule {box-shadow:inset 0 1px 2px #ffe8f288,inset 0 -2px 4px #ffb8d22e,0 12px 27px #2a081b70,0 0 30px rgba(255,150,192,.18)}
+.stage[data-wall="winter_glow"] .dock-capsule {box-shadow:inset 0 1px 2px #eef7ff88,inset 0 -2px 4px #a6d4ff2e,0 12px 27px #020b1e80,0 0 30px rgba(155,212,255,.16)}
 @media(max-width:960px) {.soundscape {padding-inline:14px}.soundscape-brand {min-width:180px}.sound-channel {padding:8px}.sound-channel-text small {font-size:8px}.sound-modes button {padding-inline:8px}}
 @media(max-width:700px) {.soundscape-head {gap:8px}.soundscape-brand {min-width:0;flex:1}.sound-meter {display:none}.soundscape-summary {align-items:flex-start;flex-direction:column}.sound-channels {gap:5px}.sound-channel {padding:7px 6px;gap:5px}.sound-channel-text small {white-space:normal}.sound-link {display:none}.soundscape-foot {flex-wrap:wrap}.sound-source {width:100%}.quick-glass.appearance-extras {grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce) {.sound-meter i {transition:none;transform:scaleY(.16)}.sound-master,.sound-channel,.sound-modes button {transition:none}}

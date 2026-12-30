@@ -47,7 +47,9 @@ impl Island {
             fg,
             accent: ink(self.accent(), fg),
         };
-        let end = p.width - if self.secondary().0 > 0 { 28. } else { 6. };
+        // The secondary satellite bubble splits outside the right edge of the main pill,
+        // so keep the main pill's full internal width available for the equalizer/timer readout.
+        let end = p.width - 6.;
         match self.page() {
             Page::Idle => p.idle(),
             Page::Player => p.player(self, end),
@@ -61,10 +63,25 @@ impl Island {
             Page::Recording => p.recording(),
         }
         self.draw_secondary(p.commands);
-        if self.recording && self.page() != Page::Recording && self.secondary().0 == 0 {
+        // Real hardware privacy dots (Apple green camera / orange microphone),
+        // lit ONLY when Windows registry reports active device usage.
+        if island_privacy_visible(self) {
+            let mut dot_x = p.width - 7.;
+            if self.mic_active {
+                p.dot(dot_x, -5.5, 2.2, [1.0, 0.58, 0.08, 1.]);
+                dot_x -= 6.;
+            }
+            if self.cam_active {
+                p.dot(dot_x, -5.5, 2.2, [0.20, 0.86, 0.40, 1.]);
+            }
+        } else if self.recording && self.page() != Page::Recording && self.secondary().0 == 0 {
             p.dot(p.width - 4., -5., 2.1, [ROSE[0], ROSE[1], ROSE[2], 1.]);
         }
     }
+}
+
+fn island_privacy_visible(island: &Island) -> bool {
+    (island.cam_active || island.mic_active) && island.secondary().0 == 0
 }
 
 impl Painter<'_> {
@@ -177,8 +194,25 @@ impl Painter<'_> {
         }
     }
     fn idle(&mut self) {
-        let middle = self.width * 0.5;
-        self.pill(middle - 9., 18., 2.2, fade(self.accent, 0.45));
+        // Authentic Apple-style subtle dark glass lens dot (no flat horizontal dash!).
+        // Never display a fake orange mic dot when the microphone isn't actually active.
+        let cx = self.width - 13.;
+        let hover_boost = if self.width >= 56. { 1. } else { 0. };
+        self.dot(cx, 0., 4.1, [0.02, 0.03, 0.06, 0.92]);
+        self.commands.push(Cmd::StrokeCircle {
+            cx: self.x + cx * self.s,
+            cy: self.cy,
+            r: 4.1 * self.s,
+            width: 0.9 * self.s,
+            color: [0.34, 0.44, 0.62, 0.34 + 0.24 * hover_boost],
+        });
+        self.dot(cx, 0., 1.8, [0.08, 0.16, 0.30, 0.85]);
+        self.dot(
+            cx - 0.9,
+            -0.9,
+            0.85,
+            [0.62, 0.80, 1.0, 0.36 + 0.28 * hover_boost],
+        );
     }
     fn timer(&mut self, island: &Island, end: f32) {
         let clock = &island.timer;
@@ -294,7 +328,72 @@ impl Painter<'_> {
                 push_sun_icon(cx, self.cy, self.s, self.fg, self.commands);
                 self.level(*level);
             }
+            Notice::TimerDone { is_break } => {
+                let mint = [0.25, 0.94, 0.76, 1.];
+                let glow = [mint[0], mint[1], mint[2], 0.18 + 0.16 * self.accent[1]];
+                self.commands.push(Cmd::RadialGlow {
+                    cx: self.x + 16. * self.s,
+                    cy: self.cy,
+                    r: 10.5 * self.s,
+                    color: glow,
+                });
+                self.clock(16., Some(1.), mint);
+                let key = if *is_break {
+                    "island-break-started"
+                } else {
+                    "island-timer-done"
+                };
+                self.text(
+                    self.locale.text(key),
+                    28.,
+                    self.width - 36.,
+                    12.,
+                    Align::Center,
+                    true,
+                );
+            }
+            Notice::Battery { pct, charging } => self.battery_alert(*pct, *charging),
         }
+    }
+    fn battery_alert(&mut self, pct: u8, charging: bool) {
+        let col = if charging {
+            [0.22, 0.88, 0.44, 1.]
+        } else if pct <= 20 {
+            [1.0, 0.58, 0.14, 1.]
+        } else {
+            [0.92, 0.95, 1., 1.]
+        };
+        self.commands.push(Cmd::StrokeCircle {
+            cx: self.x + 16. * self.s,
+            cy: self.cy,
+            r: 5.5 * self.s,
+            width: 1.4 * self.s,
+            color: fade(col, 0.35),
+        });
+        self.commands.push(Cmd::Arc {
+            cx: self.x + 16. * self.s,
+            cy: self.cy,
+            r: 5.5 * self.s,
+            start_deg: -90.,
+            sweep_deg: (f32::from(pct) / 100.).clamp(0.03, 1.) * 359.8,
+            width: 1.8 * self.s,
+            color: col,
+        });
+        let key = if charging {
+            "island-charging"
+        } else if pct <= 20 {
+            "island-battery-low"
+        } else {
+            "island-on"
+        };
+        self.text(
+            format!("{}  {}%", self.locale.text(key), pct),
+            26.,
+            self.width - 34.,
+            11.5,
+            Align::Center,
+            true,
+        );
     }
     fn level(&mut self, level: f32) {
         let value = if level.is_finite() {
@@ -330,20 +429,21 @@ impl Painter<'_> {
         if room < 25. {
             return;
         }
-        let meter_left = end - 23.;
+        let meter_left = end - 21.;
         if media.is_playing {
             for (i, value) in island.levels.iter().enumerate() {
-                let base = [3., 6., 4., 7., 3.][i];
+                let base = [4., 8., 11., 7., 4.][i];
                 let height = if island.levels == [0; 5] {
                     base
                 } else {
-                    2. + f32::from(*value)
+                    3. + f32::from(*value) * 0.85
                 };
-                self.pill(meter_left + i as f32 * 4., 2.35, height, self.accent);
+                self.pill(meter_left + i as f32 * 4., 2.3, height, self.accent);
             }
         } else {
-            self.pill(meter_left + 5., 2.3, 9., self.accent);
-            self.pill(meter_left + 10., 2.3, 9., self.accent);
+            for (i, h) in [3., 4.5, 6., 4.5, 3.].into_iter().enumerate() {
+                self.pill(meter_left + i as f32 * 4., 2.1, h, fade(self.accent, 0.5));
+            }
         }
     }
 }

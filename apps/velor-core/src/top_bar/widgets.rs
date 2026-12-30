@@ -57,12 +57,12 @@ impl Widgets {
         let [x, y, w, h] = rect;
         out.push(OverlayDrawCmd::RoundedPill {
             x,
-            y: y + 3. * s,
+            y: y + 4. * s,
             w,
-            h: h - 6. * s,
-            radius: 7. * s,
-            fill: [fg[0], fg[1], fg[2], 0.08],
-            border: [0.; 4],
+            h: h - 8. * s,
+            radius: 6. * s,
+            fill: [fg[0], fg[1], fg[2], 0.085],
+            border: [fg[0], fg[1], fg[2], 0.16],
         });
         out.push(OverlayDrawCmd::PushClipRounded {
             x,
@@ -75,6 +75,82 @@ impl Widgets {
         out.push(OverlayDrawCmd::PopClip);
     }
 }
+fn draw_icon(
+    name: &str,
+    x: f32,
+    y: f32,
+    h: f32,
+    s: f32,
+    fg: [f32; 4],
+    out: &mut Vec<OverlayDrawCmd>,
+) -> f32 {
+    let cx = x + 7. * s;
+    let cy = y + h * 0.5;
+    match name {
+        "clock" => {
+            out.push(OverlayDrawCmd::StrokeCircle {
+                cx,
+                cy,
+                r: 4.5 * s,
+                width: 1.2 * s,
+                color: fg,
+            });
+            out.push(OverlayDrawCmd::Line {
+                x1: cx,
+                y1: cy,
+                x2: cx,
+                y2: cy - 2.6 * s,
+                width: 1.15 * s,
+                color: fg,
+            });
+            out.push(OverlayDrawCmd::Line {
+                x1: cx,
+                y1: cy,
+                x2: cx + 2.0 * s,
+                y2: cy + 1.0 * s,
+                width: 1.15 * s,
+                color: fg,
+            });
+        }
+        "check" | "info" => {
+            out.push(OverlayDrawCmd::Text {
+                text: if name == "check" { "✓" } else { "i" }.into(),
+                x,
+                y,
+                w: 14. * s,
+                h,
+                color: fg,
+                size_px: 12. * s,
+                bold: true,
+                align: OverlayTextAlign::Center,
+            });
+        }
+        _ => {
+            out.push(OverlayDrawCmd::RoundedPill {
+                x: cx - 4.4 * s,
+                y: cy - 5.0 * s,
+                w: 8.8 * s,
+                h: 10.0 * s,
+                radius: 1.8 * s,
+                fill: [fg[0], fg[1], fg[2], fg[3] * 0.14],
+                border: [fg[0], fg[1], fg[2], fg[3] * 0.85],
+            });
+            for dy in [-1.8_f32, 0.8, 3.0] {
+                let lw = if dy > 2. { 2.6 } else { 4.8 };
+                out.push(OverlayDrawCmd::Line {
+                    x1: cx - 2.4 * s,
+                    y1: cy + (dy - 0.5) * s,
+                    x2: cx - 2.4 * s + lw * s,
+                    y2: cy + (dy - 0.5) * s,
+                    width: 1.05 * s,
+                    color: fg,
+                });
+            }
+        }
+    }
+    14. * s
+}
+
 fn draw(node: &UiNode, rect: [f32; 4], s: f32, fg: [f32; 4], out: &mut Vec<OverlayDrawCmd>) -> f32 {
     let [x, y, w, h] = rect;
     match node {
@@ -98,26 +174,7 @@ fn draw(node: &UiNode, rect: [f32; 4], s: f32, fg: [f32; 4], out: &mut Vec<Overl
             });
             w.min(text.chars().count() as f32 * 6.5 * s)
         }
-        UiNode::Icon { name } => {
-            out.push(OverlayDrawCmd::Text {
-                text: match name.as_str() {
-                    "clock" => "◷",
-                    "check" => "✓",
-                    "info" => "i",
-                    _ => "▤",
-                }
-                .into(),
-                x,
-                y,
-                w: 14. * s,
-                h,
-                color: fg,
-                size_px: 13. * s,
-                bold: true,
-                align: OverlayTextAlign::Center,
-            });
-            14. * s
-        }
+        UiNode::Icon { name } => draw_icon(name, x, y, h, s, fg, out),
         UiNode::Spacer { width_dip } => width_dip * s,
         UiNode::ProgressBar { value_0_to_1 } => {
             out.push(OverlayDrawCmd::RoundedPill {

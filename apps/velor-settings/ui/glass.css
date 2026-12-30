@@ -76,3 +76,45 @@ html.dwm .shell{background:linear-gradient(141deg,#d4f6ff2e,transparent 28%,tran
 html body #searchBox #searchInput:is(:focus,:focus-visible){outline:none!important;box-shadow:none!important;border:0!important}
 .sidebar #searchBox:has(input:focus-visible){border-color:#d5f2ff8a}
 @media(forced-colors:active){.sidebar #searchBox:focus-within{outline:2px solid Highlight}}
+
+/* Unified dark Liquid Glass form controls for Auto-profiles, Stacks & Widgets */
+.shell .content :is(select,input[type="number"],input[type="text"],textarea){
+  color-scheme:dark;
+  font-family:inherit;font-size:12.4px;font-weight:500;
+  color:var(--text-1);
+  background:rgba(10,18,32,0.58);
+  border:1px solid rgba(255,255,255,0.16);
+  border-radius:9px;
+  padding:6px 11px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,0.08),0 2px 6px rgba(0,0,0,0.22);
+  transition:border-color 0.2s ease,background 0.2s ease,box-shadow 0.2s ease;
+}
+.shell .content select{
+  min-width:168px;padding-right:28px;cursor:pointer;appearance:none;-webkit-appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23d8e8ff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 9px center;
+}
+.shell .content select option{background:#121c2c;color:#f3f7ff}
+.shell .content input[type="number"]{width:84px;text-align:right;font-variant-numeric:tabular-nums}
+.shell .content input[type="text"]{min-width:180px;flex:1;max-width:340px}
+.shell .content .row-col input[type="text"],.shell .content .row-col textarea{max-width:none;width:100%}
+.shell .content textarea{resize:vertical;min-height:68px;line-height:1.45}
+.shell .content :is(select,input[type="number"],input[type="text"],textarea)::placeholder{color:var(--text-3)}
+.shell .content :is(select,input[type="number"],input[type="text"],textarea):hover{
+  background-color:rgba(16,28,48,0.68);border-color:rgba(255,255,255,0.26);
+}
+.shell .content :is(select,input[type="number"],input[type="text"],textarea):is(:focus,:focus-visible){
+  outline:none!important;border-color:rgba(var(--accent-rgb),0.72);
+  box-shadow:0 0 0 3px rgba(var(--accent-rgb),0.22),inset 0 1px 0 rgba(255,255,255,0.12);
+}
+.shell .glass-card > .btn{margin:8px 0}
+.release-progress{height:5px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;margin:2px 0 8px}
+.release-progress-fill{height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,rgba(var(--accent-rgb),0.85),#7ee2ff);transition:width 0.18s ease}
+/* Smooth GPU-composited tab transitions without forced reflow or stacked nested blurs */
+.shell #tabBody{will-change:transform,opacity;animation:none}
+.shell #tabBody.tab-enter{animation:velorTabIn 0.22s cubic-bezier(0.22,1,0.36,1) both}
+@keyframes velorTabIn{from{opacity:0.01;transform:translate3d(0,8px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+.shell :is(.theme-card .mini-dock,.style-option .sample-dock,#activeProfile .profile-art::after,.stage .scene-actions){backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.shell .stage .scene-actions{background:linear-gradient(154deg,#eaf7ff33,#7eb4e419 54%,#e8faff24),rgba(8,22,45,0.72)!important}
+.shell .sound-live i{transition:background 0.25s ease,box-shadow 0.25s ease!important}
+@media(prefers-reduced-motion:reduce){.shell #tabBody.tab-enter{animation:none}}

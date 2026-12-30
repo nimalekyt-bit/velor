@@ -163,6 +163,7 @@ impl Grid {
 #[derive(Default)]
 pub struct ContrastMap {
     generation: u64,
+    last_submit: Option<std::time::Instant>,
     grid: Option<Arc<Grid>>,
     reduction: Option<Reduction>,
 }
@@ -203,9 +204,14 @@ impl ContrastMap {
             }
             r.pending = false;
         }
-        if self.generation != cap.generation {
+        if self.generation != cap.generation
+            && self
+                .last_submit
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(100))
+        {
             r.submit(gpu, cap);
             self.generation = cap.generation;
+            self.last_submit = Some(std::time::Instant::now());
             r.pending = true;
         }
     }

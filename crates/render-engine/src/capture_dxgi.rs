@@ -334,10 +334,11 @@ fn refresh_output(context: &ID3D11DeviceContext, state: &mut OutputCapture) -> R
             state.frame,
             frame_info.TotalMetadataBufferSize,
         );
-        // SAFETY: Both textures share the same device and output dimensions.
-        unsafe {
-            context.CopyResource(&state.frame_tex, &desktop_tex);
-        }
+        let out_w = (state.output_rect.2 - state.output_rect.0).max(1);
+        let out_h = (state.output_rect.3 - state.output_rect.1).max(1);
+        state
+            .damage
+            .copy_frame(context, &state.frame_tex, &desktop_tex, out_w, out_h);
         state.frame = next_generation();
     }
     // SAFETY: Matching the successful AcquireNextFrame above.

@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use updater::github_release::verify_staged_release;
-use updater::{atomic_swap_with_backup, rollback_from_backup};
+use updater::{apply_directory_swap, atomic_swap_with_backup, rollback_from_backup};
 
 #[derive(Debug, Parser)]
 #[command(name = "velor-updater")]
@@ -25,6 +25,18 @@ enum Cmd {
         wait_ms: u64,
         #[arg(long)]
         relaunch: bool,
+    },
+    ApplyDir {
+        #[arg(long)]
+        target: PathBuf,
+        #[arg(long)]
+        staged: PathBuf,
+        #[arg(long, default_value_t = 400)]
+        wait_ms: u64,
+        #[arg(long)]
+        relaunch: bool,
+        #[arg(long)]
+        cleanup: bool,
     },
     Rollback {
         #[arg(long)]
@@ -62,6 +74,30 @@ fn main() {
                 let _ = std::process::Command::new(&current).spawn();
             }
         }
+        Some(Cmd::ApplyDir {
+            target,
+            staged,
+            wait_ms,
+            relaunch,
+            cleanup,
+        }) => {
+            if wait_ms > 0 {
+                std::thread::sleep(Duration::from_millis(wait_ms.min(10_000)));
+            }
+            if let Err(err) = apply_dir_with_retry(&target, &staged) {
+                eprintln!("apply-dir failed: {err}");
+                std::process::exit(1);
+            }
+            if cleanup {
+                let _ = std::fs::remove_dir_all(&staged);
+            }
+            if relaunch {
+                let exe = target.join("velor.exe");
+                if exe.exists() {
+                    let _ = std::process::Command::new(exe).current_dir(&target).spawn();
+                }
+            }
+        }
         Some(Cmd::Rollback { current }) => {
             if let Err(err) = rollback_from_backup(&current) {
                 eprintln!("rollback failed: {err}");
@@ -80,6 +116,20 @@ fn main() {
             }
         }
         None => {}
+    }
+}
+
+fn apply_dir_with_retry(target: &Path, staged: &Path) -> std::io::Result<usize> {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        match apply_directory_swap(target, staged) {
+            Ok(n) => return Ok(n),
+            Err(err) if Instant::now() < deadline => {
+                eprintln!("apply-dir busy ({err}), retrying...");
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(err) => return Err(err),
+        }
     }
 }
 

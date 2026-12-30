@@ -70,47 +70,47 @@ float4 main(float4 pos : SV_POSITION) : SV_TARGET
     // The derivative follows the smooth union, including its thin liquid bridge.
     float2 gradient = float2(ddx(sd),ddy(sd));
     float2 normal = gradient * rsqrt(max(dot(gradient,gradient),0.0001));
-    float edge = smoothstep(-3.0,0.2,sd);
-    float lip = 1.0 - smoothstep(0.15,1.05,abs(sd + 0.65));
+    float edge = smoothstep(-2.4,0.2,sd);
+    float lip = 1.0 - smoothstep(0.12,0.95,abs(sd + 0.55));
     float2 q = p / max(halfSize,1.0);
     float top = saturate(0.5 - 0.5 * q.y);
-    float3 body = float3(0.030,0.044,0.074);
+    // Deep macOS obsidian hardware-island body so it pops cleanly on both light & dark bars.
+    float3 body = Cover > 1.5 ? float3(0.022,0.027,0.042) : float3(0.011,0.013,0.020);
     [branch] if (HasBg > 0.5)
-        body += glass(pos.xy,-normal,edge*edge) * 1.45;
+        body += glass(pos.xy,-normal,edge*edge) * (Cover > 1.5 ? 1.15 : 0.42);
     float fromArt = saturate(0.5 - 0.5*q.x);
-    body += Accent * (0.034 + 0.095*fromArt*fromArt + 0.028*edge);
-    body += float3(0.028,0.033,0.044)*top*top;
-    float highlight = saturate(dot(normal,float2(-0.50,-0.86)));
-    float3 rim = lerp(float3(0.84,0.91,1.0),Accent,0.16);
-    body += lip*(0.08+0.20*highlight)*rim;
+    body += Accent * (0.022 + 0.088*fromArt*fromArt*(1.0 - 0.35*saturate(q.x)) + 0.020*edge);
+    body += float3(0.022,0.026,0.036)*top*top;
+    float highlight = saturate(dot(normal,float2(-0.42,-0.90)));
+    float3 rim = lerp(float3(0.90,0.94,1.0),Accent,0.24);
+    body += lip*(0.065+0.19*highlight)*rim;
     float3 stateColor = activityColor(Effect.x);
-    float activityMask = Orb.z > 0.0 ? saturate(1.0-length(pos.xy-Orb.xy)/(Orb.z*2.3)) : 1.0;
+    float activityMask = Orb.z > 0.0 ? saturate(1.0-length(pos.xy-Orb.xy)/(Orb.z*2.4)) : 1.0;
     // Zero amplitude means no phase, sine or moving highlight math is evaluated.
     [branch] if (Bass > 0.0 && Phase > 0.0 && sd > -3.8)
     {
-        float sweep = sin(q.x*4.6-Phase*2.4+normal.y*1.7);
-        float focus = saturate(0.47+0.53*sweep);
-        float streak = 1.0-smoothstep(0.14,1.12,abs(sd+1.10+sweep*Bass*0.30));
-        body += lerp(Accent,float3(0.82,0.93,1.0),0.48)*(0.32*Bass*streak*focus*focus);
+        float sweep = sin(q.x*4.8-Phase*2.6+normal.y*1.6);
+        float focus = saturate(0.45+0.55*sweep);
+        float streak = 1.0-smoothstep(0.12,1.05,abs(sd+0.95+sweep*Bass*0.26));
+        body += lerp(Accent,float3(0.86,0.95,1.0),0.50)*(0.38*Bass*streak*focus*focus);
     }
     [branch] if (Effect.y > 0.0 && Phase > 0.0 && sd > -3.0)
     {
-        float statePhase = (Effect.x > 3.5 && Effect.x < 4.5) ? Effect.z*6.2831853 : Phase*3.1;
-        float sweep = sin(normal.x*2.1-normal.y*1.4-statePhase);
-        float breath = 0.65+0.35*sin(Phase*2.3);
+        float statePhase = (Effect.x > 3.5 && Effect.x < 4.5) ? Effect.z*6.2831853 : Phase*3.2;
+        float sweep = sin(normal.x*2.2-normal.y*1.5-statePhase);
+        float breath = 0.68+0.32*sin(Phase*2.4);
         float glint = saturate(sweep*0.5+0.5);
-        body += lip*stateColor*Effect.y*(0.08+0.16*glint)*breath*activityMask;
+        body += lip*stateColor*Effect.y*(0.12+0.24*glint)*breath*activityMask;
     }
-    float haloWidth = max(1.5,Radius*0.15);
-    float haloA = exp(-max(sd,0.0)/haloWidth) * (1.0-mask) * (0.035+0.075*Effect.y);
-    float alpha = mask*(0.87+0.10*edge);
-    // Expanded cards already sample a Kawase-blurred backdrop. Avoid a second,
-    // sharp copy of the wallpaper leaking through their premultiplied coverage.
+    float haloWidth = max(1.6,Radius*0.18);
+    float haloA = exp(-max(sd,0.0)/haloWidth) * (1.0-mask) * (0.04+0.09*Effect.y);
+    float alpha = mask*(0.94+0.055*edge);
+    // Expanded cards use a single clean Kawase-blurred obsidian frame without a double lip.
     [branch] if (Cover > 1.5)
-        alpha = mask * 0.995;
+        alpha = mask * 0.985;
     float shadow = 0.0;
     [branch] if (Cover > 1.5)
-        shadow = 0.17*exp(-max(sd,0.0)/max(2.0,Radius*0.32))*(1.0-mask);
+        shadow = 0.24*exp(-max(sd,0.0)/max(2.5,Radius*0.36))*(1.0-mask);
     float3 color = saturate(body)*alpha + lerp(Accent,stateColor,activityMask)*haloA;
     return float4(color,saturate(alpha+haloA+shadow))*Opacity;
 }

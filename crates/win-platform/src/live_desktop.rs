@@ -179,22 +179,102 @@ unsafe extern "system" fn live_wnd_proc(
 /// Returns `(is_desktop_foreground, left_button_down)` for desktop-only click/drag wallpaper effects.
 #[must_use]
 pub fn desktop_interaction_state() -> (bool, bool) {
+    use std::cell::Cell;
+    thread_local! {
+        static FG_CACHE: Cell<(isize, bool)> = const { Cell::new((0, false)) };
+    }
+    const PROGMAN: &[u16] = &[
+        b'P' as u16,
+        b'r' as u16,
+        b'o' as u16,
+        b'g' as u16,
+        b'm' as u16,
+        b'a' as u16,
+        b'n' as u16,
+    ];
+    const WORKERW: &[u16] = &[
+        b'W' as u16,
+        b'o' as u16,
+        b'r' as u16,
+        b'k' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        b'W' as u16,
+    ];
+    const DEFVIEW: &[u16] = &[
+        b'S' as u16,
+        b'H' as u16,
+        b'E' as u16,
+        b'L' as u16,
+        b'L' as u16,
+        b'D' as u16,
+        b'L' as u16,
+        b'L' as u16,
+        b'_' as u16,
+        b'D' as u16,
+        b'e' as u16,
+        b'f' as u16,
+        b'V' as u16,
+        b'i' as u16,
+        b'e' as u16,
+        b'w' as u16,
+    ];
+    const LISTVIEW: &[u16] = &[
+        b'S' as u16,
+        b'y' as u16,
+        b's' as u16,
+        b'L' as u16,
+        b'i' as u16,
+        b's' as u16,
+        b't' as u16,
+        b'V' as u16,
+        b'i' as u16,
+        b'e' as u16,
+        b'w' as u16,
+        b'3' as u16,
+        b'2' as u16,
+    ];
     // SAFETY: Read-only Win32 foreground class check and primary mouse button query.
     unsafe {
         let fg = GetForegroundWindow();
-        let mut is_desktop = false;
-        if !fg.0.is_null() {
-            let mut buf = [0_u16; 64];
-            let len = GetClassNameW(fg, &mut buf) as usize;
-            if len > 0 {
-                let cls = String::from_utf16_lossy(&buf[..len]);
-                is_desktop = matches!(
-                    cls.as_str(),
-                    "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32"
-                );
-            }
-        }
-        let lbtn_down = (GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0;
+        let fg_id = fg.0 as isize;
+        let is_desktop = if fg_id == 0 {
+            false
+        } else {
+            FG_CACHE.with(|cache| {
+                let (cached_hwnd, cached_desktop) = cache.get();
+                if cached_hwnd == fg_id {
+                    return cached_desktop;
+                }
+                let mut buf = [0_u16; 32];
+                let len = GetClassNameW(fg, &mut buf) as usize;
+                let cls = &buf[..len];
+                let hit = cls == PROGMAN || cls == WORKERW || cls == DEFVIEW || cls == LISTVIEW;
+                cache.set((fg_id, hit));
+                hit
+            })
+        };
+        let lbtn_down =
+            is_desktop && (GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0;
         (is_desktop, lbtn_down)
+    }
+}
+
+/// Cheap foreground HWND token so callers can invalidate occlusion caches immediately on window switch.
+#[must_use]
+pub fn foreground_window_token() -> isize {
+    // SAFETY: Read-only Win32 handle lookup.
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+/// Plays the standard non-blocking Windows information chime (e.g. timer completion).
+pub fn play_alert_chime() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBeep(u_type: u32) -> i32;
+    }
+    // SAFETY: Documented user32 call with MB_ICONINFORMATION (0x40), completely non-blocking.
+    unsafe {
+        let _ = MessageBeep(0x40);
     }
 }

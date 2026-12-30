@@ -68,11 +68,14 @@ pub(super) fn poll_runtime_signals(
             if guard.poll_recycle_bin() {
                 rctx.scheduler.request_redraw();
             }
-            if surfaces.retry_work_area {
+            if surfaces.retry_work_area || work_area_lost(guard) {
                 surfaces.work_schedule.retry();
             }
         }
         ensure_watchdog_spawned(smoke_test, guard, surfaces);
+    }
+    if was_paused && !guard.game_guard_paused && !guard.session_locked && work_area_lost(guard) {
+        surfaces.work_schedule.retry();
     }
     if was_ready && !guard.replacement_ready && !win_platform::watchdog::revoked() {
         // The fallback just restored Windows. Re-apply the real layout once
@@ -90,6 +93,16 @@ pub(super) fn poll_runtime_signals(
 struct ShellEvent {
     check_watchdog: bool,
     sync_layout: bool,
+}
+fn work_area_lost(guard: &VelorAppState) -> bool {
+    if guard.config.layout != core_types::LayoutMode::DualBar || guard.hidden_by_user {
+        return false;
+    }
+    let monitors = win_platform::display_topology::enumerate_monitors();
+    monitors.iter().any(|m| {
+        let on_display = m.is_primary || guard.config.display.multi_monitor_bars;
+        on_display && !guard.fullscreen_on(m.id) && m.work_area.top <= m.bounds.top
+    })
 }
 fn shell_event(
     taskbar_shown: bool,

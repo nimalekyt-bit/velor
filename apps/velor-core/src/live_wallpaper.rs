@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 mod pacing;
 use pacing::FrameClock;
-use win_platform::live_desktop::{LiveDesktopHost, desktop_interaction_state};
+use win_platform::live_desktop::{
+    LiveDesktopHost, desktop_interaction_state, foreground_window_token,
+};
 use win_platform::window_tracker::cursor_screen_pos;
 
 use crate::frame_render::RenderContext;
@@ -17,6 +19,7 @@ struct MonitorWallpaperSurface {
     monitor_id: u64,
     clock: FrameClock,
     bounds: PhysicalRect,
+    occluded: bool,
     _host: LiveDesktopHost,
     dcomp: DCompSurface,
 }
@@ -44,6 +47,9 @@ pub struct LiveWallpaperController {
     drag_rect: [f32; 4],
     drag_active: f32,
     clock: FrameClock,
+    last_interaction: Option<Instant>,
+    occlusion_checked: Option<Instant>,
+    occlusion_fg: isize,
     retry_at: Option<Instant>,
 }
 
@@ -70,6 +76,9 @@ impl LiveWallpaperController {
             drag_rect: [0.0; 4],
             drag_active: 0.0,
             clock: FrameClock::default(),
+            last_interaction: None,
+            occlusion_checked: None,
+            occlusion_fg: 0,
             retry_at: None,
         }
     }
@@ -79,6 +88,9 @@ impl LiveWallpaperController {
         self.surfaces.clear();
         self.renderer = None;
         self.clock = FrameClock::default();
+        self.last_interaction = None;
+        self.occlusion_checked = None;
+        self.occlusion_fg = 0;
         self.retry_at = None;
     }
 
@@ -125,7 +137,11 @@ impl LiveWallpaperController {
         if self.renderer.is_none() {
             return;
         }
-        self.update_interaction(dt.clamp(0.001, 0.05));
+        let (any_visible, next_check) = self.refresh_occlusion(now, guard);
+        if !any_visible {
+            self.clock.next = next_check;
+            return;
+        }
         if self
             .clock
             .next
@@ -133,7 +149,69 @@ impl LiveWallpaperController {
         {
             return;
         }
+        let step_dt = self
+            .last_interaction
+            .replace(now)
+            .map_or(dt, |last| now.saturating_duration_since(last).as_secs_f32())
+            .clamp(0.001, 0.05);
+        self.update_interaction(step_dt, guard.config.live_wallpaper_interactive > 0.005);
         self.render_all(mode, time_sec, audio_peak, guard, theme, rctx);
+    }
+
+    fn refresh_occlusion(
+        &mut self,
+        now: Instant,
+        guard: &VelorAppState,
+    ) -> (bool, Option<Instant>) {
+        let fg = foreground_window_token();
+        let need_poll = fg != self.occlusion_fg
+            || self
+                .occlusion_checked
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500));
+        if need_poll {
+            let mut active_indices = Vec::with_capacity(self.surfaces.len());
+            let mut works = Vec::with_capacity(self.surfaces.len());
+            for (i, surf) in self.surfaces.iter().enumerate() {
+                let Some(m) = guard.monitors.iter().find(|m| m.id.0 == surf.monitor_id) else {
+                    continue;
+                };
+                if guard.fullscreen_on(m.id) {
+                    continue;
+                }
+                active_indices.push(i);
+                works.push(m.work_area);
+            }
+            let occ = win_platform::window_tracker::monitors_occluded(&works);
+            for (idx, is_occ) in active_indices.into_iter().zip(occ) {
+                self.surfaces[idx].occluded = is_occ;
+            }
+            self.occlusion_checked = Some(now);
+            self.occlusion_fg = fg;
+        }
+        let mut any_visible = false;
+        let mut any_occluded = false;
+        for surf in &mut self.surfaces {
+            let Some(m) = guard.monitors.iter().find(|m| m.id.0 == surf.monitor_id) else {
+                continue;
+            };
+            if guard.fullscreen_on(m.id) {
+                surf.clock = FrameClock::default();
+                continue;
+            }
+            if surf.occluded {
+                surf.clock = FrameClock::default();
+                any_occluded = true;
+                continue;
+            }
+            any_visible = true;
+        }
+        let next_check = any_occluded.then(|| {
+            self.occlusion_checked
+                .map_or(now + Duration::from_millis(500), |t| {
+                    t + Duration::from_millis(500)
+                })
+        });
+        (any_visible, next_check)
     }
 
     pub fn next_frame(&self) -> Option<Instant> {
@@ -149,7 +227,22 @@ impl LiveWallpaperController {
                 .all(|(s, m)| s.monitor_id == m.id.0 && s.bounds == m.bounds)
     }
 
-    fn update_interaction(&mut self, dt: f32) {
+    fn reset_interaction(&mut self) {
+        self.smooth_vel = [0.0, 0.0];
+        self.drag_origin = None;
+        self.drag_active = 0.0;
+        self.prev_lbtn = false;
+        self.trail = PointerTrail::default();
+        for r in &mut self.ripples {
+            r.active = false;
+        }
+    }
+
+    fn update_interaction(&mut self, dt: f32, enabled: bool) {
+        if !enabled {
+            self.reset_interaction();
+            return;
+        }
         let vb = self.virtual_bounds;
         let vw = vb.width().max(1) as f32;
         let vh = vb.height().max(1) as f32;
@@ -164,16 +257,24 @@ impl LiveWallpaperController {
                 self.smooth_uv = target;
                 self.cursor_init = true;
             }
-            // Critically damped continuous tracking across ALL monitors (zero jump crossing bezel!).
             let prev = self.smooth_uv;
-            let k = 1.0 - (-dt * 11.0).exp();
-            self.smooth_uv[0] += (target[0] - prev[0]) * k;
-            self.smooth_uv[1] += (target[1] - prev[1]) * k;
-            let inst_vx = (self.smooth_uv[0] - prev[0]) / dt;
-            let inst_vy = (self.smooth_uv[1] - prev[1]) / dt;
-            let vk = 1.0 - (-dt * 8.5).exp();
-            self.smooth_vel[0] += (inst_vx - self.smooth_vel[0]) * vk;
-            self.smooth_vel[1] += (inst_vy - self.smooth_vel[1]) * vk;
+            let dx = target[0] - prev[0];
+            let dy = target[1] - prev[1];
+            if dx.abs() > 1e-5
+                || dy.abs() > 1e-5
+                || self.smooth_vel[0].abs() > 1e-4
+                || self.smooth_vel[1].abs() > 1e-4
+            {
+                // Critically damped continuous tracking across ALL monitors (zero jump crossing bezel!).
+                let k = 1.0 - (-dt * 11.0).exp();
+                self.smooth_uv[0] += dx * k;
+                self.smooth_uv[1] += dy * k;
+                let inst_vx = (self.smooth_uv[0] - prev[0]) / dt;
+                let inst_vy = (self.smooth_uv[1] - prev[1]) / dt;
+                let vk = 1.0 - (-dt * 8.5).exp();
+                self.smooth_vel[0] += (inst_vx - self.smooth_vel[0]) * vk;
+                self.smooth_vel[1] += (inst_vy - self.smooth_vel[1]) * vk;
+            }
         }
         let (is_desktop, lbtn) = desktop_interaction_state();
         self.trail.sample(raw_uv.filter(|_| is_desktop), dt);
@@ -199,8 +300,12 @@ impl LiveWallpaperController {
                 }
             } else {
                 self.drag_origin = None;
-                let fk = 1.0 - (-dt * 7.5).exp();
-                self.drag_active *= 1.0 - fk;
+                if self.drag_active > 0.001 {
+                    let fk = 1.0 - (-dt * 7.5).exp();
+                    self.drag_active *= 1.0 - fk;
+                } else {
+                    self.drag_active = 0.0;
+                }
             }
         }
         self.prev_lbtn = lbtn;
@@ -242,6 +347,8 @@ impl LiveWallpaperController {
             LiveWallpaperMode::AuroraWave => 1.0,
             LiveWallpaperMode::GlassRain => 2.0,
             LiveWallpaperMode::StarParallax => 3.0,
+            LiveWallpaperMode::SakuraBloom => 4.0,
+            LiveWallpaperMode::WinterGlow => 5.0,
             LiveWallpaperMode::Off => return,
         };
         let audio = if guard.config.live_wallpaper_audio {
@@ -296,8 +403,14 @@ impl LiveWallpaperController {
             let Some(m) = guard.monitors.iter().find(|m| m.id.0 == surf.monitor_id) else {
                 continue;
             };
-            if guard.fullscreen_on(m.id) {
+            if guard.fullscreen_on(m.id) || surf.occluded {
                 surf.clock = FrameClock::default();
+                if surf.occluded
+                    && let Some(t) = self.occlusion_checked
+                {
+                    let wake = t + Duration::from_millis(500);
+                    self.clock.next = self.clock.next.into_iter().chain(Some(wake)).min();
+                }
                 continue;
             }
             let hz = pacing::target(
@@ -311,12 +424,67 @@ impl LiveWallpaperController {
                 continue;
             }
             let (sw, sh) = surf.dcomp.size();
-            let monitor_rect = [
-                (surf.bounds.left - vb.left) as f32 / vw,
-                (surf.bounds.top - vb.top) as f32 / vh,
-                surf.bounds.width().max(1) as f32 / vw,
-                surf.bounds.height().max(1) as f32 / vh,
-            ];
+            let span = guard.config.live_wallpaper_span;
+            let mw = surf.bounds.width().max(1) as f32;
+            let mh = surf.bounds.height().max(1) as f32;
+            let (ox, oy) = (
+                (surf.bounds.left - vb.left) as f32,
+                (surf.bounds.top - vb.top) as f32,
+            );
+            let to_local = |[u, v]: [f32; 2]| -> [f32; 2] {
+                if span {
+                    [u, v]
+                } else {
+                    [(u * vw - ox) / mw, (v * vh - oy) / mh]
+                }
+            };
+            let monitor_rect = if span {
+                [ox / vw, oy / vh, mw / vw, mh / vh]
+            } else {
+                [0.0, 0.0, 1.0, 1.0]
+            };
+            let virtual_aspect = if span { vw / vh } else { mw / mh };
+            let local_cursor = to_local(self.smooth_uv);
+            let local_vel = if span {
+                [
+                    self.smooth_vel[0].clamp(-3.0, 3.0),
+                    self.smooth_vel[1].clamp(-3.0, 3.0),
+                ]
+            } else {
+                [
+                    (self.smooth_vel[0] * vw / mw).clamp(-3.0, 3.0),
+                    (self.smooth_vel[1] * vh / mh).clamp(-3.0, 3.0),
+                ]
+            };
+            let local_ripples = std::array::from_fn(|i| {
+                let r = ripples_gpu[i];
+                if r[3] < 0.5 || span {
+                    r
+                } else {
+                    let [lu, lv] = to_local([r[0], r[1]]);
+                    if (-0.2..=1.2).contains(&lu) && (-0.2..=1.2).contains(&lv) {
+                        [lu, lv, r[2], r[3]]
+                    } else {
+                        [0.0; 4]
+                    }
+                }
+            });
+            let [d0x, d0y] = to_local([self.drag_rect[0], self.drag_rect[1]]);
+            let [d1x, d1y] = to_local([self.drag_rect[2], self.drag_rect[3]]);
+            let local_drag = if span {
+                self.drag_rect
+            } else {
+                [d0x, d0y, d1x, d1y]
+            };
+            let local_trail = std::array::from_fn(|i| {
+                let p = self.trail.points[i];
+                if p[3] < 0.5 || span {
+                    p
+                } else {
+                    let [lu, lv] = to_local([p[0], p[1]]);
+                    [lu, lv, p[2], p[3]]
+                }
+            });
             renderer.render(
                 &rctx.gpu.context,
                 surf.dcomp.rtv(),
@@ -324,16 +492,13 @@ impl LiveWallpaperController {
                 sh,
                 &LiveWallpaperUniforms {
                     surface_size: [sw as f32, sh as f32],
-                    cursor_uv: self.smooth_uv,
-                    cursor_vel: [
-                        self.smooth_vel[0].clamp(-3.0, 3.0),
-                        self.smooth_vel[1].clamp(-3.0, 3.0),
-                    ],
+                    cursor_uv: local_cursor,
+                    cursor_vel: local_vel,
                     drag_active: self.drag_active,
-                    virtual_aspect: vw / vh,
+                    virtual_aspect,
                     monitor_rect,
-                    drag_rect: self.drag_rect,
-                    ripples: ripples_gpu,
+                    drag_rect: local_drag,
+                    ripples: local_ripples,
                     primary_color,
                     accent_color: accent,
                     base_color,
@@ -342,7 +507,7 @@ impl LiveWallpaperController {
                     sound: guard
                         .sound
                         .scaled(&guard.config, guard.config.live_wallpaper_audio),
-                    finger: self.trail.points,
+                    finger: local_trail,
                     mode: mode_id,
                     speed: guard.config.live_wallpaper_speed,
                     intensity: guard.config.live_wallpaper_intensity.clamp(0.3, 2.2),
@@ -356,6 +521,7 @@ impl LiveWallpaperController {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn rebuild(&mut self, monitors: &[MonitorInfo], rctx: &mut RenderContext) {
         self.clear();
         rctx.wallpapers.clear();
@@ -370,6 +536,25 @@ impl LiveWallpaperController {
             win_platform::image_decode::decode_bytes_scaled_rgba(RAIN_JPG, 1280, 720)
         {
             renderer.set_rain_backdrop_rgba(&rctx.gpu.device, 1280, 720, &rgba);
+        }
+        const SAKURA_JPG: &[u8] = include_bytes!("../../../assets/previews/sakura_bg.jpg");
+        if let Some(rgba) =
+            win_platform::image_decode::decode_bytes_scaled_rgba(SAKURA_JPG, 1920, 1080)
+        {
+            renderer.set_sakura_backdrop_rgba(&rctx.gpu.device, 1920, 1080, &rgba);
+        }
+        const WINTER_JPG: &[u8] = include_bytes!("../../../assets/previews/winter_bg.jpg");
+        if let Some(rgba) =
+            win_platform::image_decode::decode_bytes_scaled_rgba(WINTER_JPG, 1920, 1080)
+        {
+            renderer.set_winter_backdrop_rgba(&rctx.gpu.device, 1920, 1080, &rgba);
+        }
+        const SAKURA_PETALS_PNG: &[u8] =
+            include_bytes!("../../../assets/previews/sakura_petals.png");
+        if let Some(rgba) =
+            win_platform::image_decode::decode_bytes_scaled_rgba(SAKURA_PETALS_PNG, 1024, 1024)
+        {
+            renderer.set_sakura_petals_rgba(&rctx.gpu.device, 1024, 1024, &rgba);
         }
         let min_l = monitors.iter().map(|m| m.bounds.left).min().unwrap_or(0);
         let min_t = monitors.iter().map(|m| m.bounds.top).min().unwrap_or(0);
@@ -416,6 +601,7 @@ impl LiveWallpaperController {
                 monitor_id: mon.id.0,
                 clock: FrameClock::default(),
                 bounds: mon.bounds,
+                occluded: false,
                 _host: host,
                 dcomp,
             });
@@ -435,11 +621,18 @@ struct PointerTrail {
 }
 impl PointerTrail {
     fn sample(&mut self, pos: Option<[f32; 2]>, dt: f32) {
+        if self.points[0][3] <= 0.0 && pos.is_none() {
+            return;
+        }
         self.hold += dt;
-        for point in &mut self.points {
-            point[2] += dt;
-            if point[2] >= 1.4 {
-                point[3] = 0.;
+        if self.points[0][3] > 0.0 {
+            for point in &mut self.points {
+                if point[3] > 0.0 {
+                    point[2] += dt;
+                    if point[2] >= 1.4 {
+                        point[3] = 0.;
+                    }
+                }
             }
         }
         let Some([x, y]) = pos else { return };

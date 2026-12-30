@@ -69,6 +69,14 @@ pub fn serve_asset(path: &str) -> (Vec<u8>, &'static str) {
             include_bytes!("../../../assets/previews/live_stars.png").to_vec(),
             "image/png",
         ),
+        "assets/previews/live_sakura.png" => (
+            include_bytes!("../../../assets/previews/live_sakura.png").to_vec(),
+            "image/png",
+        ),
+        "assets/previews/live_winter.png" => (
+            include_bytes!("../../../assets/previews/live_winter.png").to_vec(),
+            "image/png",
+        ),
         other => {
             if let Some(id) = other
                 .strip_prefix("assets/wallpapers/")

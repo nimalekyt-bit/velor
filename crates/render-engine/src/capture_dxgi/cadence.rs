@@ -4,7 +4,8 @@ use std::{
     cell::Cell,
     time::{Duration, Instant},
 };
-const POWER_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 30);
+const AC_INTERVAL: Duration = Duration::from_millis(50);
+const POWER_INTERVAL: Duration = Duration::from_millis(83);
 
 thread_local! {
     static FRAME: Cell<(u64,bool)> = const { Cell::new((0,false)) };
@@ -32,11 +33,11 @@ impl Cadence {
             return false;
         }
         self.last_tick = tick;
-        if saving
-            && valid
+        let interval = if saving { POWER_INTERVAL } else { AC_INTERVAL };
+        if valid
             && self
                 .last_update
-                .is_some_and(|last| now.duration_since(last) < POWER_INTERVAL)
+                .is_some_and(|last| now.duration_since(last) < interval)
         {
             return false;
         }
@@ -56,7 +57,7 @@ mod tests {
         assert!(a.check(1, false, false, now));
         assert!(!a.check(1, false, false, now));
         assert!(b.check(1, false, true, now));
-        assert!(a.check(2, false, true, now));
+        assert!(a.check(2, false, true, now + AC_INTERVAL));
     }
     #[test]
     fn power_limit_excludes_first_frame_and_resumes_immediately_on_ac() {
@@ -66,6 +67,12 @@ mod tests {
         assert!(c.check(2, true, false, now));
         assert!(!c.check(3, true, true, now + Duration::from_millis(10)));
         assert!(c.check(4, true, true, now + POWER_INTERVAL));
-        assert!(c.check(5, false, true, now + POWER_INTERVAL));
+        assert!(!c.check(
+            5,
+            false,
+            true,
+            now + POWER_INTERVAL + Duration::from_millis(10)
+        ));
+        assert!(c.check(6, false, true, now + POWER_INTERVAL + AC_INTERVAL));
     }
 }

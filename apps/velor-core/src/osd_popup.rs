@@ -85,6 +85,7 @@ impl VolumeOsdPopup {
         dt: f32,
         time_sec: f32,
         mon: &MonitorInfo,
+        i18n: &i18n::I18nService,
         guard: &mut VelorAppState,
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
@@ -146,7 +147,7 @@ impl VolumeOsdPopup {
         if let Some(win) = &mut self.win {
             rctx.refresh_backdrop(&win.host, &mut win.capture, win.bounds, guard);
         }
-        self.render(time_sec, theme, rctx);
+        self.render(time_sec, i18n, theme, rctx);
         active || !self.closing
     }
 
@@ -246,7 +247,13 @@ impl VolumeOsdPopup {
         }
     }
 
-    fn render(&mut self, time_sec: f32, theme: &ThemeConfig, rctx: &mut RenderContext) {
+    fn render(
+        &mut self,
+        time_sec: f32,
+        i18n: &i18n::I18nService,
+        theme: &ThemeConfig,
+        rctx: &mut RenderContext,
+    ) {
         let Some(ref mut win) = self.win else {
             return;
         };
@@ -260,10 +267,7 @@ impl VolumeOsdPopup {
         let bg_srv = has_bg
             .then(|| win.capture.as_ref().map(|c| c.srv()))
             .flatten();
-        let dark = 0.2126 * theme.tint_color[0]
-            + 0.7152 * theme.tint_color[1]
-            + 0.0722 * theme.tint_color[2]
-            < 0.46;
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
         let tint = if dark {
             [0.09, 0.11, 0.16, 0.30]
         } else {
@@ -312,6 +316,7 @@ impl VolumeOsdPopup {
             self.bar_spring.value,
             self.volume,
             self.muted,
+            i18n,
             rctx,
         );
         let _ = win.dcomp.present_immediate();
@@ -327,6 +332,7 @@ fn draw_osd_overlay(
     bar_val: f32,
     volume: f32,
     muted: bool,
+    i18n: &i18n::I18nService,
     rctx: &RenderContext,
 ) {
     let Some(ref overlay) = rctx.overlay else {
@@ -364,20 +370,30 @@ fn draw_osd_overlay(
             fill: fg,
             border: [0.0; 4],
         },
-        OverlayDrawCmd::Text {
-            text: if muted {
-                "Mute".to_owned()
-            } else {
-                format!("{:.0}%", volume * 100.0)
-            },
-            x: 174.0 * s,
-            y: 16.0 * s,
-            w: 42.0 * s,
-            h: 22.0 * s,
-            color: fg,
-            size_px: 11.4 * s,
-            bold: true,
-            align: OverlayTextAlign::Right,
+        if muted {
+            OverlayDrawCmd::Text {
+                text: i18n.text("island-muted"),
+                x: 168.0 * s,
+                y: 16.0 * s,
+                w: 50.0 * s,
+                h: 22.0 * s,
+                color: fg,
+                size_px: 10.6 * s,
+                bold: true,
+                align: OverlayTextAlign::Right,
+            }
+        } else {
+            OverlayDrawCmd::TabularText {
+                text: format!("{:.0}%", volume * 100.0),
+                x: 174.0 * s,
+                y: 16.0 * s,
+                w: 42.0 * s,
+                h: 22.0 * s,
+                color: fg,
+                size_px: 11.4 * s,
+                bold: true,
+                align: OverlayTextAlign::Right,
+            }
         },
     ];
     push_speaker_icon(26.0 * s, 27.0 * s, s * 0.92, volume, muted, fg, &mut cmds);

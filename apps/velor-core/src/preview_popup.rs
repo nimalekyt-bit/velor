@@ -290,7 +290,7 @@ impl WindowPreviewPopup {
         theme: &ThemeConfig,
         rctx: &mut RenderContext,
     ) {
-        let dark = theme.tint_color[0] < 0.45;
+        let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
         let tint = if dark {
             [0.08, 0.10, 0.15, 0.54]
         } else {
@@ -361,16 +361,15 @@ impl WindowPreviewPopup {
         let (i18n, _theme, alpha, fg) = ctx;
         let s = self.scale;
         let hov = self.hovered_card == Some(idx);
-        let multi = self.slots.len() > 1;
-        if multi && hov {
+        if hov {
             cmds.push(OverlayDrawCmd::RoundedPill {
                 x: slot.card_dip[0] * s,
                 y: slot.card_dip[1] * s,
                 w: slot.card_dip[2] * s,
                 h: slot.card_dip[3] * s,
                 radius: 10.0 * s,
-                fill: [1.0, 1.0, 1.0, 0.095 * alpha],
-                border: [1.0, 1.0, 1.0, 0.28 * alpha],
+                fill: [fg[0], fg[1], fg[2], 0.08 * alpha],
+                border: [fg[0], fg[1], fg[2], 0.24 * alpha],
             });
         }
         let title = if slot.entry.minimized {
@@ -410,7 +409,7 @@ impl WindowPreviewPopup {
                 w: CLOSE_SZ * s,
                 h: CLOSE_SZ * s,
                 color: if close_hov {
-                    [0.12, 0.06, 0.06, alpha]
+                    [1.0, 1.0, 1.0, alpha]
                 } else {
                     fg
                 },

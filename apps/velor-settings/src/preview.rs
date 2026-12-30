@@ -17,7 +17,7 @@ fn uniforms(query: &str) -> Option<LiveWallpaperUniforms> {
     let mut fields = query.split(',');
     let mut value = || fields.next()?.parse::<f32>().ok().filter(|v| v.is_finite());
     let mode = value()?;
-    if !matches!(mode, 0. | 1. | 2. | 3.) {
+    if !matches!(mode, 0. | 1. | 2. | 3. | 4. | 5.) {
         return None;
     }
     let time_sec = value()?.clamp(0., 86400.);
@@ -120,7 +120,29 @@ fn scene() -> Option<Preview> {
         1280,
         720,
     )?;
-    Preview::new(gpu, W, H, Some(&rain))
+    let mut preview = Preview::new(gpu, W, H, Some(&rain))?;
+    if let Some(sakura) = win_platform::image_decode::decode_bytes_scaled_rgba(
+        include_bytes!("../../../assets/previews/sakura_bg.jpg"),
+        1280,
+        720,
+    ) {
+        preview.set_sakura_backdrop(1280, 720, &sakura);
+    }
+    if let Some(winter) = win_platform::image_decode::decode_bytes_scaled_rgba(
+        include_bytes!("../../../assets/previews/winter_bg.jpg"),
+        1280,
+        720,
+    ) {
+        preview.set_winter_backdrop(1280, 720, &winter);
+    }
+    if let Some(petals) = win_platform::image_decode::decode_bytes_scaled_rgba(
+        include_bytes!("../../../assets/previews/sakura_petals.png"),
+        1024,
+        1024,
+    ) {
+        preview.set_sakura_petals(1024, 1024, &petals);
+    }
+    Some(preview)
 }
 pub fn worker() -> SyncSender<Request> {
     let (tx, rx) = mpsc::sync_channel::<Request>(1);
@@ -167,7 +189,7 @@ mod tests {
     fn preview_rejects_malformed_requests() {
         assert!(uniforms("0,1").is_none());
         assert!(uniforms("0,NaN,1,1,1,1,1,0,0,0,0,0,0,0,0,0").is_none());
-        assert!(uniforms("4,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0").is_none());
+        assert!(uniforms("6,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0").is_none());
     }
     #[test]
     fn waves_colour_is_opt_in() {
@@ -204,7 +226,28 @@ mod tests {
         )
         .unwrap();
         let mut preview = Preview::new(gpu, 257, 120, Some(&rain)).unwrap();
-        for i in 0..4 {
+        let sakura = win_platform::image_decode::decode_bytes_scaled_rgba(
+            include_bytes!("../../../assets/previews/sakura_bg.jpg"),
+            1280,
+            720,
+        )
+        .unwrap();
+        let winter = win_platform::image_decode::decode_bytes_scaled_rgba(
+            include_bytes!("../../../assets/previews/winter_bg.jpg"),
+            1280,
+            720,
+        )
+        .unwrap();
+        let petals = win_platform::image_decode::decode_bytes_scaled_rgba(
+            include_bytes!("../../../assets/previews/sakura_petals.png"),
+            1024,
+            1024,
+        )
+        .unwrap();
+        preview.set_sakura_backdrop(1280, 720, &sakura);
+        preview.set_winter_backdrop(1280, 720, &winter);
+        preview.set_sakura_petals(1024, 1024, &petals);
+        for i in 0..6 {
             let mut u = uniforms(&format!(
                 "{i},1,1,1,1,1,1,0,0.5,0.5,0.2,0.6,0.9,0.1,0.2,0.3"
             ))

@@ -1,5 +1,6 @@
 use super::*;
 impl Painter<'_> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn timer(&mut self, t: TimerView) {
         let s = self.s;
         let center = [self.x + 67. * s, self.y + 74. * s];
@@ -45,30 +46,47 @@ impl Painter<'_> {
         }
         self.text(
             self.locale.text(t.label),
-            [124., 24., 178., 23.],
+            [124., 22., 178., 22.],
             12.,
             true,
             true,
         );
-        let seconds = if t.active { t.seconds } else { 25 * 60 };
+        let seconds = if t.active {
+            t.seconds
+        } else {
+            t.preset_seconds
+        };
+        let clock_str = if seconds >= 3600 {
+            format!(
+                "{:02}:{:02}:{:02}",
+                seconds / 3600,
+                (seconds % 3600) / 60,
+                seconds % 60
+            )
+        } else {
+            format!("{:02}:{:02}", seconds / 60, seconds % 60)
+        };
         self.text(
-            format!("{:02}:{:02}", seconds / 60, seconds % 60),
-            [122., 49., 180., 48.],
-            34.,
+            clock_str,
+            [122., 46., 184., 44.],
+            if seconds >= 3600 { 28. } else { 34. },
             true,
             false,
         );
-        self.text(
-            self.locale.text(if t.running {
-                "island-running"
+        let status = if t.running {
+            self.locale.text("island-running")
+        } else if t.active && t.seconds == 0 {
+            self.locale.text("island-finished")
+        } else if t.active {
+            self.locale.text("island-paused")
+        } else {
+            if self.locale.active_locale().starts_with("ru") {
+                "Колёсико или кнопки ± для времени".to_owned()
             } else {
-                "island-paused"
-            }),
-            [125., 99., 176., 18.],
-            11.,
-            false,
-            true,
-        );
+                "Scroll or use ± buttons to adjust".to_owned()
+            }
+        };
+        self.text(status, [124., 93., 196., 18.], 10.5, false, true);
     }
     pub(super) fn buttons(&mut self, popup: &IslandPopup, island: &Island) {
         for button in layout::buttons(popup.timer_page) {
@@ -107,24 +125,39 @@ impl Painter<'_> {
                     self.color([0.04, 0.08, 0.12, 1.]),
                     &mut self.out,
                 );
-            } else if popup.timer_page && id < 5 {
-                self.pill(
-                    [x, y, w, h],
-                    9.,
-                    [1., 1., 1., 0.08 + hover * 0.10 - press * 0.03],
-                );
+            } else if popup.timer_page && (id < 5 || (9..=12).contains(&id)) {
+                let is_primary = id == 3;
+                let fill = if is_primary {
+                    [0.18, 0.86, 0.70, 0.24 + hover * 0.14 - press * 0.04]
+                } else {
+                    [1., 1., 1., 0.08 + hover * 0.10 - press * 0.03]
+                };
+                self.pill([x, y, w, h], 9., fill);
+                let min_lbl = self.locale.text("island-min");
+                let ru = self.locale.active_locale().starts_with("ru");
                 let text = match id {
-                    0 => format!("5 {}", self.locale.text("island-min")),
-                    1 => format!("15 {}", self.locale.text("island-min")),
+                    9 => format!("−5 {min_lbl}"),
+                    10 => format!("−1 {min_lbl}"),
+                    11 => format!("+1 {min_lbl}"),
+                    12 => format!("+5 {min_lbl}"),
+                    0 => format!("5 {min_lbl}"),
+                    1 => format!("15 {min_lbl}"),
                     2 => format!("{} 25", self.locale.text("island-focus")),
-                    3 => self.locale.text(if island.timer_view().running {
-                        "island-pause"
-                    } else {
-                        "island-resume"
-                    }),
+                    3 => {
+                        let tv = island.timer_view();
+                        if tv.running {
+                            self.locale.text("island-pause")
+                        } else if tv.active && tv.seconds > 0 {
+                            self.locale.text("island-resume")
+                        } else if ru {
+                            "Старт".to_owned()
+                        } else {
+                            "Start".to_owned()
+                        }
+                    }
                     _ => self.locale.text("island-reset"),
                 };
-                self.centered(text, [x + 4., y + 3., w - 8., h - 6.], 11., true, false);
+                self.centered(text, [x + 4., y + 2., w - 8., h - 4.], 11., true, false);
             } else {
                 self.small_button(popup.timer_page, id, [x, y, w, h], hover, color);
             }
@@ -141,17 +174,7 @@ impl Painter<'_> {
         let [x, y, w, h] = r;
         let cx = self.x + (x + w * 0.5) * self.s;
         let cy = self.y + (y + h * 0.5) * self.s;
-        self.pill(r, h * 0.5, [1., 1., 1., 0.04 + hover * 0.12]);
-        if timer && id == 8 && y > 100. {
-            self.centered(
-                self.locale.text("island-close"),
-                [x + 14., y + 3., w - 20., h - 6.],
-                11.,
-                true,
-                false,
-            );
-            return;
-        }
+        self.pill(r, h * 0.5, [1., 1., 1., 0.06 + hover * 0.14]);
         match id {
             8 => {
                 for dy in [-3., 3.] {

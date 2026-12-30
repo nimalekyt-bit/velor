@@ -73,7 +73,7 @@ impl SpotlightPopup {
             y1: SPOT_EMPTY_H_DIP * s,
             x2: (SPOT_W_DIP - 18.0) * s,
             y2: SPOT_EMPTY_H_DIP * s,
-            width: 1.0,
+            width: 1.0 * s,
             color: [fg[0], fg[1], fg[2], 0.14 * alpha],
         });
         cmds.push(OverlayDrawCmd::RoundedPill {

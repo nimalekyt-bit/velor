@@ -238,6 +238,13 @@ impl IslandPopup {
                     }
                     self.press = None;
                 }
+                HostWindowEvent::MouseWheel { delta, .. } => {
+                    if self.timer_page && !self.closing && delta != 0 {
+                        let step = if delta > 0 { 60 } else { -60 };
+                        island.adjust_timer(step, now);
+                        self.dirty = true;
+                    }
+                }
                 ref event if crate::popup_host::dismiss(event) => {
                     island.set_expanded(false);
                 }
@@ -297,6 +304,10 @@ impl IslandPopup {
                 3 => island.toggle_timer(now),
                 4 => island.reset_timer(),
                 7 => island.player_page(),
+                9 => island.adjust_timer(-5 * 60, now),
+                10 => island.adjust_timer(-60, now),
+                11 => island.adjust_timer(60, now),
+                12 => island.adjust_timer(5 * 60, now),
                 _ => {}
             }
         } else {

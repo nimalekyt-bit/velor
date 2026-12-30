@@ -380,7 +380,7 @@ pub fn update_bounds_and_capture(
         }
         rctx.scheduler.request_redraw();
     }
-    if !smoke_test && is_optical(material) {
+    if !smoke_test && !guard.auto_hidden && !guard.hidden_by_user && is_optical(material) {
         let mut capture = rctx.capture.take();
         if (bounds_changed || force_bg)
             && !rctx.use_capture

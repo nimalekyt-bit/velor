@@ -53,21 +53,14 @@ pub fn push_theme_studio_content(ctx: &CcDrawCtx<'_>, cmds: &mut Vec<OverlayDraw
     };
     push_studio_header(&title, &subtitle, orb_top, orb_bot, ctx, cmds);
     push_media_arrows(220.0 * s, 134.0 * s, s * 1.10, false, ctx.fg, cmds);
-    if ctx.now_playing.is_some_and(|track| track.is_playing) {
-        push_play_pause_glyph(267.0 * s, 134.0 * s, s, true, ctx.fg, cmds);
-    } else {
-        cmds.push(OverlayDrawCmd::Text {
-            text: "▶".into(),
-            x: 256.0 * s,
-            y: 121.5 * s,
-            w: 24.0 * s,
-            h: 24.0 * s,
-            color: ctx.fg,
-            size_px: 16.0 * s,
-            bold: false,
-            align: OverlayTextAlign::Center,
-        });
-    }
+    push_play_pause_glyph(
+        267.0 * s,
+        134.0 * s,
+        s,
+        ctx.now_playing.is_some_and(|track| track.is_playing),
+        ctx.fg,
+        cmds,
+    );
     if ctx.now_playing.is_some() {
         push_eq_bars(
             316.0 * s,
@@ -163,32 +156,13 @@ pub fn push_play_pause_glyph(
             });
         }
     } else {
-        cmds.extend([
-            OverlayDrawCmd::Line {
-                x1: cx - 4.0 * s,
-                y1: cy - 6.5 * s,
-                x2: cx - 4.0 * s,
-                y2: cy + 6.5 * s,
-                width: 2.2 * s,
-                color: fg,
-            },
-            OverlayDrawCmd::Line {
-                x1: cx - 4.0 * s,
-                y1: cy - 6.5 * s,
-                x2: cx + 6.5 * s,
-                y2: cy,
-                width: 2.2 * s,
-                color: fg,
-            },
-            OverlayDrawCmd::Line {
-                x1: cx - 4.0 * s,
-                y1: cy + 6.5 * s,
-                x2: cx + 6.5 * s,
-                y2: cy,
-                width: 2.2 * s,
-                color: fg,
-            },
-        ]);
+        cmds.push(OverlayDrawCmd::Glyph {
+            kind: render_engine::OverlayGlyph::MediaPlay,
+            cx,
+            cy,
+            scale: s,
+            color: fg,
+        });
     }
 }
 

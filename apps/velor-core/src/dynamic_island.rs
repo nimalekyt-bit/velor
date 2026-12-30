@@ -20,6 +20,9 @@ const SKY: [f32; 3] = [0.30, 0.74, 1.0];
 const MINT: [f32; 3] = [0.19, 0.88, 0.71];
 const ROSE: [f32; 3] = [1.0, 0.32, 0.41];
 const OSD_HOLD: Duration = Duration::from_millis(1550);
+const TIMER_DONE_HOLD: Duration = Duration::from_millis(5500);
+const BREAK_HOLD: Duration = Duration::from_millis(4000);
+const PAUSE_IDLE_DELAY: Duration = Duration::from_secs(6);
 const FRAME: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +31,8 @@ pub enum Notice {
     Caps(bool),
     Volume { level: f32, muted: bool },
     Brightness(f32),
+    TimerDone { is_break: bool },
+    Battery { pct: u8, charging: bool },
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -57,13 +62,20 @@ pub struct Activity {
 
 pub struct Island {
     media: Option<MediaNowPlaying>,
+    paused_since: Option<Instant>,
+    media_dormant: bool,
     revision: u64,
     art: art::Cover,
     expanded: bool,
     presets: bool,
+    swap_primary: bool,
+    orb_hover: bool,
+    chime_pending: bool,
     osd: Option<(Notice, Instant)>,
     download: Option<u8>,
     recording: bool,
+    mic_active: bool,
+    cam_active: bool,
     timer: Timer,
     width: Spring,
     hover: Spring,
@@ -82,13 +94,20 @@ impl Default for Island {
     fn default() -> Self {
         Self {
             media: None,
+            paused_since: None,
+            media_dormant: false,
             revision: 0,
             art: art::Cover::default(),
             expanded: false,
             presets: false,
+            swap_primary: false,
+            orb_hover: false,
+            chime_pending: false,
             osd: None,
             download: None,
             recording: false,
+            mic_active: false,
+            cam_active: false,
             timer: Timer::default(),
             width: Spring::new(0.),
             hover: Spring::new(0.),
@@ -173,6 +192,14 @@ impl Island {
         self.recording = recording;
     }
 
+    pub fn set_privacy(&mut self, camera: bool, microphone: bool) {
+        if self.cam_active != camera || self.mic_active != microphone {
+            self.cam_active = camera;
+            self.mic_active = microphone;
+            self.dirty = true;
+        }
+    }
+
     pub fn set_expanded(&mut self, expanded: bool) {
         self.dirty |= self.expanded != expanded;
         self.expanded = expanded;
@@ -193,11 +220,12 @@ impl Island {
         self.color.map(|v| v.value.clamp(0., 1.))
     }
 
-    pub fn hit(&self, x: f32, y: f32) -> bool {
+    pub fn hit_orb(&self, x: f32, y: f32) -> bool {
         let [ox, oy, r, _] = self.orb();
-        if r > 0. && (x - ox).powi(2) + (y - oy).powi(2) <= r * r {
-            return true;
-        }
+        r > 0. && (x - ox).powi(2) + (y - oy).powi(2) <= (r + 1.5 * self.scale).powi(2)
+    }
+
+    pub fn hit_main(&self, x: f32, y: f32) -> bool {
         self.bounds.is_some_and(|[l, t, w, h]| {
             let r = h * 0.5;
             let dx = x - x.clamp(l + r, l + w - r);
@@ -206,10 +234,25 @@ impl Island {
         })
     }
 
+    pub fn hit(&self, x: f32, y: f32) -> bool {
+        self.hit_orb(x, y) || self.hit_main(x, y)
+    }
+
+    pub fn take_chime(&mut self) -> bool {
+        std::mem::take(&mut self.chime_pending)
+    }
+
+    fn media_live(&self) -> bool {
+        self.media.is_some() && !self.media_dormant
+    }
+
     fn page(&self) -> Page {
+        let media_live = self.media_live();
         if self.osd.is_some() {
             Page::Osd
-        } else if self.media.is_some() {
+        } else if media_live && self.timer.active() && self.swap_primary {
+            Page::Timer
+        } else if media_live {
             Page::Player
         } else if self.timer.active() {
             Page::Timer
@@ -224,27 +267,39 @@ impl Island {
 
     fn target(&self) -> (f32, [f32; 3]) {
         match self.page() {
-            Page::Idle => (if self.hovered { 66. } else { 60. }, SKY),
+            Page::Idle => (if self.hovered { 60. } else { 52. }, SKY),
             Page::Player => {
                 let color = self.media().and_then(|m| m.art_accent).unwrap_or(SKY);
-                (88., color)
+                (76., color)
             }
-            Page::Recording => (112., ROSE),
-            Page::Download => (134., SKY),
-            Page::Timer => (100., MINT),
+            Page::Recording => (108., ROSE),
+            Page::Download => (130., SKY),
+            Page::Timer => (96., MINT),
             Page::Osd => {
                 let width = match self.osd.as_ref().map(|(n, _)| n) {
-                    Some(Notice::Caps(_)) => 124.,
-                    Some(Notice::Layout(_)) => 82.,
-                    _ => 168.,
+                    Some(Notice::Caps(_)) => 122.,
+                    Some(Notice::Layout(_)) => 74.,
+                    Some(Notice::TimerDone { .. }) => 176.,
+                    Some(Notice::Battery { .. }) => 168.,
+                    _ => 164.,
                 };
-                (width, SKY)
+                let alert_color = match self.osd.as_ref().map(|(n, _)| n) {
+                    Some(Notice::TimerDone { .. }) => MINT,
+                    Some(Notice::Battery { charging: true, .. }) => [0.22, 0.88, 0.44],
+                    Some(Notice::Battery {
+                        charging: false,
+                        pct,
+                    }) if *pct <= 20 => [1.0, 0.58, 0.14],
+                    _ => SKY,
+                };
+                (width, alert_color)
             }
         }
     }
 
     /// bounds = [x, y, width, height] of the free interval between existing zones.
     /// Time is absolute for expirations, relative only for the interruptible springs.
+    #[allow(clippy::too_many_lines)]
     pub fn tick(
         &mut self,
         now: Instant,
@@ -256,10 +311,49 @@ impl Island {
     ) -> bool {
         let mut dirty = std::mem::take(&mut self.dirty);
         if self.osd.as_ref().is_some_and(|(_, until)| now >= *until) {
+            let was_done = matches!(
+                self.osd.as_ref().map(|(n, _)| n),
+                Some(Notice::TimerDone { is_break: false })
+            );
             self.osd = None;
+            if was_done && self.timer.seconds == 0 && !self.timer.running() {
+                self.timer = Timer::default();
+            }
             dirty = true;
         }
-        dirty |= self.timer.update(now);
+        let (timer_dirty, timer_ev) = self.timer.update(now);
+        dirty |= timer_dirty;
+        match timer_ev {
+            timer::TimerEvent::Finished => {
+                self.swap_primary = false;
+                self.effects.kick();
+                self.osd = Some((Notice::TimerDone { is_break: false }, now + TIMER_DONE_HOLD));
+                self.chime_pending = true;
+                if !self.presets {
+                    self.expanded = false;
+                }
+                dirty = true;
+            }
+            timer::TimerEvent::BreakStarted => {
+                self.effects.kick();
+                self.osd = Some((Notice::TimerDone { is_break: true }, now + BREAK_HOLD));
+                self.chime_pending = true;
+                dirty = true;
+            }
+            timer::TimerEvent::None => {}
+        }
+        if self.media.as_ref().is_some_and(|m| !m.is_playing) {
+            self.paused_since.get_or_insert(now);
+        } else {
+            self.paused_since = None;
+        }
+        let dormant = self
+            .paused_since
+            .is_some_and(|t| now.saturating_duration_since(t) >= PAUSE_IDLE_DELAY);
+        if dormant != self.media_dormant {
+            self.media_dormant = dormant;
+            dirty = true;
+        }
         let [left, top, max_width, bar_h] = bounds;
         if !bounds.iter().all(|v| v.is_finite())
             || !scale.is_finite()
@@ -278,6 +372,7 @@ impl Island {
             progress,
             allow,
             self.hovered,
+            self.orb_hover,
             self.expanded,
             dt,
             reduced,
@@ -299,7 +394,7 @@ impl Island {
             moving |= advance(spring, value, dt, snap, true);
         }
         moving |= advance(&mut self.hover, f32::from(self.hovered), dt, snap, true);
-        let w = (self.width.value * scale).clamp(60. * scale, max_width);
+        let w = (self.width.value * scale).clamp(52. * scale, max_width);
         let h = (20. * scale).min(bar_h);
         let rect = Some([
             left + (max_width - w - reserve * scale) * 0.5,
@@ -327,6 +422,9 @@ impl Island {
             moving.then_some(now + self.frame_interval()),
             self.osd.as_ref().map(|(_, until)| *until),
             self.timer.deadline(now),
+            self.paused_since
+                .filter(|_| !self.media_dormant)
+                .map(|t| t + PAUSE_IDLE_DELAY),
         ]
         .into_iter()
         .flatten()

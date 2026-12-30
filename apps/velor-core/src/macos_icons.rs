@@ -76,6 +76,49 @@ pub fn push_wifi_icon(
     }
 }
 
+/// Minimalist macOS-style Ethernet glyph (RJ45 port + pin ticks + cable stem).
+pub fn push_ethernet_icon(
+    cx: f32,
+    cy: f32,
+    s: f32,
+    connected: bool,
+    fg: [f32; 4],
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    let col = if connected {
+        fg
+    } else {
+        [fg[0], fg[1], fg[2], fg[3] * 0.35]
+    };
+    cmds.push(OverlayDrawCmd::RoundedPill {
+        x: cx - 6.2 * s,
+        y: cy - 5.2 * s,
+        w: 12.4 * s,
+        h: 8.6 * s,
+        radius: 2. * s,
+        fill: [col[0], col[1], col[2], col[3] * 0.14],
+        border: col,
+    });
+    for dx in [-2.6_f32, 0., 2.6] {
+        cmds.push(OverlayDrawCmd::Line {
+            x1: cx + dx * s,
+            y1: cy - 3.0 * s,
+            x2: cx + dx * s,
+            y2: cy - 0.5 * s,
+            width: 1.2 * s,
+            color: col,
+        });
+    }
+    cmds.push(OverlayDrawCmd::Line {
+        x1: cx,
+        y1: cy + 3.4 * s,
+        x2: cx,
+        y2: cy + 6.4 * s,
+        width: 1.5 * s,
+        color: col,
+    });
+}
+
 pub fn push_speaker_icon(
     cx: f32,
     cy: f32,
@@ -177,7 +220,7 @@ pub fn push_battery_icon(
             .min(bw - 3.5 * s)
     };
     cmds.extend([
-        OverlayDrawCmd::Text {
+        OverlayDrawCmd::TabularText {
             text: format!("{pct}%"),
             x,
             y: cy - 10.0 * s,

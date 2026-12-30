@@ -244,7 +244,7 @@ pub fn draw_dock_tooltip(
 
 fn commands(tip: &DockTooltip, theme: &ThemeConfig, rect: [f32; 4], s: f32, a: f32) -> Vec<Cmd> {
     let [x, y, w, h] = rect;
-    let dark = theme.tint_color[0] < 0.45;
+    let dark = crate::control_center_anim::is_dark_tint(theme.tint_color);
     let c = theme.accent_color;
     let mut cmds = Vec::with_capacity(14);
     // Diffuse contact shadow below the tinted lens.

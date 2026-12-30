@@ -13,6 +13,8 @@
 .shell .style-option[data-scene=aurora_wave]{--sample:#6bfdd6;--plate:#256c8152}
 .shell .style-option[data-scene=glass_rain]{--sample:#ffc595;--plate:#9d593359}
 .shell .style-option[data-scene=star_parallax]{--sample:#d6c1ff;--plate:#110e26cc}
+.shell .style-option[data-scene=sakura_bloom]{--sample:#ffb4cf;--plate:#61204688}
+.shell .style-option[data-scene=winter_glow]{--sample:#bce2ff;--plate:#112f5c8a}
 .shell .content[data-tab=appearance] .style-option .swatch{height:clamp(68px,11vh,110px)}
 .shell .style-option .sample-dock{position:absolute;z-index:2;bottom:9px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:4px 7px;border-radius:10px;border:1px solid #e8f9ff75;background:linear-gradient(155deg,#f1fbff35,transparent 55%,#ecfaff12),var(--plate);backdrop-filter:blur(8px) saturate(170%);box-shadow:0 4px 9px #01081a70,inset 0 1px 1px #ffffff66,inset 0 -1px 1px #ffffff27;transition:transform .27s var(--spring)}
 .shell .sample-dock :is(svg.optic,span){width:18px;height:18px;filter:drop-shadow(0 1px 2px #06102b88)}

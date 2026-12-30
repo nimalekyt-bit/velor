@@ -194,7 +194,15 @@ impl ControlCenterPopup {
     ) {
         self.failed = false;
         match action {
-            0 => self.settings("ms-settings:network-wifi"),
+            0 => {
+                let uri = match self.devices.net_kind {
+                    Some(tray_widgets::network::ConnectionKind::Ethernet) => {
+                        "ms-settings:network-ethernet"
+                    }
+                    _ => "ms-settings:network-wifi",
+                };
+                self.settings(uri);
+            }
             1 => {
                 guard.config.game_guard.enabled = !guard.config.game_guard.enabled;
                 guard.config_dirty = true;

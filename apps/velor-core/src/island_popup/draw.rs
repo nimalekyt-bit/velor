@@ -86,17 +86,17 @@ impl IslandPopup {
                 &surface,
                 &[
                     Cmd::PushClipRounded {
-                        x: rect[0] + 2. * s,
-                        y: rect[1] + 2. * s,
-                        w: rect[2] - 4. * s,
-                        h: rect[3] - 4. * s,
-                        radius: 16. * s,
+                        x: rect[0],
+                        y: rect[1],
+                        w: rect[2],
+                        h: rect[3],
+                        radius: self.motion.radius.value * self.scale,
                     },
                     Cmd::RadialGlow {
-                        cx: rect[0] + 40. * s,
-                        cy: rect[1] + 46. * s,
-                        r: 74. * s,
-                        color: [accent[0], accent[1], accent[2], 0.28 * alpha],
+                        cx: rect[0] + 52. * s,
+                        cy: rect[1] + 48. * s,
+                        r: 108. * s,
+                        color: [accent[0], accent[1], accent[2], 0.24 * alpha],
                     },
                     Cmd::PopClip,
                 ],
@@ -222,15 +222,24 @@ impl Painter<'_> {
             return;
         }
         for (i, level) in island.equalizer().into_iter().enumerate() {
-            let h = 6. + f32::from(level).min(12.);
+            let idle_wave = [4., 8., 11., 7., 4.][i];
+            let h = if media.is_playing {
+                if island.equalizer() == [0; 5] {
+                    idle_wave
+                } else {
+                    4. + f32::from(level).min(12.)
+                }
+            } else {
+                [3., 4., 5., 4., 3.][i]
+            };
             self.pill(
-                [304. + i as f32 * 4., 54. - h * 0.5, 2., h],
-                1.,
+                [306. + i as f32 * 4., 54. - h * 0.5, 2.2, h],
+                1.1,
                 [
                     self.accent[0],
                     self.accent[1],
                     self.accent[2],
-                    if media.is_playing { 0.9 } else { 0.25 },
+                    if media.is_playing { 0.92 } else { 0.35 },
                 ],
             );
         }
@@ -245,14 +254,21 @@ impl Painter<'_> {
         let position = t.position_at(now, media.is_playing);
         let ratio = (position.as_secs_f32() / t.duration.as_secs_f32()).clamp(0., 1.);
         self.pill([18., 86., WIDTH - 36., 3.], 1.5, [1., 1., 1., 0.16]);
+        let fill_w = (WIDTH - 36.) * ratio;
         self.pill(
-            [18., 86., (WIDTH - 36.) * ratio, 3.],
+            [18., 86., fill_w, 3.],
             1.5,
             [self.accent[0], self.accent[1], self.accent[2], 0.9],
         );
-        for (x, seconds) in [
-            (18., position.as_secs()),
-            (WIDTH - 54., t.duration.as_secs()),
+        self.out.push(Cmd::Circle {
+            cx: self.x + (18. + fill_w).clamp(18., WIDTH - 18.) * self.s,
+            cy: self.y + 87.5 * self.s,
+            r: 4.1 * self.s,
+            fill: self.color([1., 1., 1., 0.96]),
+        });
+        for (x, align, seconds) in [
+            (18., Align::Left, position.as_secs()),
+            (WIDTH - 58., Align::Right, t.duration.as_secs()),
         ] {
             self.text(
                 format!("{:02}:{:02}", seconds / 60, seconds % 60),
@@ -261,6 +277,11 @@ impl Painter<'_> {
                 false,
                 true,
             );
+            if let Some(Cmd::Text { align: a, .. } | Cmd::TabularText { align: a, .. }) =
+                self.out.last_mut()
+            {
+                *a = align;
+            }
         }
     }
 }

@@ -18,6 +18,7 @@ pub(super) fn tick_bars(
         dt,
         time_sec,
         mon,
+        i18n,
         guard,
         theme,
         rctx,

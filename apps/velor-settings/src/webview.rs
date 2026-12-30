@@ -24,6 +24,7 @@ enum UserEvent {
     Detached,
     Icons(u64, Vec<Option<String>>),
     Release(Result<crate::updates::ResultState, String>),
+    ReleaseProgress(u8),
     Stats(Option<RuntimeStatsSnapshot>),
 }
 
@@ -217,19 +218,33 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                     let _ = webview.evaluate_script(&format!("window.__velorStats({json})"));
                 }
             }
+            Event::UserEvent(UserEvent::ReleaseProgress(pct)) => {
+                let _ = webview.evaluate_script(&format!(
+                    "window.__velorRelease([\"getting\",null,true,{pct}])"
+                ));
+            }
             Event::UserEvent(UserEvent::Release(outcome))=>{
                 busy=false;
+                let mut exit_after=false;
                 let reply=match outcome{
                     Ok(crate::updates::ResultState::Available(info))=>{
-                        let value=serde_json::json!(["available",info.version,info.portable]);
+                        let value=serde_json::json!(["available",info.version,info.in_app]);
                         offered=Some(info);
                         value
                     }
                     Ok(crate::updates::ResultState::Current)=>serde_json::json!(["current"]),
+                    Ok(crate::updates::ResultState::Applying(v))=>{
+                        exit_after=true;
+                        serde_json::json!(["applying",v])
+                    }
                     Ok(crate::updates::ResultState::Opened)=>serde_json::json!(["opened"]),
                     Err(_)=>serde_json::json!(["failed"]),
                 };
                 let _=webview.evaluate_script(&format!("window.__velorRelease({reply})"));
+                if exit_after {
+                    std::thread::sleep(Duration::from_millis(250));
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             Event::UserEvent(UserEvent::Ipc(raw)) => {
                 if let Ok(msg) = serde_json::from_str::<Value>(&raw) {
@@ -259,7 +274,12 @@ pub fn run_webview(initial_tab: &str) -> Result<(), String> {
                             busy=true;
                             std::thread::spawn(move||{
                                 let result=if download{
-                                    info.ok_or_else(||"missing offer".to_owned()).and_then(crate::updates::fetch)
+                                    let pxy=proxy.clone();
+                                    info.ok_or_else(||"missing offer".to_owned()).and_then(|offer|{
+                                        crate::updates::fetch(offer, move |pct| {
+                                            let _=pxy.send_event(UserEvent::ReleaseProgress(pct));
+                                        })
+                                    })
                                 }else{crate::updates::check()};
                                 let _=proxy.send_event(UserEvent::Release(result));
                             });

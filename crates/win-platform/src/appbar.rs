@@ -105,15 +105,25 @@ pub fn set_monitor_work_area(rect: PhysicalRect) -> bool {
         right: rect.right,
         bottom: rect.bottom,
     };
-    // SAFETY: Silent SPI_SETWORKAREA updates win32k rcWork without broadcasting WM_SETTINGCHANGE to Explorer.
+    // SAFETY: Update win32k rcWork without blocking SPIF_SENDCHANGE, then broadcast asynchronously
+    // so open and newly launched applications refresh their maximize bounds immediately.
     unsafe {
-        SystemParametersInfoW(
+        let ok = SystemParametersInfoW(
             SPI_SETWORKAREA,
             0,
             Some((&raw mut rc).cast()),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
-        .is_ok()
+        .is_ok();
+        if ok {
+            let _ = SendNotifyMessageW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(SPI_SETWORKAREA.0 as usize),
+                LPARAM(0),
+            );
+        }
+        ok
     }
 }
 

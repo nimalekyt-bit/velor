@@ -1,6 +1,8 @@
 use super::*;
 use render_engine::OverlayTextAlign;
 
+const PILL_W: f32 = 54.;
+
 pub(super) fn place(zones: &mut Vec<(TopZone, f32, f32)>, enabled: [bool; 2]) {
     if enabled[1]
         && let Some(&(_, left, _)) = zones.iter().find(|z| z.0 == TopZone::Tray)
@@ -22,20 +24,20 @@ pub(super) fn place(zones: &mut Vec<(TopZone, f32, f32)>, enabled: [bool; 2]) {
         .map(|z| z.2)
         .fold(0., f32::max)
         + 8.;
-    if right - left < 64. {
+    if right - left < PILL_W {
         left = zones
             .iter()
             .find(|z| z.0 == TopZone::File)
             .map_or(152., |z| z.1);
         zones.retain(|z| !matches!(z.0, TopZone::File | TopZone::View | TopZone::Windows));
     }
-    if right - left >= 64. {
-        zones.push((TopZone::Desktops, left, left + 64.));
+    if right - left >= PILL_W {
+        zones.push((TopZone::Desktops, left, left + PILL_W));
     }
 }
 pub(super) fn label(status: win_platform::virtual_desktop::Status) -> String {
     format!(
-        "▱ {}/{}",
+        "{}/{}",
         status.current.map_or("?".into(), |v| v.to_string()),
         status.count.map_or("?".into(), |v| v.to_string())
     )
@@ -48,23 +50,44 @@ pub(super) fn draw(
     cmds: &mut Vec<OverlayDrawCmd>,
 ) {
     let [x, y, w, h] = rect;
+    let cy = y + h * 0.5;
     cmds.push(OverlayDrawCmd::RoundedPill {
         x: x + 2. * s,
-        y: y + 3. * s,
+        y: y + 4. * s,
         w: w - 4. * s,
-        h: h - 6. * s,
-        radius: 8. * s,
-        fill: [fg[0], fg[1], fg[2], 0.11],
+        h: h - 8. * s,
+        radius: 6. * s,
+        fill: [fg[0], fg[1], fg[2], 0.085],
         border: [fg[0], fg[1], fg[2], 0.16],
     });
-    cmds.push(OverlayDrawCmd::Text {
+    // Vector macOS-style Spaces glyph (two overlapping rounded frames, no ugly Unicode parallelogram).
+    let gx = x + 9. * s;
+    cmds.push(OverlayDrawCmd::RoundedPill {
+        x: gx + 3.2 * s,
+        y: cy - 4.2 * s,
+        w: 8.0 * s,
+        h: 5.8 * s,
+        radius: 1.6 * s,
+        fill: [fg[0], fg[1], fg[2], 0.16],
+        border: [fg[0], fg[1], fg[2], 0.55],
+    });
+    cmds.push(OverlayDrawCmd::RoundedPill {
+        x: gx,
+        y: cy - 1.4 * s,
+        w: 8.0 * s,
+        h: 5.8 * s,
+        radius: 1.6 * s,
+        fill: [fg[0], fg[1], fg[2], 0.34],
+        border: [fg[0], fg[1], fg[2], 0.92],
+    });
+    cmds.push(OverlayDrawCmd::TabularText {
         text: label(status),
-        x,
+        x: x + 20. * s,
         y,
-        w,
+        w: w - 25. * s,
         h,
         color: fg,
-        size_px: 11. * s,
+        size_px: 10.5 * s,
         bold: true,
         align: OverlayTextAlign::Center,
     });
@@ -106,7 +129,7 @@ mod tests {
     }
     #[test]
     fn fallback_displays_unknown_and_pill_never_overlaps_a_zone() {
-        assert_eq!(label(Default::default()), "▱ ?/?");
+        assert_eq!(label(Default::default()), "?/?");
         for width in [600., 960., 1280., 1920.] {
             let mut zones = crate::glass_panel::compute_top_bar_zones(
                 width,

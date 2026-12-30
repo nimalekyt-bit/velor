@@ -293,6 +293,33 @@ fn push_cmd_glyph(
     }
 }
 
+fn push_row_badge_glyph(
+    entry: &SpotEntry,
+    cx: f32,
+    cy: f32,
+    s: f32,
+    alpha: f32,
+    cmds: &mut Vec<OverlayDrawCmd>,
+) {
+    if matches!(entry.target, EntryTarget::History(_))
+        && (entry.title.starts_with("http://") || entry.title.starts_with("https://"))
+    {
+        cmds.push(OverlayDrawCmd::Text {
+            text: "↗".to_owned(),
+            x: cx - 12.0 * s,
+            y: cy - 12.0 * s,
+            w: 24.0 * s,
+            h: 24.0 * s,
+            color: [1.0, 1.0, 1.0, alpha],
+            size_px: 15.0 * s,
+            bold: true,
+            align: OverlayTextAlign::Center,
+        });
+    } else {
+        push_cmd_glyph(&entry.target, cx, cy, s, [1.0, 1.0, 1.0, alpha], cmds);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn push_spot_row(
     row_idx: usize,
@@ -340,14 +367,7 @@ pub fn push_spot_row(
             bottom: bot,
             border: [1.0, 1.0, 1.0, 0.34 * alpha],
         });
-        push_cmd_glyph(
-            &entry.target,
-            38.0 * s,
-            (ry + 21.0) * s,
-            s,
-            [1.0, 1.0, 1.0, alpha],
-            cmds,
-        );
+        push_row_badge_glyph(entry, 38.0 * s, (ry + 21.0) * s, s, alpha, cmds);
     }
     cmds.extend([
         OverlayDrawCmd::Text {

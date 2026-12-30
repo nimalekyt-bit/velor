@@ -27,6 +27,21 @@ impl Paint<'_> {
             align,
         });
     }
+    fn tabular(&mut self, t: &str, rect: [f32; 3], size: f32, strong: bool, align: Align) {
+        let [x, cy, w] = rect;
+        let s = self.s;
+        self.cmds.push(Cmd::TabularText {
+            text: t.into(),
+            x: x * s,
+            y: (cy - 10.) * s,
+            w: w * s,
+            h: 20. * s,
+            color: if strong { self.fg } else { self.sub },
+            size_px: size * s,
+            bold: strong,
+            align,
+        });
+    }
     fn pill(&mut self, rect: [f32; 4], radius: f32, fill: [f32; 4]) {
         let [x, y, w, h] = rect.map(|v| v * self.s);
         self.cmds.push(Cmd::RoundedPill {
@@ -55,9 +70,18 @@ impl Paint<'_> {
         self.cmds.push(Cmd::Circle {
             cx: (x + progress) * self.s,
             cy: y * self.s,
-            r: 5.2 * self.s,
-            fill: self.fg,
+            r: 5.6 * self.s,
+            fill: [1., 1., 1., self.fg[3]],
         });
+        if self.fg[0] < 0.5 {
+            self.cmds.push(Cmd::StrokeCircle {
+                cx: (x + progress) * self.s,
+                cy: y * self.s,
+                r: 5.6 * self.s,
+                width: 0.9 * self.s,
+                color: [0.08, 0.12, 0.20, 0.24 * self.fg[3]],
+            });
+        }
     }
 }
 
@@ -126,8 +150,8 @@ impl ControlCenterPopup {
             audio_name(&self.devices, Page::Outputs, loc)
         };
         let input = audio_name(&self.devices, Page::Inputs, loc);
-        p.text(&output, [32., 344., 226.], 12.3, true, Align::Left);
-        p.text("›", [260., 344., 14.], 17., true, Align::Center);
+        p.text(&output, [32., 344., 220.], 12.3, true, Align::Left);
+        p.text("›", [254., 344., 14.], 17., true, Align::Center);
         let mut level = 0.;
         let mut muted = false;
         if let Some(snapshot) = self.audio {
@@ -138,12 +162,16 @@ impl ControlCenterPopup {
             } else {
                 format!("{:.0}%", level * 100.)
             };
-            p.text(&pct, [274., 344., 58.], 10.6, false, Align::Center);
+            if muted {
+                p.text(&pct, [270., 344., 56.], 10.8, true, Align::Right);
+            } else {
+                p.tabular(&pct, [270., 344., 56.], 10.8, true, Align::Right);
+            }
         }
         let s = p.s;
-        push_speaker_icon(35. * s, 368. * s, 1.15 * s, level, muted, p.fg, p.cmds);
+        push_speaker_icon(35. * s, 368. * s, 1.1 * s, level, muted, p.fg, p.cmds);
         p.track(SOUND_X, 368., SOUND_W, if muted { 0. } else { level });
-        p.text("+", [306., 367., 18.], 14., true, Align::Center);
+        push_speaker_icon(314. * s, 368. * s, 1.05 * s, 1.0, false, p.fg, p.cmds);
         p.text(&input, [32., 398., 186.], 11.6, true, Align::Left);
         p.text("›", [222., 397., 17.], 17., true, Align::Center);
         p.mark([249., 382., 83., 31.]);
@@ -162,7 +190,7 @@ impl ControlCenterPopup {
         let s = p.s;
         if let Some(bt) = self.devices.accessories.first() {
             p.text(&bt.name, [30., 477., 78.], 11.4, false, Align::Left);
-            p.text(
+            p.tabular(
                 &format!("{}%", bt.percent),
                 [108., 477., 34.],
                 11.4,
@@ -298,7 +326,7 @@ impl ControlCenterPopup {
         let start = self.panel.offset;
         let end = (start + ROWS).min(n);
         if n > ROWS {
-            p.text(
+            p.tabular(
                 &format!("{}–{} / {}", start + 1, end, n),
                 [221., 275., 80.],
                 11.,
@@ -316,6 +344,13 @@ impl ControlCenterPopup {
                 p.mark([22., y - 1., 308., 37.]);
             }
             if let Some(d) = self.devices.list(page).get(index) {
+                if d.selected && self.panel.focus != Some(index + 1) {
+                    p.pill(
+                        [22., y - 1., 308., 37.],
+                        11.,
+                        [p.fg[0], p.fg[1], p.fg[2], 0.095 * p.fg[3]],
+                    );
+                }
                 if d.selected {
                     p.text("✓", [29., y + 17., 22.], 15., true, Align::Center);
                 }
@@ -350,7 +385,7 @@ impl ControlCenterPopup {
         }
         let level = if app.muted { 0. } else { app.volume };
         p.text(&app.name, [MIX_X, y + 8., 190.], 12., true, Align::Left);
-        p.text(
+        p.tabular(
             &format!("{:.0}%", level * 100.),
             [266., y + 8., 52.],
             11.4,

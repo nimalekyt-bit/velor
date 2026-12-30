@@ -16,8 +16,8 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_SHOWNORMAL, WM_CLOSE,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW, SW_SHOWNORMAL,
+    WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{HSTRING, w};
 
@@ -455,6 +455,95 @@ pub fn covered_by_app(rect: PhysicalRect) -> bool {
         let _ = EnumWindows(Some(check), LPARAM((&raw mut probe) as isize));
     }
     probe.covered
+}
+
+fn rect_covers_work(r: &RECT, b: PhysicalRect, area: i64) -> bool {
+    let ix = (r.right.min(b.right) - r.left.max(b.left)).max(0) as i64;
+    let iy = (r.bottom.min(b.bottom) - r.top.max(b.top)).max(0) as i64;
+    ix * iy * 100 >= area * 95
+}
+
+/// Checks every monitor work area in one single `EnumWindows` pass, returning
+/// `true` for each monitor covered >=95% by a visible non-cloaked maximized window.
+#[must_use]
+pub fn monitors_occluded(works: &[PhysicalRect]) -> Vec<bool> {
+    if works.is_empty() {
+        return Vec::new();
+    }
+    struct Probe<'a> {
+        works: &'a [PhysicalRect],
+        areas: Vec<i64>,
+        occluded: Vec<bool>,
+        remaining: usize,
+    }
+    unsafe extern "system" fn check(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: synchronous EnumWindows; Probe outlives every callback.
+        unsafe {
+            let probe = &mut *(data.0 as *mut Probe<'_>);
+            if probe.remaining == 0 {
+                return BOOL(0);
+            }
+            if !IsWindowVisible(hwnd).as_bool()
+                || IsIconic(hwnd).as_bool()
+                || !IsZoomed(hwnd).as_bool()
+            {
+                return BOOL(1);
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == std::process::id() || pid == 0 {
+                return BOOL(1);
+            }
+            let mut r = RECT::default();
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&raw mut r).cast(),
+                size_of::<RECT>() as u32,
+            )
+            .is_err()
+                && GetWindowRect(hwnd, &mut r).is_err()
+            {
+                return BOOL(1);
+            }
+            let hits = probe
+                .works
+                .iter()
+                .enumerate()
+                .any(|(i, &b)| !probe.occluded[i] && rect_covers_work(&r, b, probe.areas[i]));
+            if !hits || presentation::WindowProbe::read(hwnd).is_none_or(|p| p.transient()) {
+                return BOOL(1);
+            }
+            for (i, &b) in probe.works.iter().enumerate() {
+                if !probe.occluded[i] && rect_covers_work(&r, b, probe.areas[i]) {
+                    probe.occluded[i] = true;
+                    probe.remaining -= 1;
+                }
+            }
+            BOOL(i32::from(probe.remaining != 0))
+        }
+    }
+    let areas = works
+        .iter()
+        .map(|w| (w.width().max(1) as i64) * (w.height().max(1) as i64))
+        .collect();
+    let mut probe = Probe {
+        works,
+        areas,
+        occluded: vec![false; works.len()],
+        remaining: works.len(),
+    };
+    // SAFETY: no reference escapes the synchronous EnumWindows callback.
+    unsafe {
+        let _ = EnumWindows(Some(check), LPARAM((&raw mut probe) as isize));
+    }
+    probe.occluded
+}
+
+/// Returns true when a visible, non-cloaked maximized application window covers
+/// at least 95% of `work`, so live wallpapers underneath can pause cleanly.
+pub fn monitor_occluded(work: PhysicalRect) -> bool {
+    monitors_occluded(&[work]).first().copied().unwrap_or(false)
 }
 
 pub fn power_dialog() -> bool {

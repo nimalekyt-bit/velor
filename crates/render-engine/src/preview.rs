@@ -68,6 +68,18 @@ impl Preview {
             height,
         })
     }
+    pub fn set_sakura_backdrop(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        self.renderer
+            .set_sakura_backdrop_rgba(&self.gpu.device, width, height, rgba);
+    }
+    pub fn set_winter_backdrop(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        self.renderer
+            .set_winter_backdrop_rgba(&self.gpu.device, width, height, rgba);
+    }
+    pub fn set_sakura_petals(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        self.renderer
+            .set_sakura_petals_rgba(&self.gpu.device, width, height, rgba);
+    }
     pub fn rgba(&mut self, mut uniforms: LiveWallpaperUniforms) -> Option<Vec<u8>> {
         uniforms.surface_size = [self.width as f32, self.height as f32];
         self.renderer.render(

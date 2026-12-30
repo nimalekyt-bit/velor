@@ -2,6 +2,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TimerView {
     pub seconds: u64,
+    pub preset_seconds: u64,
     pub fraction: f32,
     pub running: bool,
     pub active: bool,
@@ -33,6 +34,9 @@ impl Island {
     }
     pub fn set_hovered(&mut self, hovered: bool) {
         self.hovered = hovered;
+        if !hovered {
+            self.orb_hover = false;
+        }
     }
     pub fn timer_page(&self) -> bool {
         self.presets || self.media.is_none()
@@ -52,6 +56,11 @@ impl Island {
         self.timer.toggle(now);
         self.dirty = true;
     }
+    pub fn adjust_timer(&mut self, delta_seconds: i64, now: Instant) {
+        self.timer.adjust_seconds(delta_seconds, now);
+        self.presets = true;
+        self.dirty = true;
+    }
     pub fn reset_timer(&mut self) {
         self.timer = Timer::default();
         self.presets = true;
@@ -60,6 +69,7 @@ impl Island {
     pub fn timer_view(&self) -> TimerView {
         TimerView {
             seconds: self.timer.seconds,
+            preset_seconds: self.timer.preset_seconds(),
             fraction: self.timer.fraction(),
             running: self.timer.running(),
             active: self.timer.active(),

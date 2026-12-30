@@ -420,7 +420,7 @@ fn push_cta_button(
             y1: (by + 1.5) * s,
             x2: (bx + bw - 18.0) * s,
             y2: (by + 1.5) * s,
-            width: 1.0,
+            width: 1.0 * s,
             color: [1.0, 1.0, 1.0, 0.45 * alpha],
         },
         OverlayDrawCmd::Text {

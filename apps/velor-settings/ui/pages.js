@@ -51,13 +51,30 @@ let releaseState=["idle"];
 window.__velorRelease=result=>{releaseState=result;paintRelease();};
 function paintRelease(){
   const button=$("checkRelease");if(!button)return;
-  const [stage,version,zip]=releaseState;
-  button.disabled=["checking","getting"].includes(stage);
-  button.textContent=({checking:tr("Проверяем…","Checking…"),getting:tr("Загрузка…","Downloading…"),
-    available:zip?tr("Скачать ZIP","Download ZIP"):tr("Открыть установщик","Open installer")})[stage]||tr("Проверить обновления","Check for updates");
-  $("releaseNote").textContent=({available:"Velor "+version,current:tr("Установлена актуальная версия","Up to date"),
+  const [stage,version,inApp,pct]=releaseState;
+  const progress=$("releaseProgress"),fill=$("releaseProgressFill");
+  button.disabled=["checking","getting","applying"].includes(stage);
+  button.textContent=({
+    checking:tr("Проверяем…","Checking…"),
+    getting:pct!=null?tr(`Загрузка ${pct}%…`,`Downloading ${pct}%…`):tr("Загрузка…","Downloading…"),
+    applying:tr("Перезапуск…","Restarting…"),
+    available:inApp?tr("Обновить сейчас","Update now"):tr("Установить (UAC)","Install (UAC)")
+  })[stage]||tr("Проверить обновления","Check for updates");
+  if(progress&&fill){
+    const show=stage==="getting"||stage==="applying";
+    progress.hidden=!show;
+    fill.style.width=(stage==="applying"?100:(pct??0))+"%";
+  }
+  $("releaseNote").textContent=({
+    available:inApp
+      ?tr(`Доступна Velor v${version} · обновление внутри приложения`,`Velor v${version} available · in-app update`)
+      :tr(`Доступна Velor v${version} · системная установка`,`Velor v${version} available · system install`),
+    getting:tr("Скачиваем и проверяем контрольную сумму SHA-256…","Downloading and verifying SHA-256 checksum…"),
+    applying:tr(`Применяем Velor v${version} и перезапускаемся…`,`Applying Velor v${version} and restarting…`),
+    current:tr("Установлена актуальная версия","Up to date"),
     failed:tr("Не удалось проверить выпуск или файл. Повторите попытку.","Could not verify release or file. Try again."),
-    opened:tr("Файл проверен и открыт. Закройте Velor перед заменой файлов.","File verified and opened. Exit Velor before replacing files.")})[stage]||tr("Стабильный выпуск · GitHub","Stable release · GitHub");
+    opened:tr("Запущен тихий установщик. Velor перезапустится автоматически.","Silent installer started. Velor will restart automatically.")
+  })[stage]||tr("Стабильный выпуск · GitHub","Stable release · GitHub");
 }
 
 export function systemPages({ scheduleSave, renderPage, send, buildSoundscape }) {
@@ -163,6 +180,7 @@ export function systemPages({ scheduleSave, renderPage, send, buildSoundscape })
     c3.appendChild(makeToggleRow("eye", t("settings-smart-autohide"), tr("Прячет док, когда окно развёрнуто", "Hide the dock when a window is maximised"), cfg.smart_autohide, (v) => { cfg.smart_autohide = v; scheduleSave(); }));
     c3.appendChild(makeToggleRow("layers", t("settings-window-previews"), tr("Живые миниатюры окон при наведении", "Show live window thumbnails on hover"), cfg.window_previews_enabled, (v) => { cfg.window_previews_enabled = v; scheduleSave(); }));
     c3.appendChild(makeToggleRow("sparkles", t("settings-topbar-transparent"), tr("Чистое прозрачное стекло без подложки", "Clear glass with no background layer"), cfg.top_bar_transparent, (v) => { cfg.top_bar_transparent = v; scheduleSave(); }));
+    c3.appendChild(makeToggleRow("opacity", t("settings-topbar-scrim"), tr("Мягкая подложка под кнопками на контрастном фоне (выкл. — только адаптивный цвет текста)", "Subtle pill backing on busy wallpapers (off uses pure adaptive white/black text)"), cfg.top_bar_scrim !== false, (v) => { cfg.top_bar_scrim = v; scheduleSave(); }));
     frag.appendChild(c3);
     return frag;
   }
@@ -235,7 +253,7 @@ export function systemPages({ scheduleSave, renderPage, send, buildSoundscape })
     const c0 = card(); c0.id = "telemetryCard"; c0.innerHTML = telemetryHtml(); frag.appendChild(c0);
 
     const release=card();
-    release.innerHTML='<div class="row"><span class="row-hint" id="releaseNote" role="status"></span><button class="btn" id="checkRelease"></button></div>';
+    release.innerHTML='<div class="row"><span class="row-hint" id="releaseNote" role="status"></span><button class="btn" id="checkRelease"></button></div><div class="release-progress" id="releaseProgress" hidden><div class="release-progress-fill" id="releaseProgressFill"></div></div>';
     release.querySelector("button").onclick=()=>{
       const get=releaseState[0]==="available";
       window.__velorRelease([get?"getting":"checking"]);

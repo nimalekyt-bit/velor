@@ -102,6 +102,8 @@ pub enum LiveWallpaperMode {
     AuroraWave,
     GlassRain,
     StarParallax,
+    SakuraBloom,
+    WinterGlow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -311,6 +313,8 @@ pub struct VelorConfig {
     pub window_previews_enabled: bool,
     #[serde(default)]
     pub top_bar_transparent: bool,
+    #[serde(default = "default_true")]
+    pub top_bar_scrim: bool,
     #[serde(default)]
     pub top_bar_wheel: BarWheel,
     #[serde(default)]
@@ -373,6 +377,9 @@ pub struct VelorConfig {
     pub live_wallpaper_audio: bool,
     #[serde(default = "default_one")]
     pub live_wallpaper_speed: f32,
+    /// Multi-monitor live wallpaper mode: `false` = crisp copy on each monitor, `true` = panoramic span.
+    #[serde(default)]
+    pub live_wallpaper_span: bool,
     /// Overall glass opacity multiplier (0.15..=1.0) applied to dock, top bar and popups.
     #[serde(default = "default_one")]
     pub dock_opacity: f32,

@@ -371,20 +371,20 @@ pub fn push_perf_hud_pill(
     let px = (tray_x1_dip - 174.0) * s;
     cmds.push(OverlayDrawCmd::RoundedPill {
         x: px,
-        y: 3.5 * s,
+        y: 4.0 * s,
         w: pw,
-        h: (26.0 - 7.0) * s,
+        h: 18.0 * s,
         radius: 6.0 * s,
-        fill: [fg[0], fg[1], fg[2], 0.12],
-        border: [0.0; 4],
+        fill: [fg[0], fg[1], fg[2], 0.085],
+        border: [fg[0], fg[1], fg[2], 0.16],
     });
-    cmds.push(OverlayDrawCmd::Text {
+    cmds.push(OverlayDrawCmd::TabularText {
         text: format!("{fps:.0} FPS · {gpu_ms:.1}ms · {ram_mb:.0}MB"),
         x: px,
         y: 0.0,
         w: pw,
         h: sh,
-        color: [fg[0], fg[1], fg[2], 0.88],
+        color: [fg[0], fg[1], fg[2], 0.90],
         size_px: 10.2 * s,
         bold: true,
         align: OverlayTextAlign::Center,

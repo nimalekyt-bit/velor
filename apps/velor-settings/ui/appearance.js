@@ -7,6 +7,8 @@ const VIBES = [
   { theme: "cyber_neon", live: "aurora_wave", anim: "jelly", ind: "glow_bar", glow: "neon_ring", gmode: "theme", gi: 1.15, audio: true, key: "vibe-cyber", icon: "sparkles", img: "assets/previews/live_aurora.png", tags: ["Aurora", "Jelly"], bg: "linear-gradient(135deg,#b026b8 0%,#1d6cb8 62%,#0c2c4a 100%)" },
   { theme: "sunset_amber", live: "glass_rain", anim: "airy", ind: "line", glow: "soft_bloom", gmode: "icon_adaptive", gi: 0.8, audio: true, key: "vibe-rain", icon: "rain", img: "assets/previews/live_rain.png", tags: ["Rain", "Airy"], bg: "linear-gradient(135deg,#c25d30 0%,#492848 65%,#191529 100%)" },
   { theme: "oled_stealth", live: "star_parallax", anim: "magnetic", ind: "dot", glow: "pulse_wave", gmode: "theme", gi: 0.55, audio: false, key: "vibe-studio", icon: "moon", img: "assets/previews/live_stars.png", tags: ["Cosmos", "OLED"], bg: "linear-gradient(135deg,#2a324a 0%,#151a2a 60%,#0c0f18 100%)" },
+  { theme: "rose_quartz", live: "sakura_bloom", anim: "airy", ind: "pill", glow: "soft_bloom", gmode: "theme", gi: 0.9, audio: true, key: "vibe-sakura", icon: "sparkles", img: "assets/previews/live_sakura.png", tags: ["Sakura", "Airy"], bg: "linear-gradient(135deg,#f08bb0 0%,#63254b 62%,#1e0d24 100%)" },
+  { theme: "tahoe_sapphire", live: "winter_glow", anim: "airy", ind: "glow_bar", glow: "soft_bloom", gmode: "theme", gi: 0.95, audio: true, key: "vibe-winter", icon: "sparkles", img: "assets/previews/live_winter.png", tags: ["Winter", "Glow"], bg: "linear-gradient(135deg,#2e5f9c 0%,#0f274c 62%,#071024 100%)" },
 ];
 
 function audition(el, candidate) {
@@ -118,10 +120,10 @@ export function appearancePages({ scheduleSave, openSection, renderPage, send })
         b.className = "style-option";
         // A custom dock material does not change the selected scene.
         b.setAttribute("aria-pressed", String(cfg.live_wallpaper_mode === v.live));
-        const name = tr(["Жидкое стекло", "Северное сияние", "Городской дождь", "Тихий космос"], ["Liquid glass", "Northern glow", "City in rain", "Quiet cosmos"])[i];
+        const name = tr(["Жидкое стекло", "Северное сияние", "Городской дождь", "Тихий космос", "Сакура", "Зимняя сказка"], ["Liquid glass", "Northern glow", "City in rain", "Quiet cosmos", "Sakura twilight", "Winter holiday"])[i];
         b.setAttribute("aria-label",name);
         b.dataset.scene=v.live;
-        b.innerHTML = `<span class="swatch"><img alt="" src="${v.img}"><span class="style-check">${I.check}</span></span><span class="style-card-copy"><strong>${name}</strong><small>${tr(["Сапфир","Неон","Янтарь","Графит"],["Sapphire","Neon","Amber","Graphite"])[i]}</small></span>`;
+        b.innerHTML = `<span class="swatch"><img alt="" src="${v.img}"><span class="style-check">${I.check}</span></span><span class="style-card-copy"><strong>${name}</strong><small>${tr(["Сапфир","Неон","Янтарь","Графит","Розовый кварц","Снег и огни"],["Sapphire","Neon","Amber","Graphite","Rose quartz","Snow & lights"])[i]}</small></span>`;
         const miniature=document.createElement("span");
         miniature.className="sample-dock";
         miniature.setAttribute("aria-hidden","true");
@@ -201,8 +203,7 @@ export function appearancePages({ scheduleSave, openSection, renderPage, send })
     if (view.showThemes) {
       const extras = card(); extras.classList.add("appearance-extras");
       extras.append(
-        makeToggleRow("shapes", t("settings-uniform-icons"), "", cfg.uniform_macos_icons, v => { cfg.uniform_macos_icons = v; scheduleSave(); }),
-        makeToggleRow("sun", t("settings-auto-day-night"), "", cfg.auto_profiles.day_night_enabled, v => { cfg.auto_profiles.day_night_enabled = v; scheduleSave(); })
+        makeToggleRow("shapes", t("settings-uniform-icons"), "", cfg.uniform_macos_icons, v => { cfg.uniform_macos_icons = v; scheduleSave(); })
       );
       frag.append(extras,materialStudio());
     }
@@ -214,7 +215,7 @@ export function appearancePages({ scheduleSave, openSection, renderPage, send })
     const frag = document.createDocumentFragment();
     frag.appendChild(sec(t("live-bg-heading"), tr("Интерактивные шейдеры", "Interactive shaders")));
     const lg = document.createElement("div"); lg.className = "live-grid";
-    [["off", "live-bg-off", null], ["liquid_mesh", "live-bg-mesh", "assets/previews/live_mesh.png"], ["aurora_wave", "live-bg-aurora", "assets/previews/live_aurora.png"], ["glass_rain", "live-bg-rain", "assets/previews/live_rain.png"], ["star_parallax", "live-bg-stars", "assets/previews/live_stars.png"]].forEach(([id, key, src]) => {
+    [["off", "live-bg-off", null], ["liquid_mesh", "live-bg-mesh", "assets/previews/live_mesh.png"], ["aurora_wave", "live-bg-aurora", "assets/previews/live_aurora.png"], ["glass_rain", "live-bg-rain", "assets/previews/live_rain.png"], ["star_parallax", "live-bg-stars", "assets/previews/live_stars.png"], ["sakura_bloom", "live-bg-sakura", "assets/previews/live_sakura.png"], ["winter_glow", "live-bg-winter", "assets/previews/live_winter.png"]].forEach(([id, key, src]) => {
       const b = document.createElement("button");
       b.className = "media-card" + (cfg.live_wallpaper_mode === id ? " active" : "");
       b.innerHTML = `<div class="media-thumb spot">${src ? `<img src="${src}" alt="" />` : I.ban}<span class="check-badge">${I.check}</span></div><span class="media-label">${t(key)}</span>`;
@@ -247,6 +248,7 @@ export function appearancePages({ scheduleSave, openSection, renderPage, send })
     c.appendChild(makeSliderRow("sun", t("live-bg-intensity"), cfg.live_wallpaper_intensity ?? 1, 0.4, 2.0, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { cfg.live_wallpaper_intensity = v; scheduleSave(); }));
     c.appendChild(makeSliderRow("bloom", t("live-bg-bloom"), cfg.live_wallpaper_bloom ?? 1, 0, 1.5, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { cfg.live_wallpaper_bloom = v; scheduleSave(); }));
     c.appendChild(makeSliderRow("interact", t("live-bg-interactive"), cfg.live_wallpaper_interactive ?? 1, 0, 1.5, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { cfg.live_wallpaper_interactive = v; scheduleSave(); }));
+    c.appendChild(segCol(tr("Режим на нескольких мониторах","Multi-monitor mode"),[[tr("На каждом мониторе","Per monitor"),false],[tr("На два сразу","Span all"),true]],!!cfg.live_wallpaper_span,v=>{cfg.live_wallpaper_span=v;scheduleSave();}));
     c.appendChild(segCol(tr("Предел частоты обоев, кадр/с","Wallpaper frame limit, FPS"),[30,60,90,120].map(v=>[String(v),v]),cfg.wallpaper_fps??60,v=>{cfg.wallpaper_fps=v;scheduleSave();}));
     c.appendChild(makeSliderRow("sparkles", t("live-bg-detail"), cfg.live_wallpaper_detail ?? 1, 0, 1.5, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { cfg.live_wallpaper_detail = v; scheduleSave(); }));
     c.appendChild(makeToggleRow("music", t("live-bg-audio"), tr("Мягкая реакция обоев на музыку и бит", "Wallpaper responds to music and beats"), cfg.live_wallpaper_audio, (v) => { cfg.live_wallpaper_audio = v; scheduleSave(); }));

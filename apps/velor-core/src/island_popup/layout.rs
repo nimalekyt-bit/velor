@@ -1,6 +1,6 @@
 use super::*;
 pub(super) fn height(timer: bool) -> f32 {
-    if timer { 224. } else { 148. }
+    if timer { 246. } else { 148. }
 }
 pub(super) fn place(mon: &MonitorInfo, anchor: PhysicalRect, h: f32) -> (f32, PhysicalRect) {
     let work = mon.work_area;
@@ -40,13 +40,16 @@ impl Button {
 pub(super) fn buttons(timer: bool) -> Vec<Button> {
     let mut result = if timer {
         vec![
-            (0, [18., 138., 96., 28.]),
-            (1, [124., 138., 96., 28.]),
-            (2, [230., 138., 96., 28.]),
-            (3, [18., 182., 96., 30.]),
-            (4, [124., 182., 96., 30.]),
-            (8, [230., 182., 96., 30.]),
-            (7, [8., 8., 24., 24.]),
+            (0, [18., 162., 96., 28.]),
+            (1, [124., 162., 96., 28.]),
+            (2, [230., 162., 96., 28.]),
+            (3, [18., 200., 149., 30.]),
+            (4, [177., 200., 149., 30.]),
+            (7, [14., 14., 24., 24.]),
+            (9, [18., 126., 71., 26.]),
+            (10, [97., 126., 71., 26.]),
+            (11, [176., 126., 71., 26.]),
+            (12, [255., 126., 71., 26.]),
         ]
     } else {
         vec![
@@ -57,7 +60,7 @@ pub(super) fn buttons(timer: bool) -> Vec<Button> {
             (4, [270., 108., 28., 28.]),
         ]
     };
-    result.push((8, [308., 12., 24., 24.]));
+    result.push((8, [306., 14., 24., 24.]));
     result
         .into_iter()
         .map(|(id, rect)| Button { id, rect })
